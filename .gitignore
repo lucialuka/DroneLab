@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+.venv/
+backend/.venv/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.DS_Store
+*.log
+DroneLab_Workspace/

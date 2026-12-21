@@ -1,0 +1,581 @@
+export type ActuatorType =
+  | 'rotor'
+  | 'thruster'
+  | 'wheel'
+  | 'steering'
+  | 'control_surface'
+  | 'joint'
+
+export type RobotCategory =
+  | 'quadrotor_x'
+  | 'quadrotor_plus'
+  | 'hexarotor'
+  | 'octorotor'
+  | 'coaxial'
+  | 'fixed_wing'
+  | 'vtol_tiltrotor'
+  | 'ugv_rover'
+  | 'quadruped'
+  | 'humanoid'
+  | 'auv_underwater'
+  | 'custom'
+
+export type ControlMode =
+  | 'direct_motor'
+  | 'ctbr'
+  | 'attitude'
+  | 'rover_ackermann'
+  | 'quadruped_vel'
+  | 'auv_wrench'
+
+export type IncidentType =
+  | 'dropped_object'
+  | 'bird_strike'
+  | 'projectile_bullet'
+  | 'wind_gust'
+  | 'moving_obstacle'
+  | 'motor_failure'
+  | 'gps_jamming'
+
+export type TriggerMode = 'time_s' | 'proximity_m' | 'random_interval' | 'manual'
+export type EnvSource = 'preset' | 'real_world_map' | 'imported_3d' | 'ai_generated'
+export type WeatherType = 'clear' | 'overcast' | 'fog' | 'rain' | 'night'
+export type PrecisionType = 'fp32' | 'fp16' | 'int8'
+export type RLAlgorithm = 'ppo' | 'sac' | 'td3' | 'bc_dagger'
+export type PolicyType = 'edge_mlp' | 'edge_gru' | 'lidar_cnn' | 'hf_backbone_adapter'
+export type ControlSource = 'ai_policy' | 'human_override' | 'idle'
+export type SimMode = 'training' | 'preview' | 'stopped' | 'paused'
+
+export type StageId = 'device' | 'world' | 'train' | 'dataset'
+export type ShaderMode = 'pbr' | 'wireframe' | 'contour' | 'thermal'
+export type CameraMode = 'orbit' | 'chase' | 'fpv' | 'topdown'
+export type DatasetFormat = 'jsonl' | 'csv' | 'parquet' | 'npz' | 'lerobot_zip'
+
+export interface ActuatorSpec {
+  id: string
+  name: string
+  type: ActuatorType
+  position: [number, number, number]
+  axis: [number, number, number]
+  spin_direction: 1 | -1 | 0
+  kv_rpm_per_v: number
+  winding_resistance_ohm: number
+  no_load_current_a: number
+  max_current_a: number
+  motor_time_constant_s: number
+  rotor_inertia_kgm2: number
+  prop_diameter_m: number
+  prop_pitch_m: number
+  blade_count: number
+  thrust_coeff_kt: number
+  torque_coeff_kq: number
+  max_rpm: number
+  min_cmd: number
+  max_cmd: number
+  esc_protocol: string
+}
+
+export interface BatterySpec {
+  chemistry: string
+  cells_s: number
+  nominal_voltage_v: number
+  max_voltage_v: number
+  cutoff_voltage_v: number
+  capacity_mah: number
+  c_rating: number
+  internal_resistance_ohm: number
+  avionics_power_w: number
+  compute_power_w: number
+}
+
+export interface SensorSuiteSpec {
+  imu_hz: number
+  imu_gyro_noise: number
+  imu_accel_noise: number
+  gps_noise_m: number
+  baro_noise_m: number
+  lidar_enabled: boolean
+  lidar_rays: number
+  lidar_fov_deg: number
+  lidar_max_range_m: number
+  camera_enabled: boolean
+  camera_fov_deg: number
+  camera_resolution: [number, number]
+  optical_flow: boolean
+}
+
+export interface EdgeHardwareTarget {
+  device_name: string
+  tops: number
+  vram_mb: number
+  target_hz: number
+  precision: PrecisionType
+}
+
+export interface DerivedMetrics {
+  num_control_inputs: number
+  max_total_thrust_n: number
+  hover_twr: number
+  est_endurance_min: number
+  allocation_matrix: number[][]
+  allocation_rank: number
+}
+
+export interface RobotSpec {
+  id: string
+  name: string
+  manufacturer: string
+  category: RobotCategory
+  description: string
+  open_source_repo?: string | null
+  mass_kg: number
+  payload_kg: number
+  dimensions_m: [number, number, number]
+  wheelbase_m: number
+  com_offset_m: [number, number, number]
+  inertia_matrix: [
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+  ]
+  drag_coeffs: [number, number, number]
+  frontal_areas_m2: [number, number, number]
+  restitution: number
+  ground_friction: number
+  buoyancy_volume_m3: number
+  control_mode: ControlMode
+  actuators: ActuatorSpec[]
+  battery: BatterySpec
+  sensors: SensorSuiteSpec
+  edge_target: EdgeHardwareTarget
+  model_asset_url?: string | null
+  model_format?: string | null
+  procedural_style?: string | null
+  derived_metrics?: DerivedMetrics | null
+}
+
+export interface IncidentSpec {
+  id: string
+  name: string
+  type: IncidentType
+  enabled: boolean
+  trigger_mode: TriggerMode
+  trigger_value: number
+  spawn_offset_m: [number, number, number]
+  velocity_mps: [number, number, number]
+  mass_kg: number
+  radius_m: number
+  target_drone: boolean
+  randomize: boolean
+  motor_index?: number | null
+  gust_mps?: [number, number, number] | null
+  duration_s: number
+}
+
+export interface PhysicsParams {
+  gravity_mps2: number
+  air_density_kgm3: number
+  temperature_c: number
+  pressure_hpa: number
+  humidity_pct: number
+  wind_mps: [number, number, number]
+  turbulence_intensity: number
+  ground_friction_static: number
+  ground_friction_dynamic: number
+  ground_material: string
+  water_enabled: boolean
+  water_level_m: number
+  water_density_kgm3: number
+  water_current_mps: [number, number, number]
+  ground_effect_enabled: boolean
+  vortex_ring_enabled: boolean
+  physics_hz: number
+}
+
+export interface TerrainData {
+  grid_size: number
+  size_m: number
+  min_height_m: number
+  max_height_m: number
+  heights: number[]
+}
+
+export interface GeoBBox {
+  south: number
+  west: number
+  north: number
+  east: number
+  center_lat: number
+  center_lon: number
+  zoom: number
+  location_name: string
+}
+
+export interface BuildingSpec {
+  id: string
+  position: [number, number, number]
+  size: [number, number, number]
+  rotation_y: number
+  color: string
+  kind: string
+}
+
+export interface TreeSpec {
+  id: string
+  position: [number, number, number]
+  height_m: number
+  radius_m: number
+  trunk_radius_m: number
+  kind: string
+}
+
+export interface WaterZoneSpec {
+  id: string
+  center: [number, number]
+  size: [number, number]
+  level_m: number
+  kind: string
+  flow_mps: [number, number, number]
+}
+
+export interface EnvironmentSpec {
+  id: string
+  name: string
+  source: EnvSource
+  description: string
+  bounds_m: [number, number, number]
+  geo_bbox?: GeoBBox | null
+  physics: PhysicsParams
+  terrain: TerrainData
+  buildings: BuildingSpec[]
+  trees: TreeSpec[]
+  water_zones: WaterZoneSpec[]
+  waypoints: [number, number, number][]
+  spawn_position: [number, number, number]
+  incidents: IncidentSpec[]
+  world_asset_url?: string | null
+  weather: WeatherType
+  source_metadata?: Record<string, unknown>
+}
+
+export interface RewardConfig {
+  goal_progress_weight: number
+  goal_reached_bonus: number
+  obstacle_clearance_weight: number
+  stability_weight: number
+  energy_weight: number
+  jerk_weight: number
+  crash_penalty: number
+  out_of_bounds_penalty: number
+  incident_survival_bonus: number
+  human_bc_weight: number
+  custom_expression: string
+  preset_name: string
+}
+
+export interface RLConfig {
+  algorithm: RLAlgorithm
+  policy_type: PolicyType
+  learning_rate: number
+  gamma: number
+  gae_lambda: number
+  clip_ratio: number
+  entropy_coef: number
+  value_coef: number
+  batch_size: number
+  rollout_steps: number
+  hidden_dims: number[]
+  max_episode_steps: number
+  num_episodes: number
+  target_sim_hz: number
+  device: string
+  bc_coef: number
+  human_override_enabled: boolean
+  seed: number
+  reward: RewardConfig
+}
+
+export interface ModelHostConfig {
+  provider: string
+  model_id: string
+  local_path?: string | null
+  hf_repo_id?: string | null
+  device: string
+  precision: PrecisionType
+  checkpoint_name?: string | null
+}
+
+export interface SSHConfig {
+  host: string
+  port: number
+  username: string
+  password?: string | null
+  key_path?: string | null
+  remote_dir: string
+  python_bin: string
+  gpu_ids: string
+  auth_type?: 'key' | 'password'
+}
+
+export interface ExportConfig {
+  format: DatasetFormat
+  fields?: string[] | null
+  include_lidar: boolean
+  include_human_only: boolean
+  episode?: number | null
+  custom_mapping_json?: string | null
+  filename_prefix: string
+}
+
+export interface ActiveIncidentRuntime {
+  id?: string
+  type: IncidentType | string
+  position?: [number, number, number]
+  velocity?: [number, number, number]
+  radius_m?: number
+  age_s?: number
+  duration_s?: number
+  motor_index?: number | null
+  [key: string]: unknown
+}
+
+export interface SimStateSnapshot {
+  t: number
+  position: [number, number, number]
+  velocity: [number, number, number]
+  quaternion: [number, number, number, number]
+  angular_velocity: [number, number, number]
+  actuator_outputs: number[]
+  motor_rpms: number[]
+  battery_voltage_v: number
+  battery_soc: number
+  power_w: number
+  wind_mps: [number, number, number]
+  lidar_ranges: number[]
+  min_lidar_m: number
+  dist_goal_m: number
+  goal_index: number
+  goal_position: [number, number, number]
+  crashed: boolean
+  crash_reason: string
+  in_water: boolean
+  grounded: boolean
+  gps_jammed: boolean
+  failed_motors: number[]
+}
+
+export interface SimFrame {
+  type: 'sim_frame'
+  mode: SimMode
+  control_source: ControlSource
+  step: number
+  episode: number
+  episode_step: number
+  reward: number
+  episode_reward: number
+  total_transitions: number
+  human_transitions: number
+  policy_loss: number
+  value_loss: number
+  bc_loss: number
+  state: SimStateSnapshot
+  active_incidents: ActiveIncidentRuntime[]
+  events: Record<string, unknown>[]
+  lidar_rays_world: number[][]
+  trajectory: number[][]
+  fps: number
+}
+
+export interface MetricsPoint {
+  step: number
+  episode: number
+  reward: number
+  episodeReward: number
+  policyLoss: number
+  valueLoss: number
+  bcLoss: number
+  fps: number
+}
+
+export interface ManualControlState {
+  active: boolean
+  sticky: boolean
+  throttle: number
+  pitch: number
+  roll: number
+  yaw: number
+  hoverHold: boolean
+  pressedKeys: string[]
+}
+
+export interface DebugGizmos {
+  com: boolean
+  inertia: boolean
+  thrust: boolean
+  velocity: boolean
+  lidar: boolean
+  trail: boolean
+  caliper: boolean
+}
+
+export interface AIProviderInfo {
+  configured: boolean
+  masked?: string | null
+  model?: string | null
+  base_url?: string | null
+  source?: string | null
+}
+
+export interface AIOAuthStatus {
+  connected: boolean
+  email?: string | null
+  account_label?: string | null
+  expires_at?: number | string | null
+  source?: string | null
+}
+
+export interface AIStatus {
+  mode: 'triad' | 'byok' | 'oauth'
+  active_provider: string
+  active_model?: string | null
+  triad: Record<string, { configured: boolean; model: string; provider: string; label?: string; fallback?: boolean; status?: string }>
+  providers: Record<string, AIProviderInfo>
+  oauth: {
+    openai_codex?: AIOAuthStatus
+    google_gemini?: AIOAuthStatus
+    [key: string]: AIOAuthStatus | undefined
+  }
+  fallback_available?: boolean
+}
+
+export interface AIProgressEvent {
+  active: boolean
+  stage: string
+  model: string
+  status: string
+  progress_pct: number
+  thought: string
+  patch_type?: string | null
+  patch?: Record<string, unknown> | null
+  fallback_mode?: boolean
+  done?: boolean
+  task?: string | null
+}
+
+export interface AIChatMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  timestamp: number
+  task?: string
+  steps?: {
+    stage: string
+    model: string
+    status: string
+    thought: string
+    progress_pct: number
+    fallback_mode?: boolean
+    patch_type?: string | null
+  }[]
+  patchType?: string | null
+  fallbackMode?: boolean
+  streaming?: boolean
+}
+
+export interface DatasetSummary {
+  total_transitions: number
+  human_transitions: number
+  ai_transitions: number
+  episodes: number
+  avg_reward?: number
+  avg_episode_reward?: number
+  crash_count?: number
+  dataset_path?: string
+  size_bytes?: number
+  available_fields?: string[]
+  [key: string]: unknown
+}
+
+export interface EpisodeRow {
+  episode: number
+  steps: number
+  total_reward: number
+  mean_reward?: number
+  crashed?: boolean
+  crash_reason?: string
+  human_steps?: number
+  min_lidar_m?: number
+  duration_s?: number
+  [key: string]: unknown
+}
+
+export interface TransitionRow {
+  index?: number
+  step?: number
+  episode?: number
+  episode_step?: number
+  control_source?: ControlSource | string
+  reward?: number
+  action?: number[]
+  obs?: number[]
+  position?: [number, number, number]
+  velocity?: [number, number, number]
+  crashed?: boolean
+  in_water?: boolean
+  min_lidar_m?: number
+  [key: string]: unknown
+}
+
+export interface LocalModelItem {
+  name: string
+  path: string
+  size_bytes?: number
+  format?: string
+  source_folder?: string
+  modified_at?: string | number
+  [key: string]: unknown
+}
+
+export interface HFModelItem {
+  id: string
+  repo_id?: string
+  downloads?: number
+  likes?: number
+  pipeline_tag?: string
+  tags?: string[]
+  author?: string
+  last_modified?: string
+}
+
+export interface HFDownloadJob {
+  job_id: string
+  repo_id: string
+  status: string
+  progress_pct?: number
+  message?: string
+  local_path?: string
+  error?: string
+}
+
+export interface ManualExtractionResult {
+  extracted?: Record<string, unknown>
+  citations?: Record<string, string>
+  applied_fields?: string[]
+  summary?: string
+  robot?: RobotSpec
+  raw_text_preview?: string
+}
+
+export interface HealthResponse {
+  status: string
+  dronelab_home?: string
+  models_dir?: string
+  datasets_dir?: string
+  device?: string
+  mps_available?: boolean
+  cuda_available?: boolean
+  torch_version?: string
+  active_robot_id?: string
+  active_env_id?: string
+  [key: string]: unknown
+}

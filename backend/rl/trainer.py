@@ -1,0 +1,828 @@
+"""Real async PyTorch OnlineRLManager tightly coupled to PhysicsEngine.
+
+Supports:
+- PPO (GAE + clipped surrogate + value + entropy + grad clip)
+- SAC (twin Q + target soft-update + replay buffer + auto alpha)
+- TD3 (twin Q + delayed actor + target policy smoothing)
+- BC / DAgger (supervised imitation + online interactive dagger updates)
+- Real-time keyboard manual override tagged `human_override` with live BC loss term
+- Instant start / pause / resume / stop / preview with checkpointing & dataset flush
+- WebSocket 30Hz+ frame broadcaster callback hook
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import logging
+import random
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from backend.config import MODELS_DIR
+from backend.physics.engine import PhysicsEngine
+from backend.rl.dataset import DatasetPipeline
+from backend.rl.policies import (
+    BaseActorCritic,
+    TwinQCritic,
+    build_policy,
+    estimate_edge_profile,
+    export_edge_model,
+    select_device,
+)
+from backend.rl.reward import compute_reward
+from backend.schemas.models import EnvironmentSpec, RLConfig, RobotSpec
+
+logger = logging.getLogger("dronelab.rl")
+
+
+class ReplayBuffer:
+    """Fast numpy ring buffer for SAC / TD3 / BC transitions."""
+
+    def __init__(self, capacity: int = 20000) -> None:
+        self.buf: Deque[Tuple[np.ndarray, np.ndarray, float, np.ndarray, float]] = deque(maxlen=capacity)
+
+    def push(self, obs: np.ndarray, act: np.ndarray, rew: float, next_obs: np.ndarray, done: bool) -> None:
+        self.buf.append((obs.astype(np.float32), act.astype(np.float32), float(rew), next_obs.astype(np.float32), 1.0 if done else 0.0))
+
+    def sample(self, batch_size: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        batch = random.sample(self.buf, min(batch_size, len(self.buf)))
+        obs, act, rew, nobs, done = zip(*batch)
+        return (
+            np.stack(obs, axis=0),
+            np.stack(act, axis=0),
+            np.asarray(rew, dtype=np.float32),
+            np.stack(nobs, axis=0),
+            np.asarray(done, dtype=np.float32),
+        )
+
+    def __len__(self) -> int:
+        return len(self.buf)
+
+
+class HumanBCBuffer:
+    """Stores human-override (obs, action) demonstrations for live BC / DAgger updates."""
+
+    def __init__(self, capacity: int = 10000) -> None:
+        self.buf: Deque[Tuple[np.ndarray, np.ndarray]] = deque(maxlen=capacity)
+
+    def push(self, obs: np.ndarray, act: np.ndarray) -> None:
+        self.buf.append((obs.astype(np.float32), act.astype(np.float32)))
+
+    def sample(self, batch_size: int) -> Tuple[np.ndarray, np.ndarray]:
+        batch = random.sample(self.buf, min(batch_size, len(self.buf)))
+        obs, act = zip(*batch)
+        return np.stack(obs, axis=0), np.stack(act, axis=0)
+
+    def __len__(self) -> int:
+        return len(self.buf)
+
+
+class OnlineRLManager:
+    """Singleton orchestrating real-time online RL training, human override BC, and telemetry."""
+
+    def __init__(
+        self,
+        engine: Optional[PhysicsEngine] = None,
+        dataset: Optional[DatasetPipeline] = None,
+        config: Optional[RLConfig] = None,
+    ) -> None:
+        self._lock = threading.RLock()
+        self.engine: Optional[PhysicsEngine] = engine
+        self.dataset: DatasetPipeline = dataset or DatasetPipeline()
+        self.config: RLConfig = config or RLConfig()
+        self.device: torch.device = select_device(self.config.device)
+
+        self.mode: str = "stopped"  # training | preview | paused | stopped
+        self._loop_task: Optional[asyncio.Task[Any]] = None
+        self._ws_callbacks: List[Callable[[Dict[str, Any]], Any]] = []
+
+        # Networks & optimizers
+        self.obs_dim: int = 50
+        self.action_dim: int = 4
+        self.policy: Optional[BaseActorCritic] = None
+        self.critic: Optional[TwinQCritic] = None
+        self.target_critic: Optional[TwinQCritic] = None
+        self.target_policy: Optional[BaseActorCritic] = None
+        self.actor_opt: Optional[torch.optim.Adam] = None
+        self.critic_opt: Optional[torch.optim.Adam] = None
+        self.log_alpha: Optional[torch.Tensor] = None
+        self.alpha_opt: Optional[torch.optim.Adam] = None
+        self._td3_step_counter: int = 0
+
+        # Buffers
+        self.replay = ReplayBuffer(20000)
+        self.human_bc = HumanBCBuffer(10000)
+        self._ppo_obs: List[np.ndarray] = []
+        self._ppo_act: List[np.ndarray] = []
+        self._ppo_logp: List[float] = []
+        self._ppo_rew: List[float] = []
+        self._ppo_val: List[float] = []
+        self._ppo_done: List[float] = []
+
+        # Manual override state
+        self.manual_state: Dict[str, Any] = {
+            "active": False,
+            "sticky": False,
+            "throttle": 0.0,
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0,
+        }
+
+        # Counters & metrics
+        self.step_count: int = 0
+        self.episode: int = 0
+        self.episode_step: int = 0
+        self.episode_reward: float = 0.0
+        self.last_reward: float = 0.0
+        self.human_transitions: int = 0
+        self.total_transitions: int = 0
+        self.policy_loss: float = 0.0
+        self.value_loss: float = 0.0
+        self.bc_loss: float = 0.0
+        self.fps: float = 30.0
+        self.last_checkpoint: str = ""
+        self._last_obs: Optional[np.ndarray] = None
+        self._prev_dist_goal: float = 10.0
+
+        if engine is not None:
+            self.bind_engine(engine)
+
+    # --- Engine / Callback Binding ---
+
+    def bind_engine(self, engine: PhysicsEngine) -> None:
+        with self._lock:
+            self.engine = engine
+            self._rebuild_networks(engine.obs_dim, engine.action_dim)
+            self._last_obs = engine.get_obs()
+            self._prev_dist_goal = float(engine.get_state_dict().get("dist_goal_m", 10.0))
+
+    def attach_engine(self, engine: PhysicsEngine) -> None:
+        self.bind_engine(engine)
+
+    def on_robot_changed(self, robot: RobotSpec) -> None:
+        if self.engine is None:
+            return
+        with self._lock:
+            self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+            self._last_obs = self.engine.get_obs()
+            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+
+    def on_env_changed(self, env: EnvironmentSpec) -> None:
+        if self.engine is None:
+            return
+        with self._lock:
+            self._last_obs = self.engine.get_obs()
+            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+
+    def register_ws_callback(self, cb: Callable[[Dict[str, Any]], Any]) -> None:
+        if cb not in self._ws_callbacks:
+            self._ws_callbacks.append(cb)
+
+    def unregister_ws_callback(self, cb: Callable[[Dict[str, Any]], Any]) -> None:
+        if cb in self._ws_callbacks:
+            self._ws_callbacks.remove(cb)
+
+    def _emit_frame(self, frame: Dict[str, Any]) -> None:
+        for cb in list(self._ws_callbacks):
+            try:
+                cb(frame)
+            except Exception:
+                continue
+
+    # --- Networks ---
+
+    def _rebuild_networks(self, obs_dim: int, action_dim: int) -> None:
+        self.obs_dim = int(obs_dim)
+        self.action_dim = int(action_dim)
+        self.device = select_device(self.config.device)
+        torch.manual_seed(int(self.config.seed))
+
+        self.policy = build_policy(
+            self.config.policy_type,
+            self.obs_dim,
+            self.action_dim,
+            hidden_dims=list(self.config.hidden_dims or [128, 128]),
+        ).to(self.device)
+        self.target_policy = copy.deepcopy(self.policy).to(self.device).eval()
+
+        self.critic = TwinQCritic(self.obs_dim, self.action_dim, hidden_dims=list(self.config.hidden_dims or [128, 128])).to(self.device)
+        self.target_critic = copy.deepcopy(self.critic).to(self.device).eval()
+
+        lr = max(1e-6, float(self.config.learning_rate))
+        self.actor_opt = torch.optim.Adam(self.policy.parameters(), lr=lr)
+        self.critic_opt = torch.optim.Adam(self.critic.parameters(), lr=lr)
+
+        self.log_alpha = torch.zeros(1, device=self.device, requires_grad=True)
+        self.alpha_opt = torch.optim.Adam([self.log_alpha], lr=lr)
+
+        self._clear_ppo_rollout()
+        self.replay = ReplayBuffer(20000)
+
+    def _clear_ppo_rollout(self) -> None:
+        self._ppo_obs.clear()
+        self._ppo_act.clear()
+        self._ppo_logp.clear()
+        self._ppo_rew.clear()
+        self._ppo_val.clear()
+        self._ppo_done.clear()
+
+    # --- Control & Config ---
+
+    def update_config(self, new_cfg: RLConfig) -> RLConfig:
+        with self._lock:
+            arch_changed = (
+                new_cfg.policy_type != self.config.policy_type
+                or list(new_cfg.hidden_dims) != list(self.config.hidden_dims)
+                or new_cfg.device != self.config.device
+            )
+            self.config = new_cfg
+            if arch_changed and self.engine is not None:
+                self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+            elif self.actor_opt is not None:
+                for pg in self.actor_opt.param_groups:
+                    pg["lr"] = max(1e-6, float(new_cfg.learning_rate))
+                if self.critic_opt is not None:
+                    for pg in self.critic_opt.param_groups:
+                        pg["lr"] = max(1e-6, float(new_cfg.learning_rate))
+            return self.config
+
+    def set_manual_control(
+        self,
+        active: bool,
+        throttle: float = 0.0,
+        pitch: float = 0.0,
+        roll: float = 0.0,
+        yaw: float = 0.0,
+        sticky: bool = False,
+    ) -> None:
+        self.manual_state.update({
+            "active": bool(active),
+            "sticky": bool(sticky),
+            "throttle": float(np.clip(throttle, -1.0, 1.0)),
+            "pitch": float(np.clip(pitch, -1.0, 1.0)),
+            "roll": float(np.clip(roll, -1.0, 1.0)),
+            "yaw": float(np.clip(yaw, -1.0, 1.0)),
+        })
+
+    def trigger_incident(self, incident_id: Optional[str] = None, incident_type: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        if self.engine is None:
+            return None
+        with self._lock:
+            return self.engine.trigger_incident(incident_id=incident_id, incident_type=incident_type)
+
+    def reset_episode(self) -> None:
+        if self.engine is None:
+            return
+        with self._lock:
+            self._last_obs = self.engine.reset()
+            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+            self.episode_step = 0
+            self.episode_reward = 0.0
+
+    # --- RL Gradient Updates ---
+
+    def _compute_bc_loss_term(self, batch_size: int = 32) -> Optional[torch.Tensor]:
+        if self.policy is None or len(self.human_bc) == 0:
+            return None
+        h_obs_np, h_act_np = self.human_bc.sample(batch_size)
+        h_obs = torch.as_tensor(h_obs_np, dtype=torch.float32, device=self.device)
+        h_act = torch.as_tensor(h_act_np, dtype=torch.float32, device=self.device)
+        pred_mean, _ = self.policy(h_obs)
+        return F.mse_loss(pred_mean, h_act)
+
+    def update_ppo(self) -> Tuple[float, float, float]:
+        """Run PPO update with GAE + clipped surrogate + value + entropy + human BC term."""
+        if self.policy is None or self.actor_opt is None or len(self._ppo_obs) < 2:
+            return self.policy_loss, self.value_loss, self.bc_loss
+
+        obs_t = torch.as_tensor(np.stack(self._ppo_obs, axis=0), dtype=torch.float32, device=self.device)
+        act_t = torch.as_tensor(np.stack(self._ppo_act, axis=0), dtype=torch.float32, device=self.device)
+        old_logp_t = torch.as_tensor(self._ppo_logp, dtype=torch.float32, device=self.device)
+        rewards = np.asarray(self._ppo_rew, dtype=np.float32)
+        values = np.asarray(self._ppo_val, dtype=np.float32)
+        dones = np.asarray(self._ppo_done, dtype=np.float32)
+
+        # Bootstrap last value
+        with torch.no_grad():
+            last_obs = self._last_obs if self._last_obs is not None else self._ppo_obs[-1]
+            _, last_v = self.policy(torch.as_tensor(last_obs, dtype=torch.float32, device=self.device).unsqueeze(0))
+            next_val = float(last_v.item())
+
+        gamma = float(self.config.gamma)
+        lam = float(self.config.gae_lambda)
+        adv = np.zeros_like(rewards)
+        gae = 0.0
+        for t in reversed(range(len(rewards))):
+            nv = next_val if t == len(rewards) - 1 else values[t + 1]
+            delta = rewards[t] + gamma * nv * (1.0 - dones[t]) - values[t]
+            gae = delta + gamma * lam * (1.0 - dones[t]) * gae
+            adv[t] = gae
+        returns_np = adv + values
+        adv_t = torch.as_tensor(adv, dtype=torch.float32, device=self.device)
+        adv_t = (adv_t - adv_t.mean()) / (adv_t.std(unbiased=False) + 1e-6)
+        ret_t = torch.as_tensor(returns_np, dtype=torch.float32, device=self.device)
+
+        clip_eps = float(self.config.clip_ratio)
+        ent_coef = float(self.config.entropy_coef)
+        val_coef = float(self.config.value_coef)
+        bc_w = float(self.config.bc_coef)
+
+        n = obs_t.shape[0]
+        bs = max(8, min(int(self.config.batch_size), n))
+        p_losses, v_losses, bc_losses = [], [], []
+
+        for _ in range(3):
+            perm = torch.randperm(n, device=self.device)
+            for start in range(0, n, bs):
+                idx = perm[start : start + bs]
+                new_logp, entropy, pred_v = self.policy.evaluate_actions(obs_t[idx], act_t[idx])
+                ratio = torch.exp(torch.clamp(new_logp - old_logp_t[idx], -10.0, 10.0))
+                surr1 = ratio * adv_t[idx]
+                surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv_t[idx]
+                p_loss = -torch.min(surr1, surr2).mean()
+                v_loss = F.mse_loss(pred_v, ret_t[idx])
+                total_loss = p_loss + val_coef * v_loss - ent_coef * entropy.mean()
+
+                bc_val = 0.0
+                if bc_w > 0.0 and len(self.human_bc) > 0:
+                    bc_term = self._compute_bc_loss_term(min(bs, len(self.human_bc)))
+                    if bc_term is not None:
+                        total_loss = total_loss + bc_w * bc_term
+                        bc_val = float(bc_term.item())
+
+                self.actor_opt.zero_grad()
+                total_loss.backward()
+                torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 0.5)
+                self.actor_opt.step()
+
+                p_losses.append(float(p_loss.item()))
+                v_losses.append(float(v_loss.item()))
+                bc_losses.append(bc_val)
+
+        self._clear_ppo_rollout()
+        self.policy_loss = float(np.mean(p_losses)) if p_losses else 0.0
+        self.value_loss = float(np.mean(v_losses)) if v_losses else 0.0
+        self.bc_loss = float(np.mean(bc_losses)) if bc_losses else 0.0
+        return self.policy_loss, self.value_loss, self.bc_loss
+
+    def update_sac(self) -> Tuple[float, float, float]:
+        """Run one SAC gradient step (twin Q + target soft-update + auto alpha + human BC)."""
+        if (
+            self.policy is None
+            or self.critic is None
+            or self.target_critic is None
+            or self.actor_opt is None
+            or self.critic_opt is None
+            or self.log_alpha is None
+            or self.alpha_opt is None
+            or len(self.replay) < 8
+        ):
+            return self.policy_loss, self.value_loss, self.bc_loss
+
+        bs = min(int(self.config.batch_size), len(self.replay))
+        obs_np, act_np, rew_np, nobs_np, done_np = self.replay.sample(bs)
+        obs = torch.as_tensor(obs_np, device=self.device)
+        act = torch.as_tensor(act_np, device=self.device)
+        rew = torch.as_tensor(rew_np, device=self.device)
+        nobs = torch.as_tensor(nobs_np, device=self.device)
+        done = torch.as_tensor(done_np, device=self.device)
+
+        alpha = torch.exp(self.log_alpha.detach())
+        gamma = float(self.config.gamma)
+        tau = 0.005
+
+        with torch.no_grad():
+            n_dist, _, _ = self.policy.get_distribution(nobs)
+            n_raw = n_dist.rsample()
+            n_act = torch.tanh(n_raw)
+            n_logp = (n_dist.log_prob(n_raw) - torch.log(1.0 - n_act.pow(2) + 1e-6)).sum(dim=-1)
+            tq1, tq2 = self.target_critic(nobs, n_act)
+            target_q = rew + gamma * (1.0 - done) * (torch.min(tq1, tq2) - alpha * n_logp)
+
+        q1, q2 = self.critic(obs, act)
+        q_loss = F.mse_loss(q1, target_q) + F.mse_loss(q2, target_q)
+        self.critic_opt.zero_grad()
+        q_loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.critic.parameters(), 1.0)
+        self.critic_opt.step()
+
+        dist, _, _ = self.policy.get_distribution(obs)
+        raw_a = dist.rsample()
+        pi_a = torch.tanh(raw_a)
+        logp = (dist.log_prob(raw_a) - torch.log(1.0 - pi_a.pow(2) + 1e-6)).sum(dim=-1)
+        pq1, pq2 = self.critic(obs, pi_a)
+        p_loss = (alpha * logp - torch.min(pq1, pq2)).mean()
+
+        bc_val = 0.0
+        bc_w = float(self.config.bc_coef)
+        if bc_w > 0.0 and len(self.human_bc) > 0:
+            bc_term = self._compute_bc_loss_term(min(bs, len(self.human_bc)))
+            if bc_term is not None:
+                p_loss = p_loss + bc_w * bc_term
+                bc_val = float(bc_term.item())
+
+        self.actor_opt.zero_grad()
+        p_loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 1.0)
+        self.actor_opt.step()
+
+        # Auto temperature alpha
+        target_entropy = -float(self.action_dim)
+        alpha_loss = -(self.log_alpha * (logp + target_entropy).detach()).mean()
+        self.alpha_opt.zero_grad()
+        alpha_loss.backward()
+        self.alpha_opt.step()
+
+        # Soft target update
+        with torch.no_grad():
+            for tp, p in zip(self.target_critic.parameters(), self.critic.parameters()):
+                tp.data.mul_(1.0 - tau).add_(tau * p.data)
+
+        self.policy_loss = float(p_loss.item())
+        self.value_loss = float(q_loss.item())
+        self.bc_loss = bc_val
+        return self.policy_loss, self.value_loss, self.bc_loss
+
+    def update_td3(self) -> Tuple[float, float, float]:
+        """Run one TD3 step (twin Q + target policy smoothing + delayed actor + human BC)."""
+        if (
+            self.policy is None
+            or self.target_policy is None
+            or self.critic is None
+            or self.target_critic is None
+            or self.actor_opt is None
+            or self.critic_opt is None
+            or len(self.replay) < 8
+        ):
+            return self.policy_loss, self.value_loss, self.bc_loss
+
+        bs = min(int(self.config.batch_size), len(self.replay))
+        obs_np, act_np, rew_np, nobs_np, done_np = self.replay.sample(bs)
+        obs = torch.as_tensor(obs_np, device=self.device)
+        act = torch.as_tensor(act_np, device=self.device)
+        rew = torch.as_tensor(rew_np, device=self.device)
+        nobs = torch.as_tensor(nobs_np, device=self.device)
+        done = torch.as_tensor(done_np, device=self.device)
+
+        with torch.no_grad():
+            noise = (torch.randn_like(act) * 0.2).clamp(-0.5, 0.5)
+            n_act = (self.target_policy.actor_only(nobs) + noise).clamp(-1.0, 1.0)
+            tq1, tq2 = self.target_critic(nobs, n_act)
+            target_q = rew + float(self.config.gamma) * (1.0 - done) * torch.min(tq1, tq2)
+
+        q1, q2 = self.critic(obs, act)
+        q_loss = F.mse_loss(q1, target_q) + F.mse_loss(q2, target_q)
+        self.critic_opt.zero_grad()
+        q_loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.critic.parameters(), 1.0)
+        self.critic_opt.step()
+
+        self._td3_step_counter += 1
+        bc_val = self.bc_loss
+        if self._td3_step_counter % 2 == 0:
+            pi_a = self.policy.actor_only(obs)
+            pq1, _ = self.critic(obs, pi_a)
+            p_loss = -pq1.mean()
+            if float(self.config.bc_coef) > 0.0 and len(self.human_bc) > 0:
+                bc_term = self._compute_bc_loss_term(min(bs, len(self.human_bc)))
+                if bc_term is not None:
+                    p_loss = p_loss + float(self.config.bc_coef) * bc_term
+                    bc_val = float(bc_term.item())
+            self.actor_opt.zero_grad()
+            p_loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 1.0)
+            self.actor_opt.step()
+            with torch.no_grad():
+                for tp, p in zip(self.target_critic.parameters(), self.critic.parameters()):
+                    tp.data.mul_(0.995).add_(0.005 * p.data)
+                for tp, p in zip(self.target_policy.parameters(), self.policy.parameters()):
+                    tp.data.mul_(0.995).add_(0.005 * p.data)
+            self.policy_loss = float(p_loss.item())
+
+        self.value_loss = float(q_loss.item())
+        self.bc_loss = bc_val
+        return self.policy_loss, self.value_loss, self.bc_loss
+
+    def update_bc_dagger(self) -> Tuple[float, float, float]:
+        """Run supervised BC / interactive DAgger update on human demonstrations."""
+        if self.policy is None or self.actor_opt is None or len(self.human_bc) == 0:
+            return self.policy_loss, self.value_loss, self.bc_loss
+        bs = min(max(8, int(self.config.batch_size)), len(self.human_bc))
+        bc_term = self._compute_bc_loss_term(bs)
+        if bc_term is None:
+            return self.policy_loss, self.value_loss, self.bc_loss
+        self.actor_opt.zero_grad()
+        bc_term.backward()
+        torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 1.0)
+        self.actor_opt.step()
+        val = float(bc_term.item())
+        self.policy_loss = val
+        self.value_loss = 0.0
+        self.bc_loss = val
+        return self.policy_loss, self.value_loss, self.bc_loss
+
+    # --- Single Sim/Train Step ---
+
+    def step_once(self, dt: float = 1.0 / 30.0, train_enabled: bool = True) -> Dict[str, Any]:
+        """Advance physics by 1 frame, compute reward, record dataset, and update policy."""
+        assert self.engine is not None, "PhysicsEngine not bound"
+        with self._lock:
+            if self._last_obs is None:
+                self._last_obs = self.engine.reset()
+                self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+
+            obs = self._last_obs
+            m = self.manual_state
+            manual_active = bool(self.config.human_override_enabled and (m.get("active") or m.get("sticky")))
+
+            if manual_active:
+                manual_dict = {
+                    "throttle": float(m.get("throttle", 0.0)),
+                    "pitch": float(m.get("pitch", 0.0)),
+                    "roll": float(m.get("roll", 0.0)),
+                    "yaw": float(m.get("yaw", 0.0)),
+                }
+                act_np = self.engine.mixer.manual_to_action(
+                    manual_dict["throttle"], manual_dict["pitch"], manual_dict["roll"], manual_dict["yaw"]
+                ).astype(np.float32)
+                logp_val = 0.0
+                val_est = 0.0
+                if self.policy is not None:
+                    with torch.no_grad():
+                        obs_t = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
+                        lp, _, v = self.policy.evaluate_actions(
+                            obs_t, torch.as_tensor(act_np, dtype=torch.float32, device=self.device).unsqueeze(0)
+                        )
+                        logp_val = float(lp.item())
+                        val_est = float(v.item())
+                control_source = "human_override"
+                self.human_bc.push(obs, act_np)
+            else:
+                manual_dict = None
+                if self.policy is not None and train_enabled:
+                    with torch.no_grad():
+                        obs_t = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
+                        a_t, lp_t, v_t = self.policy.act(obs_t, deterministic=False)
+                        act_np = a_t.squeeze(0).cpu().numpy().astype(np.float32)
+                        logp_val = float(lp_t.item())
+                        val_est = float(v_t.item())
+                    control_source = "ai_policy"
+                else:
+                    act_np = np.zeros(self.engine.action_dim, dtype=np.float32)
+                    logp_val = 0.0
+                    val_est = 0.0
+                    control_source = "idle"
+
+            next_obs, state_dict = self.engine.step(act_np, dt=dt, manual_override=manual_dict)
+            reward, _ = compute_reward(
+                self.config.reward,
+                prev_dist_goal=self._prev_dist_goal,
+                state_dict=state_dict,
+                bounds_m=self.engine.env.bounds_m,
+                robot_category=self.engine.robot.category,
+            )
+            self._prev_dist_goal = float(state_dict.get("dist_goal_m", 0.0))
+            crashed = bool(state_dict.get("crashed", False))
+            done = crashed or (self.episode_step + 1 >= int(self.config.max_episode_steps))
+
+            self.step_count += 1
+            self.episode_step += 1
+            self.last_reward = reward
+            self.episode_reward += reward
+
+            if train_enabled or manual_active:
+                self.total_transitions += 1
+                if control_source == "human_override":
+                    self.human_transitions += 1
+                self.dataset.record({
+                    "step": self.step_count,
+                    "episode": self.episode,
+                    "episode_step": self.episode_step,
+                    "timestamp": round(time.time(), 4),
+                    "control_source": control_source,
+                    "reward": round(float(reward), 5),
+                    "action": [round(float(x), 4) for x in act_np],
+                    "obs": [round(float(x), 4) for x in obs],
+                    "position": state_dict["position"],
+                    "velocity": state_dict["velocity"],
+                    "quaternion": state_dict["quaternion"],
+                    "angular_velocity": state_dict["angular_velocity"],
+                    "lidar_ranges": state_dict["lidar_ranges"],
+                    "min_lidar_m": state_dict["min_lidar_m"],
+                    "dist_goal_m": state_dict["dist_goal_m"],
+                    "power_w": state_dict["power_w"],
+                    "crashed": crashed,
+                    "crash_reason": state_dict.get("crash_reason", ""),
+                    "in_water": bool(state_dict.get("in_water", False)),
+                })
+
+            if train_enabled:
+                self.replay.push(obs, act_np, reward, next_obs, done)
+                algo = self.config.algorithm.lower()
+                if algo == "ppo":
+                    self._ppo_obs.append(obs.astype(np.float32))
+                    self._ppo_act.append(act_np.astype(np.float32))
+                    self._ppo_logp.append(logp_val)
+                    self._ppo_rew.append(float(reward))
+                    self._ppo_val.append(val_est)
+                    self._ppo_done.append(1.0 if done else 0.0)
+                    rollout_cap = max(16, int(self.config.rollout_steps))
+                    if len(self._ppo_obs) >= rollout_cap or (done and len(self._ppo_obs) >= 16):
+                        self.update_ppo()
+                elif algo == "sac":
+                    if len(self.replay) >= max(16, int(self.config.batch_size) // 2):
+                        self.update_sac()
+                elif algo == "td3":
+                    if len(self.replay) >= max(16, int(self.config.batch_size) // 2):
+                        self.update_td3()
+                elif algo == "bc_dagger":
+                    if len(self.human_bc) >= 4 and self.step_count % 4 == 0:
+                        self.update_bc_dagger()
+
+            self._last_obs = next_obs
+            is_training = self.mode == "training"
+            frame = self.engine.get_frame(
+                mode=self.mode,
+                control_source=control_source,
+                step=self.step_count,
+                episode=self.episode,
+                episode_step=self.episode_step,
+                reward=self.last_reward if (train_enabled or manual_active) else 0.0,
+                episode_reward=self.episode_reward if (train_enabled or manual_active) else 0.0,
+                total_transitions=self.total_transitions,
+                human_transitions=self.human_transitions,
+                policy_loss=self.policy_loss,
+                value_loss=self.value_loss,
+                bc_loss=self.bc_loss,
+                fps=self.fps,
+            )
+            frame["is_training"] = is_training
+
+            if done:
+                self.episode += 1
+                self.episode_step = 0
+                self.episode_reward = 0.0
+                self._last_obs = self.engine.reset()
+                self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+
+            return frame
+
+    # --- Async Loop Lifecycle ---
+
+    def _ensure_loop(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._loop_task is None or self._loop_task.done():
+            self._loop_task = loop.create_task(self._run_loop())
+
+    async def _run_loop(self) -> None:
+        last_t = time.perf_counter()
+        while self.mode in ("training", "preview"):
+            target_hz = max(10, min(60, int(self.config.target_sim_hz or 30)))
+            target_dt = 1.0 / float(target_hz)
+            t0 = time.perf_counter()
+            dt = max(0.01, min(0.06, t0 - last_t))
+            last_t = t0
+            self.fps = 0.8 * self.fps + 0.2 * (1.0 / max(1e-3, dt))
+
+            if self.engine is not None:
+                frame = self.step_once(dt=target_dt, train_enabled=(self.mode == "training"))
+                self._emit_frame(frame)
+
+            elapsed = time.perf_counter() - t0
+            await asyncio.sleep(max(0.002, target_dt - elapsed))
+
+    def start(self, override_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if override_cfg:
+            merged = self.config.model_dump()
+            for k, v in override_cfg.items():
+                if v is not None:
+                    merged[k] = v
+            self.update_config(RLConfig.model_validate(merged))
+        self.mode = "training"
+        self._ensure_loop()
+        return self.get_status()
+
+    def start_preview(self) -> Dict[str, Any]:
+        self.mode = "preview"
+        self._ensure_loop()
+        return self.get_status()
+
+    def pause(self) -> Dict[str, Any]:
+        if self.mode == "training":
+            self.mode = "paused"
+            self.dataset.flush()
+        return self.get_status()
+
+    def resume(self) -> Dict[str, Any]:
+        if self.mode in ("paused", "preview", "stopped"):
+            self.mode = "training"
+            self._ensure_loop()
+        return self.get_status()
+
+    def save_checkpoint(self, tag: str = "manual") -> str:
+        if self.policy is None:
+            return ""
+        ckpt_name = f"checkpoint_{self.config.algorithm}_{tag}_{int(time.time())}.pt"
+        ckpt_path = MODELS_DIR / ckpt_name
+        torch.save(
+            {
+                "algorithm": self.config.algorithm,
+                "policy_type": self.config.policy_type,
+                "obs_dim": self.obs_dim,
+                "action_dim": self.action_dim,
+                "step": self.step_count,
+                "episode": self.episode,
+                "policy_state_dict": self.policy.state_dict(),
+                "config": self.config.model_dump(),
+            },
+            str(ckpt_path),
+        )
+        self.last_checkpoint = str(ckpt_path)
+        return self.last_checkpoint
+
+    def stop(self) -> Dict[str, Any]:
+        self.mode = "stopped"
+        if self._loop_task and not self._loop_task.done():
+            self._loop_task.cancel()
+        self.dataset.flush()
+        if self.step_count > 0:
+            try:
+                self.save_checkpoint(tag="stop")
+            except Exception as exc:
+                logger.warning("Checkpoint save failed on stop: %s", exc)
+        return self.get_status()
+
+    def export_edge(self, precision: str = "fp32") -> Dict[str, Any]:
+        if self.policy is None:
+            if self.engine is not None:
+                self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+            else:
+                self._rebuild_networks(self.obs_dim, self.action_dim)
+        assert self.policy is not None
+        target_dev = self.engine.robot.edge_target.device_name if self.engine is not None else "Jetson Orin Nano"
+        prefix = f"{self.engine.robot.id if self.engine else 'dronelab'}_{self.config.policy_type}"
+        return export_edge_model(
+            self.policy,
+            obs_dim=self.obs_dim,
+            output_dir=MODELS_DIR,
+            filename_prefix=prefix,
+            precision=precision,
+            target_device=target_dev,
+        )
+
+    def get_status(self) -> Dict[str, Any]:
+        profile = (
+            estimate_edge_profile(
+                self.policy,
+                device_name=self.engine.robot.edge_target.device_name if self.engine else "Jetson Orin Nano",
+                precision=self.engine.robot.edge_target.precision if self.engine else "fp16",
+            )
+            if self.policy is not None
+            else {}
+        )
+        return {
+            "mode": self.mode,
+            "algorithm": self.config.algorithm,
+            "policy_type": self.config.policy_type,
+            "device": str(self.device),
+            "obs_dim": self.obs_dim,
+            "action_dim": self.action_dim,
+            "step": self.step_count,
+            "episode": self.episode,
+            "episode_step": self.episode_step,
+            "reward": round(self.last_reward, 4),
+            "episode_reward": round(self.episode_reward, 4),
+            "total_transitions": self.total_transitions,
+            "human_transitions": self.human_transitions,
+            "human_bc_buffer": len(self.human_bc),
+            "replay_buffer": len(self.replay),
+            "policy_loss": round(self.policy_loss, 6),
+            "value_loss": round(self.value_loss, 6),
+            "bc_loss": round(self.bc_loss, 6),
+            "fps": round(self.fps, 1),
+            "last_checkpoint": self.last_checkpoint,
+            "edge_profile": profile,
+        }
+
+
+_rl_mgr_singleton: Optional[OnlineRLManager] = None
+
+
+def get_rl_manager() -> OnlineRLManager:
+    global _rl_mgr_singleton
+    if _rl_mgr_singleton is None:
+        _rl_mgr_singleton = OnlineRLManager()
+    return _rl_mgr_singleton

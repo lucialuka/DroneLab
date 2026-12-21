@@ -1,0 +1,423 @@
+"""Canonical Pydantic v2 schemas locked across DroneLab backend and frontend."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+ActuatorType = Literal[
+    "rotor", "thruster", "wheel", "steering", "control_surface", "joint"
+]
+RobotCategory = Literal[
+    "quadrotor_x",
+    "quadrotor_plus",
+    "hexarotor",
+    "octorotor",
+    "coaxial",
+    "fixed_wing",
+    "vtol_tiltrotor",
+    "ugv_rover",
+    "quadruped",
+    "humanoid",
+    "auv_underwater",
+    "custom",
+]
+ControlMode = Literal[
+    "direct_motor",
+    "ctbr",
+    "attitude",
+    "rover_ackermann",
+    "quadruped_vel",
+    "auv_wrench",
+]
+IncidentType = Literal[
+    "dropped_object",
+    "bird_strike",
+    "projectile_bullet",
+    "wind_gust",
+    "moving_obstacle",
+    "motor_failure",
+    "gps_jamming",
+]
+TriggerMode = Literal["time_s", "proximity_m", "random_interval", "manual"]
+EnvSource = Literal["preset", "real_world_map", "imported_3d", "ai_generated"]
+WeatherType = Literal["clear", "overcast", "fog", "rain", "night"]
+PrecisionType = Literal["fp32", "fp16", "int8"]
+RLAlgorithm = Literal["ppo", "sac", "td3", "bc_dagger"]
+PolicyType = Literal["edge_mlp", "edge_gru", "lidar_cnn", "hf_backbone_adapter"]
+ControlSource = Literal["ai_policy", "human_override", "idle"]
+
+
+class ActuatorSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = "m1"
+    name: str = "Motor 1"
+    type: ActuatorType = "rotor"
+    position: List[float] = Field(default_factory=lambda: [0.18, 0.18, 0.02])
+    axis: List[float] = Field(default_factory=lambda: [0.0, 0.0, 1.0])
+    spin_direction: Literal[1, -1, 0] = -1
+    kv_rpm_per_v: float = 920.0
+    winding_resistance_ohm: float = 0.12
+    no_load_current_a: float = 0.5
+    max_current_a: float = 25.0
+    motor_time_constant_s: float = 0.03
+    rotor_inertia_kgm2: float = 1.5e-5
+    prop_diameter_m: float = 0.254
+    prop_pitch_m: float = 0.114
+    blade_count: int = 2
+    thrust_coeff_kt: float = 1.1e-5
+    torque_coeff_kq: float = 2.2e-7
+    max_rpm: float = 10000.0
+    min_cmd: float = 0.0
+    max_cmd: float = 1.0
+    esc_protocol: str = "DShot600"
+
+
+class BatterySpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    chemistry: str = "LiPo"
+    cells_s: int = 4
+    nominal_voltage_v: float = 14.8
+    max_voltage_v: float = 16.8
+    cutoff_voltage_v: float = 13.2
+    capacity_mah: float = 5000.0
+    c_rating: float = 50.0
+    internal_resistance_ohm: float = 0.02
+    avionics_power_w: float = 8.0
+    compute_power_w: float = 10.0
+
+
+class SensorSuiteSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    imu_hz: int = 400
+    imu_gyro_noise: float = 0.002
+    imu_accel_noise: float = 0.02
+    gps_noise_m: float = 0.5
+    baro_noise_m: float = 0.2
+    lidar_enabled: bool = True
+    lidar_rays: int = 32
+    lidar_fov_deg: float = 360.0
+    lidar_max_range_m: float = 25.0
+    camera_enabled: bool = True
+    camera_fov_deg: float = 90.0
+    camera_resolution: List[int] = Field(default_factory=lambda: [640, 480])
+    optical_flow: bool = True
+
+
+class EdgeHardwareTarget(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    device_name: str = "Jetson Orin Nano"
+    tops: float = 40.0
+    vram_mb: int = 8192
+    target_hz: int = 50
+    precision: PrecisionType = "fp16"
+
+
+class DerivedMetrics(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    num_control_inputs: int = 4
+    max_total_thrust_n: float = 40.0
+    hover_twr: float = 2.0
+    est_endurance_min: float = 20.0
+    allocation_matrix: List[List[float]] = Field(default_factory=list)
+    allocation_rank: int = 4
+
+
+class RobotSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = "holybro_x500_v2"
+    name: str = "PX4 Holybro X500 V2"
+    manufacturer: str = "Holybro / PX4"
+    category: RobotCategory = "quadrotor_x"
+    description: str = "Open-source PX4 research quadrotor platform."
+    open_source_repo: Optional[str] = "https://github.com/PX4/PX4-Autopilot"
+    mass_kg: float = 1.65
+    payload_kg: float = 0.5
+    dimensions_m: List[float] = Field(default_factory=lambda: [0.5, 0.5, 0.22])
+    wheelbase_m: float = 0.5
+    com_offset_m: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    inertia_matrix: List[List[float]] = Field(
+        default_factory=lambda: [
+            [0.029, 0.0, 0.0],
+            [0.0, 0.029, 0.0],
+            [0.0, 0.0, 0.055],
+        ]
+    )
+    drag_coeffs: List[float] = Field(default_factory=lambda: [0.35, 0.35, 0.65])
+    frontal_areas_m2: List[float] = Field(default_factory=lambda: [0.06, 0.06, 0.14])
+    restitution: float = 0.2
+    ground_friction: float = 0.7
+    buoyancy_volume_m3: float = 0.0025
+    control_mode: ControlMode = "ctbr"
+    actuators: List[ActuatorSpec] = Field(default_factory=list)
+    battery: BatterySpec = Field(default_factory=BatterySpec)
+    sensors: SensorSuiteSpec = Field(default_factory=SensorSuiteSpec)
+    edge_target: EdgeHardwareTarget = Field(default_factory=EdgeHardwareTarget)
+    model_asset_url: Optional[str] = None
+    model_format: Optional[str] = None
+    procedural_style: Optional[str] = "quad_x_carbon"
+    derived_metrics: Optional[DerivedMetrics] = None
+
+
+class IncidentSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = "inc_bird_1"
+    name: str = "Bird Strike"
+    type: IncidentType = "bird_strike"
+    enabled: bool = True
+    trigger_mode: TriggerMode = "manual"
+    trigger_value: float = 5.0
+    spawn_offset_m: List[float] = Field(default_factory=lambda: [12.0, 3.0, 2.0])
+    velocity_mps: List[float] = Field(default_factory=lambda: [-10.0, -2.0, -0.5])
+    mass_kg: float = 0.45
+    radius_m: float = 0.35
+    target_drone: bool = True
+    randomize: bool = True
+    motor_index: Optional[int] = None
+    gust_mps: Optional[List[float]] = None
+    duration_s: float = 4.0
+
+
+class PhysicsParams(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    gravity_mps2: float = 9.80665
+    air_density_kgm3: float = 1.225
+    temperature_c: float = 15.0
+    pressure_hpa: float = 1013.25
+    humidity_pct: float = 45.0
+    wind_mps: List[float] = Field(default_factory=lambda: [1.5, 0.5, 0.0])
+    turbulence_intensity: float = 0.15
+    ground_friction_static: float = 0.85
+    ground_friction_dynamic: float = 0.65
+    ground_material: str = "asphalt"
+    water_enabled: bool = False
+    water_level_m: float = 0.0
+    water_density_kgm3: float = 1025.0
+    water_current_mps: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    ground_effect_enabled: bool = True
+    vortex_ring_enabled: bool = True
+    physics_hz: int = 240
+
+
+class TerrainData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    grid_size: int = 65
+    size_m: float = 200.0
+    min_height_m: float = 0.0
+    max_height_m: float = 0.0
+    heights: List[float] = Field(default_factory=list)
+
+
+class GeoBBox(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    south: float
+    west: float
+    north: float
+    east: float
+    center_lat: float
+    center_lon: float
+    zoom: int = 15
+    location_name: str = "Selected Region"
+
+
+class BuildingSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = "b1"
+    position: List[float] = Field(default_factory=lambda: [15.0, 10.0, 0.0])
+    size: List[float] = Field(default_factory=lambda: [8.0, 8.0, 14.0])
+    rotation_y: float = 0.0
+    color: str = "#4a5568"
+    kind: str = "building"
+
+
+class TreeSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = "t1"
+    position: List[float] = Field(default_factory=lambda: [-12.0, 8.0, 0.0])
+    height_m: float = 9.0
+    radius_m: float = 2.4
+    trunk_radius_m: float = 0.35
+    kind: str = "pine"
+
+
+class WaterZoneSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = "w1"
+    center: List[float] = Field(default_factory=lambda: [0.0, 0.0])
+    size: List[float] = Field(default_factory=lambda: [60.0, 20.0])
+    level_m: float = 0.0
+    kind: str = "river"
+    flow_mps: List[float] = Field(default_factory=lambda: [0.8, 0.0, 0.0])
+
+
+class EnvironmentSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = "alpine_canyon"
+    name: str = "Alpine Canyon & River"
+    source: EnvSource = "preset"
+    description: str = "High-altitude canyon with river basin, rocky cliffs, and valley wind shear."
+    bounds_m: List[float] = Field(default_factory=lambda: [200.0, 200.0, 80.0])
+    geo_bbox: Optional[GeoBBox] = None
+    physics: PhysicsParams = Field(default_factory=PhysicsParams)
+    terrain: TerrainData = Field(default_factory=TerrainData)
+    buildings: List[BuildingSpec] = Field(default_factory=list)
+    trees: List[TreeSpec] = Field(default_factory=list)
+    water_zones: List[WaterZoneSpec] = Field(default_factory=list)
+    waypoints: List[List[float]] = Field(
+        default_factory=lambda: [
+            [0.0, 0.0, 5.0],
+            [18.0, 12.0, 8.0],
+            [35.0, -8.0, 10.0],
+            [10.0, -20.0, 7.0],
+        ]
+    )
+    spawn_position: List[float] = Field(default_factory=lambda: [0.0, 0.0, 2.5])
+    incidents: List[IncidentSpec] = Field(default_factory=list)
+    world_asset_url: Optional[str] = None
+    weather: WeatherType = "clear"
+    source_metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class RewardConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    goal_progress_weight: float = 4.0
+    goal_reached_bonus: float = 25.0
+    obstacle_clearance_weight: float = 0.8
+    stability_weight: float = 0.4
+    energy_weight: float = 0.05
+    jerk_weight: float = 0.1
+    crash_penalty: float = -35.0
+    out_of_bounds_penalty: float = -20.0
+    incident_survival_bonus: float = 10.0
+    human_bc_weight: float = 1.5
+    custom_expression: str = ""
+    preset_name: str = "balanced_flight"
+
+
+class RLConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    algorithm: RLAlgorithm = "ppo"
+    policy_type: PolicyType = "edge_mlp"
+    learning_rate: float = 3e-4
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    clip_ratio: float = 0.2
+    entropy_coef: float = 0.01
+    value_coef: float = 0.5
+    batch_size: int = 64
+    rollout_steps: int = 128
+    hidden_dims: List[int] = Field(default_factory=lambda: [128, 128])
+    max_episode_steps: int = 500
+    num_episodes: int = 1000
+    target_sim_hz: int = 30
+    device: str = "auto"
+    bc_coef: float = 1.5
+    human_override_enabled: bool = True
+    seed: int = 42
+    reward: RewardConfig = Field(default_factory=RewardConfig)
+
+
+class ModelHostConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    provider: str = "local"
+    model_id: str = "edge_mlp"
+    local_path: Optional[str] = None
+    hf_repo_id: Optional[str] = None
+    device: str = "auto"
+    precision: PrecisionType = "fp32"
+    checkpoint_name: Optional[str] = None
+
+
+class SSHConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    host: str = ""
+    port: int = 22
+    username: str = ""
+    password: Optional[str] = None
+    key_path: Optional[str] = None
+    remote_dir: str = "~/dronelab_runs"
+    python_bin: str = "python3"
+    gpu_ids: str = "0"
+
+
+class ExportConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    format: Literal["jsonl", "csv", "parquet", "npz", "lerobot_zip"] = "jsonl"
+    fields: Optional[List[str]] = None
+    include_lidar: bool = True
+    include_human_only: bool = False
+    episode: Optional[int] = None
+    custom_mapping_json: Optional[str] = None
+    filename_prefix: str = "dronelab_dataset"
+
+
+class SimStateSnapshot(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    t: float = 0.0
+    position: List[float] = Field(default_factory=lambda: [0.0, 0.0, 2.5])
+    velocity: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    quaternion: List[float] = Field(default_factory=lambda: [1.0, 0.0, 0.0, 0.0])
+    angular_velocity: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    actuator_outputs: List[float] = Field(default_factory=list)
+    motor_rpms: List[float] = Field(default_factory=list)
+    battery_voltage_v: float = 16.2
+    battery_soc: float = 1.0
+    power_w: float = 18.0
+    wind_mps: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    lidar_ranges: List[float] = Field(default_factory=list)
+    min_lidar_m: float = 25.0
+    dist_goal_m: float = 10.0
+    goal_index: int = 0
+    goal_position: List[float] = Field(default_factory=lambda: [18.0, 12.0, 8.0])
+    crashed: bool = False
+    crash_reason: str = ""
+    in_water: bool = False
+    grounded: bool = False
+    gps_jammed: bool = False
+    failed_motors: List[int] = Field(default_factory=list)
+
+
+class SimFrame(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["sim_frame"] = "sim_frame"
+    mode: Literal["training", "preview", "stopped", "paused"] = "preview"
+    control_source: ControlSource = "idle"
+    step: int = 0
+    episode: int = 0
+    episode_step: int = 0
+    reward: float = 0.0
+    episode_reward: float = 0.0
+    total_transitions: int = 0
+    human_transitions: int = 0
+    policy_loss: float = 0.0
+    value_loss: float = 0.0
+    bc_loss: float = 0.0
+    state: SimStateSnapshot = Field(default_factory=SimStateSnapshot)
+    active_incidents: List[Dict[str, Any]] = Field(default_factory=list)
+    events: List[Dict[str, Any]] = Field(default_factory=list)
+    lidar_rays_world: List[List[float]] = Field(default_factory=list)
+    trajectory: List[List[float]] = Field(default_factory=list)
+    fps: float = 30.0

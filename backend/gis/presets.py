@@ -1,0 +1,358 @@
+"""Six detailed procedural simulation environment presets in metric ENU coordinates."""
+
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Optional
+
+import numpy as np
+
+from backend.schemas.models import (
+    BuildingSpec,
+    EnvironmentSpec,
+    IncidentSpec,
+    PhysicsParams,
+    TerrainData,
+    TreeSpec,
+    WaterZoneSpec,
+)
+
+
+def _sample_height(heights: np.ndarray, size_m: float, x: float, y: float) -> float:
+    g = heights.shape[0]
+    half = 0.5 * size_m
+    cell = size_m / float(g - 1)
+    u = float(np.clip((x + half) / cell, 0.0, g - 1.0001))
+    v = float(np.clip((y + half) / cell, 0.0, g - 1.0001))
+    c0, r0 = int(u), int(v)
+    c1, r1 = min(g - 1, c0 + 1), min(g - 1, r0 + 1)
+    fu, fv = u - c0, v - r0
+    h0 = heights[r0, c0] * (1 - fu) + heights[r0, c1] * fu
+    h1 = heights[r1, c0] * (1 - fu) + heights[r1, c1] * fu
+    return float(h0 * (1 - fv) + h1 * fv)
+
+
+def _make_terrain(grid_size: int, size_m: float, fn) -> tuple[TerrainData, np.ndarray]:
+    xs = np.linspace(-size_m * 0.5, size_m * 0.5, grid_size)
+    ys = np.linspace(-size_m * 0.5, size_m * 0.5, grid_size)
+    arr = np.zeros((grid_size, grid_size), dtype=np.float64)
+    for r, y in enumerate(ys):
+        for c, x in enumerate(xs):
+            arr[r, c] = float(fn(float(x), float(y)))
+    td = TerrainData(
+        grid_size=grid_size,
+        size_m=size_m,
+        min_height_m=round(float(arr.min()), 3),
+        max_height_m=round(float(arr.max()), 3),
+        heights=[round(float(v), 3) for v in arr.ravel().tolist()],
+    )
+    return td, arr
+
+
+def _alpine_canyon() -> EnvironmentSpec:
+    size = 200.0
+    g = 65
+    def h(x: float, y: float) -> float:
+        river_meander = 12.0 * math.sin(y * 0.045)
+        d_river = abs(x - river_meander)
+        canyon = min(28.0, (max(0.0, d_river - 12.0) / 55.0) ** 1.55 * 28.0)
+        ridge = 2.6 * math.sin(x * 0.06) * math.cos(y * 0.05) + 1.4 * math.sin(y * 0.11 + x * 0.03)
+        bed = -1.6 if d_river < 11.0 else 0.0
+        return max(-2.2, canyon + ridge * min(1.0, d_river / 18.0) + bed)
+
+    td, arr = _make_terrain(g, size, h)
+    trees: List[TreeSpec] = []
+    rng = np.random.default_rng(101)
+    for i in range(44):
+        tx = float(rng.uniform(-78, 78))
+        ty = float(rng.uniform(-78, 78))
+        if abs(tx - 12.0 * math.sin(ty * 0.045)) < 16.0:
+            continue
+        tz = _sample_height(arr, size, tx, ty)
+        trees.append(TreeSpec(id=f"pine_{i}", position=[round(tx, 2), round(ty, 2), round(tz, 2)], height_m=round(float(rng.uniform(7.0, 14.0)), 2), radius_m=round(float(rng.uniform(1.8, 3.0)), 2), kind="pine"))
+    buildings = [
+        BuildingSpec(id="ranger_outpost", position=[28.0, -24.0, round(_sample_height(arr, size, 28.0, -24.0), 2)], size=[9.0, 7.0, 6.5], color="#5c5346", kind="cabin"),
+        BuildingSpec(id="weather_tower", position=[-32.0, 18.0, round(_sample_height(arr, size, -32.0, 18.0), 2)], size=[4.5, 4.5, 16.0], color="#4a5568", kind="tower"),
+    ]
+    return EnvironmentSpec(
+        id="alpine_canyon",
+        name="Alpine Canyon & River",
+        source="preset",
+        description="High-altitude granite canyon bisected by a fast glacier river with valley shear gusts and eagle intercepts.",
+        bounds_m=[size, size, 85.0],
+        physics=PhysicsParams(
+            air_density_kgm3=1.06,
+            temperature_c=9.0,
+            pressure_hpa=845.0,
+            humidity_pct=38.0,
+            wind_mps=[3.2, 1.4, -0.2],
+            turbulence_intensity=0.28,
+            ground_friction_static=0.92,
+            ground_friction_dynamic=0.72,
+            ground_material="rock",
+            water_enabled=True,
+            water_level_m=-0.3,
+            water_density_kgm3=1002.0,
+            water_current_mps=[0.0, 1.8, 0.0],
+        ),
+        terrain=td,
+        buildings=buildings,
+        trees=trees,
+        water_zones=[WaterZoneSpec(id="alpine_river", center=[0.0, 0.0], size=[26.0, 200.0], level_m=-0.3, kind="river", flow_mps=[0.0, 1.8, 0.0])],
+        waypoints=[[0.0, -18.0, 6.0], [6.0, 5.0, 8.5], [10.0, 28.0, 11.0], [-14.0, 16.0, 9.0]],
+        spawn_position=[0.0, -18.0, 4.5],
+        incidents=[
+            IncidentSpec(id="eagle_intercept", name="Alpine Eagle Strike", type="bird_strike", enabled=True, trigger_mode="random_interval", trigger_value=14.0, spawn_offset_m=[16.0, 6.0, 3.0], velocity_mps=[-12.0, -3.0, -0.5], mass_kg=0.9, radius_m=0.5),
+            IncidentSpec(id="valley_gust", name="Canyon Wind Shear", type="wind_gust", enabled=True, trigger_mode="random_interval", trigger_value=12.0, gust_mps=[8.5, -4.0, -1.8], duration_s=4.0),
+        ],
+        weather="clear",
+    )
+
+
+def _urban_skyscrapers() -> EnvironmentSpec:
+    size = 200.0
+    td, arr = _make_terrain(65, size, lambda x, y: 0.08 * math.sin(x * 0.03) * math.cos(y * 0.03))
+    rng = np.random.default_rng(202)
+    buildings: List[BuildingSpec] = []
+    coords = [
+        (-28, -28, 16, 16, 36), (0, -34, 18, 14, 24), (28, -26, 15, 18, 42),
+        (-32, 4, 16, 18, 48), (30, 4, 16, 16, 32),
+        (-26, 32, 18, 16, 28), (4, 34, 20, 14, 44), (30, 32, 16, 18, 38),
+        (-56, -12, 18, 22, 54), (58, -14, 18, 20, 50),
+        (-54, 24, 16, 16, 30), (56, 26, 18, 18, 36),
+    ]
+    palette = ["#2d3748", "#344156", "#3d4c63", "#253042"]
+    for idx, (bx, by, sx, sy, sz) in enumerate(coords):
+        buildings.append(
+            BuildingSpec(
+                id=f"tower_{idx}",
+                position=[float(bx), float(by), 0.0],
+                size=[float(sx), float(sy), float(sz)],
+                color=palette[idx % len(palette)],
+                kind="skyscraper",
+            )
+        )
+    trees = [
+        TreeSpec(id=f"street_tree_{i}", position=[round(float(x), 1), round(float(y), 1), 0.0], height_m=round(float(rng.uniform(5.0, 8.0)), 1), radius_m=1.8, kind="oak")
+        for i, (x, y) in enumerate([(-14, -14), (14, -14), (-14, 16), (14, 16), (0, 18), (0, -18)])
+    ]
+    return EnvironmentSpec(
+        id="urban_corridor",
+        name="Urban Skyscraper Corridor",
+        source="preset",
+        description="Dense downtown canyon with multipath GNSS jamming, Venturi crosswinds, dropped debris, and tall glass towers.",
+        bounds_m=[size, size, 90.0],
+        physics=PhysicsParams(
+            wind_mps=[2.8, -1.5, 0.0],
+            turbulence_intensity=0.35,
+            ground_friction_static=0.88,
+            ground_friction_dynamic=0.68,
+            ground_material="asphalt",
+        ),
+        terrain=td,
+        buildings=buildings,
+        trees=trees,
+        waypoints=[[-8.0, -2.0, 8.0], [10.0, 12.0, 14.0], [8.0, -12.0, 12.0], [-10.0, 14.0, 18.0]],
+        spawn_position=[-8.0, -2.0, 6.0],
+        incidents=[
+            IncidentSpec(id="dropped_bottle", name="Dropped Rooftop Bottle", type="dropped_object", enabled=True, trigger_mode="manual", spawn_offset_m=[0.5, 0.5, 10.0], velocity_mps=[0.0, 0.0, -2.0], mass_kg=0.7, radius_m=0.25),
+            IncidentSpec(id="pigeon_flock", name="Urban Bird Strike", type="bird_strike", enabled=True, trigger_mode="random_interval", trigger_value=16.0, spawn_offset_m=[14.0, -5.0, 2.0], velocity_mps=[-10.0, 2.0, 0.0], mass_kg=0.45, radius_m=0.35),
+            IncidentSpec(id="urban_jam", name="Multipath GNSS Jamming", type="gps_jamming", enabled=True, trigger_mode="manual", duration_s=5.0),
+        ],
+        weather="overcast",
+    )
+
+
+def _pine_forest() -> EnvironmentSpec:
+    size = 180.0
+    def h(x: float, y: float) -> float:
+        return 3.5 * math.sin(x * 0.035) * math.cos(y * 0.03) + 1.8 * math.cos((x + y) * 0.05) + 0.0005 * (x * x + y * y)
+
+    td, arr = _make_terrain(65, size, h)
+    rng = np.random.default_rng(303)
+    trees: List[TreeSpec] = []
+    for i in range(68):
+        tx = float(rng.uniform(-74, 74))
+        ty = float(rng.uniform(-74, 74))
+        if math.hypot(tx, ty) < 8.0:
+            continue
+        tz = _sample_height(arr, size, tx, ty)
+        trees.append(TreeSpec(id=f"forest_pine_{i}", position=[round(tx, 2), round(ty, 2), round(tz, 2)], height_m=round(float(rng.uniform(8.5, 16.5)), 2), radius_m=round(float(rng.uniform(2.0, 3.4)), 2), kind="pine"))
+    return EnvironmentSpec(
+        id="pine_forest",
+        name="Dense Pine Forest & Wind",
+        source="preset",
+        description="Sloped conifer woodland requiring aggressive 3D LiDAR obstacle avoidance and canopy turbulence rejection.",
+        bounds_m=[size, size, 65.0],
+        physics=PhysicsParams(
+            temperature_c=13.0,
+            humidity_pct=68.0,
+            wind_mps=[2.5, 2.2, -0.15],
+            turbulence_intensity=0.38,
+            ground_friction_static=0.95,
+            ground_friction_dynamic=0.78,
+            ground_material="forest_soil",
+        ),
+        terrain=td,
+        trees=trees,
+        waypoints=[[0.0, 0.0, 5.5], [22.0, 14.0, 6.5], [14.0, -24.0, 7.0], [-24.0, -8.0, 6.0]],
+        spawn_position=[0.0, 0.0, 4.5],
+        incidents=[
+            IncidentSpec(id="canopy_gust", name="Canopy Crosswind Burst", type="wind_gust", enabled=True, trigger_mode="random_interval", trigger_value=11.0, gust_mps=[7.5, 5.5, -1.5], duration_s=3.5),
+            IncidentSpec(id="forest_bird", name="Forest Hawk Intercept", type="bird_strike", enabled=True, trigger_mode="manual", spawn_offset_m=[15.0, 4.0, 2.0], velocity_mps=[-12.0, -2.0, -0.4], mass_kg=0.8, radius_m=0.4),
+        ],
+        weather="fog",
+    )
+
+
+def _industrial_warehouse() -> EnvironmentSpec:
+    size = 140.0
+    td, _ = _make_terrain(65, size, lambda x, y: 0.0)
+    buildings = [
+        BuildingSpec(id="rack_a1", position=[-14.0, 12.0, 0.0], size=[4.0, 18.0, 10.0], color="#434b5c", kind="warehouse_rack"),
+        BuildingSpec(id="rack_a2", position=[0.0, 12.0, 0.0], size=[4.0, 18.0, 10.0], color="#434b5c", kind="warehouse_rack"),
+        BuildingSpec(id="rack_a3", position=[14.0, 12.0, 0.0], size=[4.0, 18.0, 10.0], color="#434b5c", kind="warehouse_rack"),
+        BuildingSpec(id="rack_b1", position=[-14.0, -14.0, 0.0], size=[4.0, 16.0, 9.0], color="#3b4252", kind="warehouse_rack"),
+        BuildingSpec(id="rack_b2", position=[14.0, -14.0, 0.0], size=[4.0, 16.0, 9.0], color="#3b4252", kind="warehouse_rack"),
+        BuildingSpec(id="pillar_n", position=[0.0, -28.0, 0.0], size=[2.5, 2.5, 16.0], color="#64748b", kind="pillar"),
+        BuildingSpec(id="wall_w", position=[-36.0, 0.0, 0.0], size=[2.0, 68.0, 16.0], color="#1e293b", kind="wall"),
+        BuildingSpec(id="wall_e", position=[36.0, 0.0, 0.0], size=[2.0, 68.0, 16.0], color="#1e293b", kind="wall"),
+    ]
+    return EnvironmentSpec(
+        id="industrial_warehouse",
+        name="Industrial Warehouse Course",
+        source="preset",
+        description="GPS-denied indoor logistics bay with shelving aisles, moving crane hazards, and motor-fault recovery testing.",
+        bounds_m=[size, size, 30.0],
+        physics=PhysicsParams(
+            wind_mps=[0.3, 0.1, 0.0],
+            turbulence_intensity=0.08,
+            ground_friction_static=0.72,
+            ground_friction_dynamic=0.52,
+            ground_material="concrete",
+            ground_effect_enabled=True,
+        ),
+        terrain=td,
+        buildings=buildings,
+        waypoints=[[-7.0, -2.0, 3.8], [7.0, 12.0, 4.5], [7.0, -14.0, 3.8], [-22.0, 0.0, 4.2]],
+        spawn_position=[-7.0, -2.0, 3.2],
+        incidents=[
+            IncidentSpec(id="crane_arm", name="Moving Gantry Crane", type="moving_obstacle", enabled=True, trigger_mode="time_s", trigger_value=1.0, spawn_offset_m=[10.0, 0.0, 0.5], velocity_mps=[0.0, 3.8, 0.0], mass_kg=60.0, radius_m=1.2, duration_s=120.0),
+            IncidentSpec(id="motor_fail", name="Rotor #1 ESC Failure", type="motor_failure", enabled=True, trigger_mode="manual", motor_index=0, duration_s=5.0),
+            IncidentSpec(id="pallet_drop", name="Dropped Cargo Box", type="dropped_object", enabled=True, trigger_mode="manual", spawn_offset_m=[0.3, 0.2, 7.5], velocity_mps=[0.0, 0.0, -1.5], mass_kg=1.2, radius_m=0.35),
+        ],
+        weather="night",
+    )
+
+
+def _coastal_harbor() -> EnvironmentSpec:
+    size = 220.0
+    def h(x: float, y: float) -> float:
+        # Land pier & headland on west (-X), open harbor water on east (+X)
+        coast = -18.0 + 10.0 * math.sin(y * 0.04)
+        if x < coast:
+            return min(14.0, (coast - x) * 0.28 + 1.2 * math.cos(y * 0.07))
+        return max(-12.0, -(x - coast) * 0.22 - 1.5)
+
+    td, arr = _make_terrain(65, size, h)
+    buildings = [
+        BuildingSpec(id="dock_office", position=[-42.0, -12.0, round(_sample_height(arr, size, -42.0, -12.0), 2)], size=[14.0, 10.0, 8.0], color="#475569", kind="building"),
+        BuildingSpec(id="lighthouse", position=[-38.0, 32.0, round(_sample_height(arr, size, -38.0, 32.0), 2)], size=[5.5, 5.5, 24.0], color="#94a3b8", kind="tower"),
+        BuildingSpec(id="pier_warehouse", position=[-28.0, 6.0, round(_sample_height(arr, size, -28.0, 6.0), 2)], size=[10.0, 22.0, 7.0], color="#334155", kind="warehouse"),
+    ]
+    return EnvironmentSpec(
+        id="coastal_harbor",
+        name="Coastal Harbor (Water + Wind)",
+        source="preset",
+        description="Marine harbor with ocean currents, salt-air density, seawall, and multi-domain air/AUV water zone.",
+        bounds_m=[size, size, 80.0],
+        physics=PhysicsParams(
+            air_density_kgm3=1.24,
+            temperature_c=17.0,
+            humidity_pct=82.0,
+            wind_mps=[5.5, -2.5, 0.0],
+            turbulence_intensity=0.32,
+            ground_material="sand_concrete",
+            water_enabled=True,
+            water_level_m=0.0,
+            water_density_kgm3=1025.0,
+            water_current_mps=[0.6, 1.1, 0.0],
+        ),
+        terrain=td,
+        buildings=buildings,
+        water_zones=[WaterZoneSpec(id="harbor_sea", center=[48.0, 0.0], size=[145.0, 220.0], level_m=0.0, kind="ocean", flow_mps=[0.6, 1.1, 0.0])],
+        waypoints=[[12.0, 0.0, 6.0], [34.0, 20.0, 8.0], [32.0, -22.0, 7.0], [-10.0, 12.0, 9.0]],
+        spawn_position=[12.0, 0.0, 5.5],
+        incidents=[
+            IncidentSpec(id="sea_squall", name="Coastal Microburst", type="wind_gust", enabled=True, trigger_mode="random_interval", trigger_value=13.0, gust_mps=[10.0, -5.0, -1.2], duration_s=4.5),
+            IncidentSpec(id="seagull", name="Seabird Intercept", type="bird_strike", enabled=True, trigger_mode="manual", spawn_offset_m=[14.0, 4.0, 2.5], velocity_mps=[-11.0, -2.0, -0.3], mass_kg=0.6, radius_m=0.4),
+        ],
+        weather="rain",
+    )
+
+
+def _mojave_range() -> EnvironmentSpec:
+    size = 260.0
+    def h(x: float, y: float) -> float:
+        dunes = 1.8 * math.sin(x * 0.028 + y * 0.015) + 1.2 * math.cos(y * 0.04)
+        mesa = 14.0 * math.exp(-(((x - 58.0) / 28.0) ** 2 + ((y - 42.0) / 24.0) ** 2))
+        mesa2 = 10.0 * math.exp(-(((x + 62.0) / 26.0) ** 2 + ((y + 38.0) / 22.0) ** 2))
+        return dunes + mesa + mesa2
+
+    td, arr = _make_terrain(65, size, h)
+    buildings = [
+        BuildingSpec(id="test_hangar", position=[-28.0, -20.0, round(_sample_height(arr, size, -28.0, -20.0), 2)], size=[18.0, 14.0, 7.5], color="#7c6d59", kind="hangar"),
+        BuildingSpec(id="radar_pad", position=[26.0, -18.0, round(_sample_height(arr, size, 26.0, -18.0), 2)], size=[7.0, 7.0, 12.0], color="#64748b", kind="radar"),
+    ]
+    return EnvironmentSpec(
+        id="mojave_test_range",
+        name="Mojave Desert Test Range",
+        source="preset",
+        description="Hot-and-high low-density desert proving ground with long-range ballistic projectile, gust, and GNSS-denied stress tests.",
+        bounds_m=[size, size, 120.0],
+        physics=PhysicsParams(
+            air_density_kgm3=1.08,
+            temperature_c=38.0,
+            pressure_hpa=942.0,
+            humidity_pct=14.0,
+            wind_mps=[4.2, 1.8, 0.25],
+            turbulence_intensity=0.25,
+            ground_friction_static=0.78,
+            ground_friction_dynamic=0.58,
+            ground_material="desert_sand",
+        ),
+        terrain=td,
+        buildings=buildings,
+        waypoints=[[0.0, 0.0, 10.0], [38.0, 26.0, 16.0], [45.0, -32.0, 14.0], [-36.0, 24.0, 12.0]],
+        spawn_position=[0.0, 0.0, 6.0],
+        incidents=[
+            IncidentSpec(id="ballistic_tracer", name="Ballistic Projectile Test", type="projectile_bullet", enabled=True, trigger_mode="manual", spawn_offset_m=[28.0, 2.0, 0.5], velocity_mps=[-48.0, -3.0, 0.6], mass_kg=0.06, radius_m=0.16, duration_s=2.5),
+            IncidentSpec(id="desert_dust_devil", name="Thermal Gust Shear", type="wind_gust", enabled=True, trigger_mode="random_interval", trigger_value=14.0, gust_mps=[9.0, 6.0, 3.5], duration_s=3.5),
+            IncidentSpec(id="range_jam", name="EW GNSS Jamming", type="gps_jamming", enabled=True, trigger_mode="manual", duration_s=6.0),
+        ],
+        weather="clear",
+    )
+
+
+_PRESETS: List[EnvironmentSpec] = [
+    _alpine_canyon(),
+    _urban_skyscrapers(),
+    _pine_forest(),
+    _industrial_warehouse(),
+    _coastal_harbor(),
+    _mojave_range(),
+]
+_PRESET_MAP: Dict[str, EnvironmentSpec] = {p.id: p for p in _PRESETS}
+
+
+def list_presets() -> List[EnvironmentSpec]:
+    return [p.model_copy(deep=True) for p in _PRESETS]
+
+
+def get_preset_by_id(env_id: str) -> Optional[EnvironmentSpec]:
+    p = _PRESET_MAP.get(env_id)
+    return p.model_copy(deep=True) if p else None
+
+
+def get_default_environment() -> EnvironmentSpec:
+    return _PRESET_MAP["alpine_canyon"].model_copy(deep=True)
