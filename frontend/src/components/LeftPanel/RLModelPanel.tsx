@@ -14,7 +14,6 @@ import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { api } from '@/lib/api'
 import { formatNum, triggerFileDownload } from '@/lib/utils'
 import { DEFAULT_DOMAIN_RANDOMIZATION, useDroneLabStore } from '@/store/useDroneLabStore'
@@ -98,6 +97,7 @@ export function RLModelPanel() {
 
   const [subTab, setSubTab] = useState<'rl' | 'parallel' | 'models' | 'reward' | 'ssh'>('rl')
   const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
   // Headless parallel RL, collection, evaluation & 1B experiment state
   const [totalTrainSteps, setTotalTrainSteps] = useState(8192)
@@ -118,6 +118,7 @@ export function RLModelPanel() {
   const [exp1BMaxSteps, setExp1BMaxSteps] = useState(120)
   const [exp1BStride, setExp1BStride] = useState(10)
   const [exp1BBcDistill, setExp1BBcDistill] = useState(true)
+  const [exp1BUseBridge, setExp1BUseBridge] = useState(true)
 
   // Local models
   const [modelsDir, setModelsDir] = useState('~/DroneLab_Workspace/models')
@@ -187,27 +188,30 @@ export function RLModelPanel() {
             setTrainResult(res)
             const ckpt = typeof res.checkpoint_path === 'string' ? res.checkpoint_path : ''
             if (ckpt) setArtifactPath(ckpt)
-            toast.success('Headless parallel RL training completed')
+            setNotice({ kind: 'success', text: 'Headless parallel RL training completed' })
             loadLocalModels()
           } else if (next.kind === 'parallel_collect') {
             setCollectResult(res)
             refreshDatasetSummary()
             checkDatasetIntegrity().catch(() => {})
-            toast.success('Parallel dataset collection completed', {
-              description: `${res.total_collected ?? 0} transitions @ ${Math.round(Number(res.steps_per_sec ?? 0))} steps/s`,
+            setNotice({
+              kind: 'success',
+              text: `Parallel dataset collection completed · ${res.total_collected ?? 0} transitions @ ${Math.round(Number(res.steps_per_sec ?? 0))} steps/s`,
             })
           } else if (next.kind === 'local_1b_experiment') {
             setExp1BResult(res as unknown as Local1BExperimentReport)
             refreshDatasetSummary()
-            toast.success('Local ~1B experiment completed', {
-              description: String(res.model_id ?? exp1BModelId),
+            setNotice({
+              kind: 'success',
+              text: `Local ~1B experiment completed · ${String(res.model_id ?? exp1BModelId)}`,
             })
           } else {
-            toast.success('Background RL job completed')
+            setNotice({ kind: 'success', text: 'Background RL job completed' })
           }
         } else if (next.status === 'failed') {
-          toast.error(`${next.kind || 'Job'} failed`, {
-            description: next.error || next.message,
+          setNotice({
+            kind: 'error',
+            text: `${next.kind || 'Job'} failed: ${next.error || next.message || 'Unknown error'}`,
           })
         }
       } catch {
@@ -226,10 +230,13 @@ export function RLModelPanel() {
         const next = await api.getHFDownloadStatus(dlJob.job_id)
         setDlJob(next)
         if (next.status === 'completed' || next.status === 'done') {
-          toast.success('Hugging Face model downloaded', { description: next.repo_id })
+          setNotice({ kind: 'success', text: `Hugging Face model downloaded · ${next.repo_id}` })
           loadLocalModels()
         } else if (next.status === 'failed') {
-          toast.error('Download failed', { description: next.error || next.message })
+          setNotice({
+            kind: 'error',
+            text: `Download failed: ${next.error || next.message || 'Unknown error'}`,
+          })
         }
       } catch {
         // ignore transient poll errors
@@ -251,6 +258,7 @@ export function RLModelPanel() {
   )
 
   const handleStartHeadlessTrain = async () => {
+    setNotice(null)
     try {
       const { job_id, status } = await api.startHeadlessTrain({
         rl_config: rlConfig,
@@ -265,17 +273,20 @@ export function RLModelPanel() {
         progress_pct: 0,
         message: 'Queued headless parallel PPO training...',
       })
-      toast('Headless parallel training started', {
-        description: `${rlConfig.num_envs ?? 4} envs · ${totalTrainSteps} steps`,
+      setNotice({
+        kind: 'success',
+        text: `Headless parallel training started · ${rlConfig.num_envs ?? 4} envs · ${totalTrainSteps} steps`,
       })
     } catch (err) {
-      toast.error('Headless train launch failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Headless train launch failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     }
   }
 
   const handleStartParallelCollect = async () => {
+    setNotice(null)
     try {
       const { job_id, status } = await api.startParallelCollect({
         num_envs: rlConfig.num_envs ?? 4,
@@ -294,18 +305,21 @@ export function RLModelPanel() {
         progress_pct: 0,
         message: 'Queued parallel data collection...',
       })
-      toast('Parallel data collection started', {
-        description: `${rlConfig.num_envs ?? 4} envs × ${stepsPerEnv} steps`,
+      setNotice({
+        kind: 'success',
+        text: `Parallel data collection started · ${rlConfig.num_envs ?? 4} envs × ${stepsPerEnv} steps`,
       })
     } catch (err) {
-      toast.error('Parallel collection failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Parallel collection failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     }
   }
 
   const handleEvaluatePolicy = async (targetPath?: string) => {
     setEvalBusy(true)
+    setNotice(null)
     try {
       const p = (targetPath ?? artifactPath).trim() || null
       const res = await api.evaluatePolicy({
@@ -315,12 +329,14 @@ export function RLModelPanel() {
         deterministic: true,
       })
       setEvalResult(res)
-      toast.success('Policy evaluation complete', {
-        description: `Return ${res.mean_return.toFixed(1)} · Success ${(res.success_rate * 100).toFixed(0)}%`,
+      setNotice({
+        kind: 'success',
+        text: `Policy evaluation complete · Return ${res.mean_return.toFixed(1)} · Success ${(res.success_rate * 100).toFixed(0)}%`,
       })
     } catch (err) {
-      toast.error('Policy evaluation failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Policy evaluation failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setEvalBusy(false)
@@ -330,10 +346,11 @@ export function RLModelPanel() {
   const handleLoadPolicyIn3D = async (targetPath?: string) => {
     const p = (targetPath ?? artifactPath).trim()
     if (!p) {
-      toast.error('Select or enter a policy artifact path first')
+      setNotice({ kind: 'error', text: 'Select or enter a policy artifact path first' })
       return
     }
     setLoadBusy(true)
+    setNotice(null)
     try {
       const res = await api.loadPolicyForEval({
         artifact_path: p,
@@ -348,12 +365,14 @@ export function RLModelPanel() {
         action_dim: res.action_dim,
       })
       setActiveStage('train')
-      toast.success('Loaded policy in live 3D preview', {
-        description: `${res.policy_type} (${res.obs_dim}→${res.action_dim})`,
+      setNotice({
+        kind: 'success',
+        text: `Loaded policy in live 3D preview · ${res.policy_type} (${res.obs_dim}→${res.action_dim})`,
       })
     } catch (err) {
-      toast.error('Load policy failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Load policy failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setLoadBusy(false)
@@ -361,6 +380,7 @@ export function RLModelPanel() {
   }
 
   const handleStartLocal1B = async () => {
+    setNotice(null)
     try {
       const { job_id, status } = await api.startLocal1BExperiment({
         model_id: exp1BModelId.trim() || 'Qwen/Qwen2.5-1.5B-Instruct',
@@ -368,6 +388,7 @@ export function RLModelPanel() {
         max_steps: exp1BMaxSteps,
         decision_stride: exp1BStride,
         run_bc_distill: exp1BBcDistill,
+        use_control_bridge: exp1BUseBridge,
         seed: rlConfig.seed ?? 42,
       })
       setActiveRLJob({
@@ -377,21 +398,26 @@ export function RLModelPanel() {
         progress_pct: 0,
         message: `Running ${exp1BModelId} closed-loop sim...`,
       })
-      toast('Local ~1B experiment started', { description: exp1BModelId })
+      setNotice({ kind: 'success', text: `Local ~1B experiment started · ${exp1BModelId}` })
     } catch (err) {
-      toast.error('Local ~1B launch failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Local ~1B launch failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     }
   }
 
   const commitRL = async () => {
     setSaving(true)
+    setNotice(null)
     try {
       await saveRLConfig(rlConfig)
-      toast.success('RL configuration saved')
+      setNotice({ kind: 'success', text: 'RL configuration saved' })
     } catch (err) {
-      toast.error('Save failed', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     } finally {
       setSaving(false)
     }
@@ -399,56 +425,67 @@ export function RLModelPanel() {
 
   const handleConnectFolder = async () => {
     if (!customFolder.trim()) return
+    setNotice(null)
     try {
       const res = await api.connectModelFolder(customFolder.trim())
       if (res.connected_folders) setConnectedFolders(res.connected_folders)
       if (res.models) setLocalModels(res.models)
-      toast.success('Custom model folder connected', { description: customFolder.trim() })
+      setNotice({ kind: 'success', text: `Custom model folder connected · ${customFolder.trim()}` })
       setCustomFolder('')
     } catch (err) {
-      toast.error('Connect folder failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Connect folder failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     }
   }
 
   const handleHFSearch = async () => {
     setHfSearching(true)
+    setNotice(null)
     try {
       const items = await api.searchHFModels(hfQuery)
       setHfResults(items)
     } catch (err) {
-      toast.error('HF search failed', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `HF search failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     } finally {
       setHfSearching(false)
     }
   }
 
   const handleHFDownload = async (repoId: string) => {
+    setNotice(null)
     try {
       const job = await api.downloadHFModel(repoId)
       setDlJob(job)
-      toast('Downloading from Hugging Face Hub', { description: repoId })
+      setNotice({ kind: 'success', text: `Downloading from Hugging Face Hub · ${repoId}` })
     } catch (err) {
-      toast.error('HF download failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `HF download failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     }
   }
 
   const handleExportEdge = async () => {
     setExportingEdge(true)
+    setNotice(null)
     try {
       const res = await api.exportEdgeModel(edgePrecision)
-      toast.success('Edge policy exported', {
-        description: res.filename || res.format || 'ONNX / TorchScript ready',
+      setNotice({
+        kind: 'success',
+        text: `Edge policy exported · ${res.filename || res.format || 'ONNX / TorchScript ready'}`,
       })
       if (res.filename) {
         triggerFileDownload(api.downloadModelUrl(res.filename), res.filename)
       }
     } catch (err) {
-      toast.error('Edge export failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Edge export failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setExportingEdge(false)
@@ -456,6 +493,7 @@ export function RLModelPanel() {
   }
 
   const handleExportDatasetQuick = async () => {
+    setNotice(null)
     try {
       const res = await api.exportDataset({
         format: exportFmt,
@@ -463,34 +501,39 @@ export function RLModelPanel() {
         include_human_only: false,
         filename_prefix: 'dronelab_dataset',
       })
-      toast.success(`Exported ${exportFmt.toUpperCase()}`, {
-        description: `${res.rows ?? 0} transitions`,
+      setNotice({
+        kind: 'success',
+        text: `Exported ${exportFmt.toUpperCase()} · ${res.rows ?? 0} transitions`,
       })
       if (res.filename) {
         triggerFileDownload(api.downloadDatasetUrl(res.filename), res.filename)
       }
     } catch (err) {
-      toast.error('Dataset export failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Dataset export failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     }
   }
 
   const handleSSHTest = async () => {
     setSshBusy(true)
+    setNotice(null)
     try {
       const res = await api.sshTest(ssh)
-      const msg = res.ok || res.connected
+      const ok = Boolean(res.ok || res.connected)
+      const msg = ok
         ? `Connected · ${res.gpu || res.uname || 'GPU ready'}`
         : res.error || res.message || 'Unreachable'
       setSshStatus(msg)
-      toast(res.ok || res.connected ? 'SSH GPU probe succeeded' : 'SSH probe failed', {
-        description: msg,
+      setNotice({
+        kind: ok ? 'success' : 'error',
+        text: `${ok ? 'SSH GPU probe succeeded' : 'SSH probe failed'} · ${msg}`,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setSshStatus(msg)
-      toast.error('SSH test failed', { description: msg })
+      setNotice({ kind: 'error', text: `SSH test failed: ${msg}` })
     } finally {
       setSshBusy(false)
     }
@@ -498,14 +541,15 @@ export function RLModelPanel() {
 
   const handleSSHRun = async () => {
     setSshBusy(true)
+    setNotice(null)
     try {
       await api.sshSyncAndRun({ ssh, rl_config: rlConfig })
       setSshStatus('Remote training synced & launched')
-      toast.success('Remote SSH training started')
+      setNotice({ kind: 'success', text: 'Remote SSH training started' })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setSshStatus(msg)
-      toast.error('Remote launch failed', { description: msg })
+      setNotice({ kind: 'error', text: `Remote launch failed: ${msg}` })
     } finally {
       setSshBusy(false)
     }
@@ -551,6 +595,27 @@ export function RLModelPanel() {
         ))}
       </div>
 
+      {notice && (
+        <div
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+            notice.kind === 'error'
+              ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="shrink-0 cursor-pointer text-[10px] opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* SUBTAB: ALGORITHM & HYPERPARAMS */}
       {subTab === 'rl' && (
         <div className="flex flex-col gap-3">
@@ -581,6 +646,15 @@ export function RLModelPanel() {
             }}
             options={TASK_OPTIONS}
           />
+
+          <div className="studio-section rounded-xl p-3">
+            <Switch
+              size="sm"
+              label="Embedded Control Prior (Anti-Drop)"
+              checked={rlConfig.use_control_prior ?? true}
+              onChange={(checked) => setRLConfig({ ...rlConfig, use_control_prior: checked })}
+            />
+          </div>
 
           <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">
             <RangeSlider
@@ -1287,6 +1361,12 @@ export function RLModelPanel() {
             </div>
             <Switch
               size="sm"
+              label="Use Dynamic Control Bridge + LoRA"
+              checked={exp1BUseBridge}
+              onChange={setExp1BUseBridge}
+            />
+            <Switch
+              size="sm"
               label="Run 1-Epoch BC Distillation"
               checked={exp1BBcDistill}
               onChange={setExp1BBcDistill}
@@ -1313,8 +1393,19 @@ export function RLModelPanel() {
                   <div>RSS Peak: {formatNum(exp1BResult.rss_peak_mb, 0)} MB</div>
                   <div>MPS Mem: {formatNum(exp1BResult.mps_allocated_mb, 0)} MB</div>
                   <div>JSON Valid: {Math.round((exp1BResult.valid_json_rate ?? 0) * 100)}%</div>
+                  {exp1BResult.structured_json_rate !== undefined && (
+                    <div>Structured: {Math.round((exp1BResult.structured_json_rate ?? 0) * 100)}%</div>
+                  )}
                   <div>Reward: {formatNum(exp1BResult.total_reward, 2)}</div>
                   <div>Collisions: {exp1BResult.collisions}</div>
+                  {exp1BResult.min_agl_m !== undefined && (
+                    <div>Min AGL: {formatNum(exp1BResult.min_agl_m, 2)}m</div>
+                  )}
+                  {exp1BResult.lora_adapter_path && (
+                    <div className="col-span-2 truncate text-cyan-300">
+                      LoRA: {exp1BResult.lora_adapter_path.split('/').pop()}
+                    </div>
+                  )}
                   {exp1BResult.bc_distill_loss !== undefined && exp1BResult.bc_distill_loss !== null && (
                     <div className="col-span-2 text-emerald-300">
                       BC Distill Loss: {formatNum(exp1BResult.bc_distill_loss, 4)}
@@ -1768,12 +1859,16 @@ export function RLModelPanel() {
                   material="tinted"
                   disabled={sshBusy}
                   onClick={async () => {
+                    setNotice(null)
                     try {
                       await api.sshStop()
                       setSshStatus('Remote job stopped')
-                      toast('Remote SSH job stopped')
+                      setNotice({ kind: 'success', text: 'Remote SSH job stopped' })
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : String(err))
+                      setNotice({
+                        kind: 'error',
+                        text: err instanceof Error ? err.message : String(err),
+                      })
                     }
                   }}
                   className="flex-1 bg-[#e11d48] text-white"
@@ -1787,12 +1882,16 @@ export function RLModelPanel() {
                   material="tinted"
                   disabled={sshBusy}
                   onClick={async () => {
+                    setNotice(null)
                     try {
                       await api.sshPull()
                       setSshStatus('Artifacts pulled locally')
-                      toast.success('Pulled remote checkpoints')
+                      setNotice({ kind: 'success', text: 'Pulled remote checkpoints' })
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : String(err))
+                      setNotice({
+                        kind: 'error',
+                        text: err instanceof Error ? err.message : String(err),
+                      })
                     }
                   }}
                   className="flex-1 bg-[#059669] text-white"

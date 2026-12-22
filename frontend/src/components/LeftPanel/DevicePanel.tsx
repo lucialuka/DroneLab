@@ -12,7 +12,6 @@ import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { api } from '@/lib/api'
 import { formatNum, triggerFileDownload } from '@/lib/utils'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -62,6 +61,7 @@ export function DevicePanel() {
   const [dragOver, setDragOver] = useState(false)
   const [manualResult, setManualResult] = useState<ManualExtractionResult | null>(null)
   const [activeSubTab, setActiveSubTab] = useState<'catalog' | 'physics' | 'actuators' | 'sensors'>('catalog')
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
   const cadInputRef = useRef<HTMLInputElement>(null)
   const manualInputRef = useRef<HTMLInputElement>(null)
@@ -81,12 +81,14 @@ export function DevicePanel() {
   const commitRobot = async (next: RobotSpec, silent = false) => {
     setRobot(next)
     setSaving(true)
+    if (!silent) setNotice(null)
     try {
       await saveRobot(next)
-      if (!silent) toast.success('Robot updated', { description: next.name })
+      if (!silent) setNotice({ kind: 'success', text: `Robot updated · ${next.name}` })
     } catch (err) {
-      toast.error('Failed to save robot', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Failed to save robot: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setSaving(false)
@@ -107,16 +109,19 @@ export function DevicePanel() {
 
   const handleCadFile = async (file: File) => {
     setUploadingCad(true)
+    setNotice(null)
     try {
       const res = await api.uploadRobotCad(file)
       const nextRobot = 'robot' in res ? res.robot : res
       setRobot(nextRobot)
-      toast.success('CAD / Robotics model imported', {
-        description: nextRobot.name || file.name,
+      setNotice({
+        kind: 'success',
+        text: `CAD / Robotics model imported · ${nextRobot.name || file.name}`,
       })
     } catch (err) {
-      toast.error('Import failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Import failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setUploadingCad(false)
@@ -125,16 +130,19 @@ export function DevicePanel() {
 
   const handleManualFile = async (file: File) => {
     setUploadingManual(true)
+    setNotice(null)
     try {
       const res = await api.uploadRobotManual(file, true)
       setManualResult(res)
       if (res.robot) setRobot(res.robot)
-      toast.success('Manual parsed & specs extracted', {
-        description: `${res.applied_fields?.length ?? 0} fields applied with citations`,
+      setNotice({
+        kind: 'success',
+        text: `Manual parsed · ${res.applied_fields?.length ?? 0} fields applied with citations`,
       })
     } catch (err) {
-      toast.error('Manual parse failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Manual parse failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setUploadingManual(false)
@@ -230,6 +238,27 @@ export function DevicePanel() {
           </button>
         ))}
       </div>
+
+      {notice && (
+        <div
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+            notice.kind === 'error'
+              ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="shrink-0 cursor-pointer text-[10px] opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* SUBTAB: CATALOG & IMPORTS */}
       {activeSubTab === 'catalog' && (
@@ -406,15 +435,18 @@ export function DevicePanel() {
                 if (!val) return
                 const found = EDGE_TARGETS.find((e) => e.value === val)
                 if (found) {
-                  commitRobot({
-                    ...robot,
-                    edge_target: {
-                      ...robot.edge_target,
-                      device_name: found.value,
-                      tops: found.tops,
-                      vram_mb: found.vram_mb,
+                  commitRobot(
+                    {
+                      ...robot,
+                      edge_target: {
+                        ...robot.edge_target,
+                        device_name: found.value,
+                        tops: found.tops,
+                        vram_mb: found.vram_mb,
+                      },
                     },
-                  })
+                    true,
+                  )
                 }
               }}
               options={EDGE_TARGETS.map((e) => ({ value: e.value, label: e.label }))}
@@ -426,10 +458,13 @@ export function DevicePanel() {
                 value={robot.edge_target.precision}
                 onValueChange={(val) => {
                   if (!val) return
-                  commitRobot({
-                    ...robot,
-                    edge_target: { ...robot.edge_target, precision: val as PrecisionType },
-                  })
+                  commitRobot(
+                    {
+                      ...robot,
+                      edge_target: { ...robot.edge_target, precision: val as PrecisionType },
+                    },
+                    true,
+                  )
                 }}
                 options={PRECISION_OPTIONS}
               />
@@ -579,7 +614,7 @@ export function DevicePanel() {
             value={robot.control_mode}
             onValueChange={(val) => {
               if (!val) return
-              commitRobot({ ...robot, control_mode: val as ControlMode })
+              commitRobot({ ...robot, control_mode: val as ControlMode }, true)
             }}
             options={CONTROL_MODE_OPTIONS}
           />

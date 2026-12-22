@@ -1,6 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect } from 'react'
 import { GlassStyles } from '@/components/liquid-glass'
-import { GlassToaster } from '@/components/liquid-glass/glass-toast'
 import { TopBar } from '@/components/TopBar'
 import { DevicePanel, EnvironmentPanel, RLModelPanel } from '@/components/LeftPanel'
 import { AIConnectionPanel } from '@/components/RightPanel'
@@ -150,8 +149,6 @@ export function App() {
           </aside>
         )}
       </main>
-
-      <GlassToaster side="top" align="start" offset={68} title="DroneLab" />
     </div>
   )
 }

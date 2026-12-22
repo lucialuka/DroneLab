@@ -1458,6 +1458,7 @@ class PhysicsEngine:
             "t": round(self.t, 4),
             "position": [round(float(x), 4) for x in self.pos],
             "velocity": [round(float(x), 4) for x in self.vel],
+            "acceleration": [round(float(x), 4) for x in self._last_acc_world],
             "quaternion": [round(float(x), 5) for x in self.quat],
             "angular_velocity": [round(float(x), 4) for x in self.omega],
             "actuator_outputs": [round(float(x), 4) for x in self.actuator_outputs],

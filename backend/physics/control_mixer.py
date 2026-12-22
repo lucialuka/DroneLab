@@ -313,10 +313,18 @@ class ControlMixer:
         if mode == "direct_motor":
             cmds = np.zeros(self.n_actuators, dtype=np.float64)
             m = min(len(a), self.n_actuators)
+            hover_n = float(np.clip(self._hover_norm, 0.1, 0.92))
             for i in range(m):
                 act = self.robot.actuators[i]
                 if act.min_cmd < 0.0:
                     cmds[i] = float(np.clip(a[i], -1.0, 1.0))
+                elif act.type in ("rotor", "thruster"):
+                    # Center action=0 at hover_norm so neutral input sustains hover instead of 25% thrust
+                    u_i = float(np.clip(a[i], -1.0, 1.0))
+                    if u_i >= 0.0:
+                        cmds[i] = hover_n + u_i * (1.0 - hover_n)
+                    else:
+                        cmds[i] = hover_n * (1.0 + u_i)
                 else:
                     # Map [-1, 1] policy output to [0, 1] smoothly
                     cmds[i] = float(np.clip(0.5 * (a[i] + 1.0), 0.0, 1.0))
@@ -331,8 +339,11 @@ class ControlMixer:
             total_mass = max(0.05, self.robot.mass_kg + self.robot.payload_kg)
             weight_n = total_mass * G0
             max_z = max(weight_n * 1.2, float(np.sum(np.maximum(0.0, self.B[2, :]))))
-            # throttle = 0 produces hover thrust!
-            thrust_cmd = float(np.clip(weight_n + a4[0] * (max_z - weight_n * 0.5) * 0.7, 0.0, max_z))
+            # Tilt-compensated hover baseline so banking/pitching does not drop altitude; level hover equals weight_n
+            roll, pitch, _ = _quat_to_euler(quat)
+            tilt_comp = max(0.55, math.cos(roll) * math.cos(pitch))
+            base_thrust = weight_n / tilt_comp
+            thrust_cmd = float(np.clip(base_thrust + a4[0] * (max_z - weight_n * 0.5) * 0.7, 0.0, max_z))
             desired_rates = np.array([a4[1] * 3.5, a4[2] * 3.5, a4[3] * 2.5], dtype=np.float64)
             tau_des = self._body_rate_pid(desired_rates, omega, dt)
             wrench = np.array([0.0, 0.0, thrust_cmd, tau_des[0], tau_des[1], tau_des[2]], dtype=np.float64)

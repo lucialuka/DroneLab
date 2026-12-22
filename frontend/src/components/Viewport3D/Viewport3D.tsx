@@ -1,5 +1,4 @@
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import { HudOverlay } from './HudOverlay'
 import { SceneEngine } from './SceneEngine'
@@ -96,9 +95,6 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
           useDroneLabStore
             .getState()
             .addWaypoint(enu)
-            .then(() => {
-              toast(`Waypoint added (${enu[0].toFixed(0)}m, ${enu[1].toFixed(0)}m, ${enu[2].toFixed(0)}m)`)
-            })
             .catch(() => {})
         },
         onGoogleAttribution: (attributions) => {

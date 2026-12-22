@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Alert02Icon,
@@ -15,14 +15,12 @@ import {
   StopIcon,
 } from '@hugeicons/core-free-icons'
 import {
-  GlassActionButton,
   GlassButton,
   GlassButtonGroup,
   GlassButtonGroupItem,
   GlassButtonGroupSeparator,
   GlassTabs,
 } from '@/components/liquid-glass'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { api } from '@/lib/api'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { StageId } from '@/types/dronelab'
@@ -50,27 +48,31 @@ export function TopBar() {
   const setLeftPanelOpen = useDroneLabStore((s) => s.setLeftPanelOpen)
   const setRightPanelOpen = useDroneLabStore((s) => s.setRightPanelOpen)
 
-  const [localActionKey, setLocalActionKey] = useState(0)
+  const [rlBusy, setRlBusy] = useState(false)
+  const [inlineError, setInlineError] = useState<string | null>(null)
+
   const mode = simFrame?.mode ?? 'preview'
   const isTraining = mode === 'training'
   const isPaused = mode === 'paused'
 
+  useEffect(() => {
+    if (!inlineError) return
+    const timer = window.setTimeout(() => setInlineError(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [inlineError])
+
   const handleTogglePreview = async () => {
+    setInlineError(null)
     try {
       if (isTraining) {
         await api.pauseRL()
-        toast('Training paused')
       } else if (isPaused) {
         await api.resumeRL()
-        toast('Training resumed')
       } else {
         await api.previewSim()
-        toast('Physics preview active')
       }
     } catch (err) {
-      toast.error('Transport error', {
-        description: err instanceof Error ? err.message : String(err),
-      })
+      setInlineError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -91,21 +93,24 @@ export function TopBar() {
       yaw: 0,
       hover_hold: false,
     })
-    toast(nextSticky ? 'Manual override locked ON (WASD/Space)' : 'Returned control to AI policy')
   }
 
   const handlePrimaryAction = async () => {
-    if (isTraining || isPaused) {
-      await api.stopRL()
-      toast('Online RL stopped — checkpoint & dataset flushed')
-    } else {
-      await api.startRL(rlConfig)
-      if (activeStage !== 'train') setActiveStage('train')
-      toast.success('Online RL started', {
-        description: `${rlConfig.algorithm.toUpperCase()} · ${rlConfig.policy_type} running live`,
-      })
+    if (rlBusy) return
+    setRlBusy(true)
+    setInlineError(null)
+    try {
+      if (isTraining || isPaused) {
+        await api.stopRL()
+      } else {
+        await api.startRL(rlConfig)
+        if (activeStage !== 'train') setActiveStage('train')
+      }
+    } catch (err) {
+      setInlineError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setRlBusy(false)
     }
-    setLocalActionKey((k) => k + 1)
   }
 
   return (
@@ -117,13 +122,13 @@ export function TopBar() {
           material="tinted"
           aria-label="Toggle left inspector panel"
           onClick={() => setLeftPanelOpen(!leftPanelOpen)}
-          className={`w-10 !px-0 ${leftPanelOpen ? 'bg-[#1f2633] text-white' : 'bg-[#12161f] text-neutral-400'}`}
+          className={`w-9 !px-0 ${leftPanelOpen ? 'bg-[#1a202c] text-white' : 'bg-[#0f1219] text-neutral-400'}`}
         >
           <HugeiconsIcon icon={SidebarLeft01Icon} />
         </GlassButton>
 
         <div className="flex items-center gap-2.5 pl-1 pr-2">
-          <div className="relative flex size-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#3291ff] to-cyan-400 text-white shadow-[0_0_20px_rgba(50,145,255,0.35)]">
+          <div className="relative flex size-8 items-center justify-center rounded-lg border border-white/15 bg-gradient-to-br from-[#3291ff] to-cyan-500 text-white">
             <HugeiconsIcon icon={DroneIcon} className="size-4" />
           </div>
           <div className="leading-tight">
@@ -131,9 +136,7 @@ export function TopBar() {
               <span className="text-[14px] font-semibold tracking-tight text-white">DroneLab</span>
               <span
                 title={wsConnected ? 'Live WebSocket connected' : 'WebSocket reconnecting'}
-                className={`size-1.5 rounded-full ${
-                  wsConnected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400'
-                }`}
+                className={`size-1.5 rounded-full ${wsConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}
               />
             </div>
             <div className="text-[10px] font-medium tracking-wider text-neutral-500 uppercase">
@@ -150,24 +153,34 @@ export function TopBar() {
         value={activeStage}
         onValueChange={setActiveStage}
         options={STAGE_OPTIONS}
-        highlightClassName="bg-[#3291ff]"
-        className="border border-white/10 bg-white/[0.06]"
+        highlightClassName="bg-[#3291ff] border border-[#3291ff]/60"
+        className="border border-white/10 bg-white/[0.04]"
       />
 
-      {/* Trailing: Transport Group + Single Action Button + Right Panel Toggle */}
+      {/* Trailing: Optional inline error + Transport Group + Primary Action + Right Panel Toggle */}
       <div className="flex items-center gap-2">
+        {inlineError && (
+          <span
+            role="status"
+            title={inlineError}
+            className="hidden max-w-[200px] truncate rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 xl:inline-block"
+          >
+            {inlineError}
+          </span>
+        )}
+
         <GlassButtonGroup
           aria-label="Simulation transport"
           size="md"
           material="tinted"
-          className="bg-[#1b2230] text-white"
+          className="bg-[#12161f] text-white"
         >
           <GlassButtonGroupItem
             aria-label="Reset episode"
             title="Reset Episode (R)"
             onClick={() => {
+              setInlineError(null)
               resetEpisodeLive()
-              toast('Episode reset')
             }}
           >
             <HugeiconsIcon icon={RotateLeft01Icon} />
@@ -187,8 +200,12 @@ export function TopBar() {
             aria-label="Trigger dynamic incident"
             title="Trigger Incident (B)"
             onClick={async () => {
-              await triggerIncidentLive()
-              toast('Dynamic incident triggered')
+              setInlineError(null)
+              try {
+                await triggerIncidentLive()
+              } catch (err) {
+                setInlineError(err instanceof Error ? err.message : String(err))
+              }
             }}
           >
             <HugeiconsIcon icon={Alert02Icon} />
@@ -199,43 +216,50 @@ export function TopBar() {
             title="Manual Override (M)"
             aria-pressed={manualControlState.sticky}
             onClick={handleToggleManual}
-            className={manualControlState.sticky ? 'text-amber-300' : ''}
+            className={manualControlState.sticky ? 'bg-amber-500/15 text-amber-300' : ''}
           >
             <HugeiconsIcon icon={GameController01Icon} />
           </GlassButtonGroupItem>
         </GlassButtonGroup>
 
-        <GlassActionButton
+        <GlassButton
           size="md"
           material="tinted"
+          disabled={rlBusy}
           aria-label={isTraining || isPaused ? 'Stop Training' : 'Start Online RL'}
-          resetAfter={900}
-          resetKey={`${isTraining ? 'train' : isPaused ? 'paused' : 'idle'}-${localActionKey}`}
-          pendingLabel={isTraining || isPaused ? 'Stopping' : 'Starting'}
-          successLabel={isTraining || isPaused ? 'Stopped' : 'Live'}
-          errorLabel="Retry"
-          icon={<HugeiconsIcon icon={isTraining || isPaused ? StopIcon : PlayIcon} />}
-          onAction={handlePrimaryAction}
-          onActionError={(err) =>
-            toast.error('RL action failed', {
-              description: err instanceof Error ? err.message : String(err),
-            })
+          onClick={handlePrimaryAction}
+          icon={
+            rlBusy ? (
+              <span
+                aria-hidden
+                className="inline-block size-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white"
+              />
+            ) : (
+              <HugeiconsIcon icon={isTraining || isPaused ? StopIcon : PlayIcon} />
+            )
           }
+          iconPosition="start"
           className={
             isTraining || isPaused
-              ? 'bg-[#e11d48] text-white'
-              : 'bg-[#3291ff] text-white'
+              ? 'border-rose-500/40 bg-[#e11d48] text-white'
+              : 'border-[#3291ff]/50 bg-[#3291ff] text-white'
           }
         >
-          {isTraining || isPaused ? 'Stop Training' : 'Start Online RL'}
-        </GlassActionButton>
+          {rlBusy
+            ? isTraining || isPaused
+              ? 'Stopping…'
+              : 'Starting…'
+            : isTraining || isPaused
+              ? 'Stop Training'
+              : 'Start Online RL'}
+        </GlassButton>
 
         <GlassButton
           size="md"
           material="tinted"
           aria-label="Toggle AI assistant panel"
           onClick={() => setRightPanelOpen(!rightPanelOpen)}
-          className={`w-10 !px-0 ${rightPanelOpen ? 'bg-[#1f2633] text-white' : 'bg-[#12161f] text-neutral-400'}`}
+          className={`w-9 !px-0 ${rightPanelOpen ? 'bg-[#1a202c] text-white' : 'bg-[#0f1219] text-neutral-400'}`}
         >
           <HugeiconsIcon icon={SidebarRight01Icon} />
         </GlassButton>

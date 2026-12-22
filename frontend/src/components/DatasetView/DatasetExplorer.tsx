@@ -15,7 +15,6 @@ import {
   RefreshIcon,
 } from '@hugeicons/core-free-icons'
 import { GlassButton } from '@/components/liquid-glass'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { api } from '@/lib/api'
 import { formatNum, triggerFileDownload } from '@/lib/utils'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -77,6 +76,7 @@ export function DatasetExplorer() {
   const [exporting, setExporting] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [checkingIntegrity, setCheckingIntegrity] = useState(false)
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
   const loadData = useCallback(async () => {
     setRefreshing(true)
@@ -122,6 +122,7 @@ export function DatasetExplorer() {
 
   const handleExport = async (fmt: DatasetFormat) => {
     setExporting(fmt)
+    setNotice(null)
     try {
       const epNum = episodeFilter.trim() !== '' ? Number(episodeFilter) : null
       const res = await api.exportDataset({
@@ -133,14 +134,18 @@ export function DatasetExplorer() {
         custom_mapping_json: customMapping.trim() || null,
         filename_prefix: 'dronelab_dataset',
       })
-      toast.success(`Exported ${fmt.toUpperCase()}`, {
-        description: `${res.rows ?? 0} rows · ${res.filename ?? ''}`,
+      setNotice({
+        kind: 'success',
+        text: `Exported ${fmt.toUpperCase()} · ${res.rows ?? 0} rows${res.filename ? ` · ${res.filename}` : ''}`,
       })
       if (res.filename) {
         triggerFileDownload(api.downloadDatasetUrl(res.filename), res.filename)
       }
     } catch (err) {
-      toast.error('Export failed', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     } finally {
       setExporting(null)
     }
@@ -148,17 +153,20 @@ export function DatasetExplorer() {
 
   const handleExportEdge = async () => {
     setExporting('edge')
+    setNotice(null)
     try {
       const res = await api.exportEdgeModel('fp32')
-      toast.success('Edge ONNX / TorchScript exported', {
-        description: res.filename || res.format,
+      setNotice({
+        kind: 'success',
+        text: `Edge ONNX / TorchScript exported · ${res.filename || res.format}`,
       })
       if (res.filename) {
         triggerFileDownload(api.downloadModelUrl(res.filename), res.filename)
       }
     } catch (err) {
-      toast.error('Edge export failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Edge export failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setExporting(null)
@@ -166,32 +174,40 @@ export function DatasetExplorer() {
   }
 
   const handleClear = async () => {
+    setNotice(null)
     try {
       await api.clearDataset()
-      toast('Dataset cleared')
+      setNotice({ kind: 'success', text: 'Dataset cleared' })
       setPage(0)
       await loadData()
     } catch (err) {
-      toast.error('Clear failed', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `Clear failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     }
   }
 
   const handleCheckIntegrity = async () => {
     setCheckingIntegrity(true)
+    setNotice(null)
     try {
       const report = await checkDatasetIntegrity()
       if (report.valid) {
-        toast.success('Dataset integrity verified', {
-          description: `${report.total_transitions} transitions · ${report.episodes} eps · ${report.env_ids.length} env(s)`,
+        setNotice({
+          kind: 'success',
+          text: `Dataset integrity verified · ${report.total_transitions} transitions · ${report.episodes} eps · ${report.env_ids.length} env(s)`,
         })
       } else {
-        toast.error('Dataset integrity errors found', {
-          description: report.errors[0] || `${report.errors.length} error(s)`,
+        setNotice({
+          kind: 'error',
+          text: `Dataset integrity errors: ${report.errors[0] || `${report.errors.length} error(s)`}`,
         })
       }
     } catch (err) {
-      toast.error('Integrity check failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Integrity check failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setCheckingIntegrity(false)
@@ -330,6 +346,27 @@ export function DatasetExplorer() {
           </GlassButton>
         </div>
       </div>
+
+      {notice && (
+        <div
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+            notice.kind === 'error'
+              ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="shrink-0 cursor-pointer text-[10px] opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Integrity Report Details (if errors/warnings or just checked) */}
       {datasetIntegrity && (datasetIntegrity.errors.length > 0 || datasetIntegrity.warnings.length > 0) && (

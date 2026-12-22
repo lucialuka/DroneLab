@@ -355,6 +355,8 @@ class RLConfig(BaseModel):
     render_vision: bool = False
     domain_randomization: DomainRandomizationConfig = Field(default_factory=DomainRandomizationConfig)
     resume_checkpoint: Optional[str] = None
+    use_control_prior: bool = True
+    control_prior_residual_scale: float = 0.65
 
 
 class ModelHostConfig(BaseModel):
@@ -400,6 +402,7 @@ class SimStateSnapshot(BaseModel):
     t: float = 0.0
     position: List[float] = Field(default_factory=lambda: [0.0, 0.0, 2.5])
     velocity: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    acceleration: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     quaternion: List[float] = Field(default_factory=lambda: [1.0, 0.0, 0.0, 0.0])
     angular_velocity: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     actuator_outputs: List[float] = Field(default_factory=list)
@@ -510,6 +513,8 @@ class Local1BExperimentRequest(BaseModel):
     max_steps: int = 120
     decision_stride: int = 10
     run_bc_distill: bool = True
+    use_control_bridge: bool = True
+    lora_adapter_path: Optional[str] = None
     seed: int = 42
 
 

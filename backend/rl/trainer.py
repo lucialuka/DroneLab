@@ -31,7 +31,7 @@ from backend.config import MODELS_DIR
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
 from backend.rl.dataset import DatasetPipeline
-from backend.rl.headless_trainer import normalize_obs_with_stats
+from backend.rl.headless_trainer import RunningMeanStd, normalize_obs_with_stats
 from backend.rl.policies import (
     BaseActorCritic,
     TwinQCritic,
@@ -159,6 +159,8 @@ class OnlineRLManager:
         self.eval_policy_active: bool = False
         self.loaded_policy_path: Optional[str] = None
         self._obs_rms: Optional[Dict[str, np.ndarray]] = None
+        self._obs_rms_tracker: Optional[RunningMeanStd] = None
+        self.control_prior_active: bool = False
 
         if engine is not None:
             self.bind_engine(engine)
@@ -213,12 +215,42 @@ class OnlineRLManager:
         self.device = select_device(self.config.device)
         torch.manual_seed(int(self.config.seed))
 
+        from backend.control.dynamic_controller import is_aerial_control_robot
+
+        use_cp = bool(
+            self.config.use_control_prior
+            and self.engine is not None
+            and is_aerial_control_robot(self.engine.robot)
+        )
+        ctrl_mode = self.engine.robot.control_mode if self.engine is not None else "ctbr"
+        lidar_max = float(self.engine.robot.sensors.lidar_max_range_m) if self.engine is not None else 25.0
+        lidar_fov = float(self.engine.robot.sensors.lidar_fov_deg) if self.engine is not None else 360.0
+
         self.policy = build_policy(
             self.config.policy_type,
             self.obs_dim,
             self.action_dim,
             hidden_dims=list(self.config.hidden_dims or [128, 128]),
+            use_control_prior=use_cp,
+            control_mode=ctrl_mode,
+            residual_scale=float(self.config.control_prior_residual_scale),
+            lidar_max_range_m=lidar_max,
+            lidar_fov_deg=lidar_fov,
         ).to(self.device)
+        self.control_prior_active = use_cp
+
+        if use_cp:
+            self._obs_rms_tracker = RunningMeanStd(shape=(self.obs_dim,), epsilon=64.0)
+            self._obs_rms = {
+                "mean": self._obs_rms_tracker.mean.astype(np.float32),
+                "std": self._obs_rms_tracker.std.astype(np.float32),
+            }
+            if hasattr(self.policy, "set_obs_normalization"):
+                self.policy.set_obs_normalization(self._obs_rms["mean"], self._obs_rms["std"])
+        else:
+            self._obs_rms_tracker = None
+            self._obs_rms = None
+
         self.target_policy = copy.deepcopy(self.policy).to(self.device).eval()
 
         self.critic = TwinQCritic(self.obs_dim, self.action_dim, hidden_dims=list(self.config.hidden_dims or [128, 128])).to(self.device)
@@ -235,7 +267,6 @@ class OnlineRLManager:
         self.replay = ReplayBuffer(20000)
         self.eval_policy_active = False
         self.loaded_policy_path = None
-        self._obs_rms = None
 
     def _clear_ppo_rollout(self) -> None:
         self._ppo_obs.clear()
@@ -253,6 +284,7 @@ class OnlineRLManager:
                 new_cfg.policy_type != self.config.policy_type
                 or list(new_cfg.hidden_dims) != list(self.config.hidden_dims)
                 or new_cfg.device != self.config.device
+                or bool(new_cfg.use_control_prior) != bool(self.config.use_control_prior)
             )
             self.config = new_cfg
             if arch_changed and self.engine is not None:
@@ -304,6 +336,8 @@ class OnlineRLManager:
         if self.policy is None or len(self.human_bc) == 0:
             return None
         h_obs_np, h_act_np = self.human_bc.sample(batch_size)
+        if self._obs_rms is not None:
+            h_obs_np = normalize_obs_with_stats(h_obs_np, self._obs_rms)
         h_obs = torch.as_tensor(h_obs_np, dtype=torch.float32, device=self.device)
         h_act = torch.as_tensor(h_act_np, dtype=torch.float32, device=self.device)
         pred_mean, _ = self.policy(h_obs)
@@ -314,17 +348,20 @@ class OnlineRLManager:
         if self.policy is None or self.actor_opt is None or len(self._ppo_obs) < 2:
             return self.policy_loss, self.value_loss, self.bc_loss
 
-        obs_t = torch.as_tensor(np.stack(self._ppo_obs, axis=0), dtype=torch.float32, device=self.device)
+        obs_raw_np = np.stack(self._ppo_obs, axis=0)
+        obs_norm_np = normalize_obs_with_stats(obs_raw_np, self._obs_rms) if self._obs_rms is not None else obs_raw_np
+        obs_t = torch.as_tensor(obs_norm_np, dtype=torch.float32, device=self.device)
         act_t = torch.as_tensor(np.stack(self._ppo_act, axis=0), dtype=torch.float32, device=self.device)
         old_logp_t = torch.as_tensor(self._ppo_logp, dtype=torch.float32, device=self.device)
         rewards = np.asarray(self._ppo_rew, dtype=np.float32)
         values = np.asarray(self._ppo_val, dtype=np.float32)
         dones = np.asarray(self._ppo_done, dtype=np.float32)
 
-        # Bootstrap last value
+        # Bootstrap last value with frozen rollout normalization, then refresh stats
         with torch.no_grad():
             last_obs = self._last_obs if self._last_obs is not None else self._ppo_obs[-1]
-            _, last_v = self.policy(torch.as_tensor(last_obs, dtype=torch.float32, device=self.device).unsqueeze(0))
+            last_norm = normalize_obs_with_stats(last_obs, self._obs_rms) if self._obs_rms is not None else last_obs
+            _, last_v = self.policy(torch.as_tensor(last_norm, dtype=torch.float32, device=self.device).unsqueeze(0))
             next_val = float(last_v.item())
 
         gamma = float(self.config.gamma)
@@ -379,6 +416,14 @@ class OnlineRLManager:
                 bc_losses.append(bc_val)
 
         self._clear_ppo_rollout()
+        if self._obs_rms_tracker is not None and obs_raw_np.shape[0] > 0:
+            self._obs_rms_tracker.update(obs_raw_np)
+            self._obs_rms = {
+                "mean": self._obs_rms_tracker.mean.astype(np.float32),
+                "std": self._obs_rms_tracker.std.astype(np.float32),
+            }
+            if hasattr(self.policy, "set_obs_normalization"):
+                self.policy.set_obs_normalization(self._obs_rms["mean"], self._obs_rms["std"])
         self.policy_loss = float(np.mean(p_losses)) if p_losses else 0.0
         self.value_loss = float(np.mean(v_losses)) if v_losses else 0.0
         self.bc_loss = float(np.mean(bc_losses)) if bc_losses else 0.0
@@ -626,6 +671,7 @@ class OnlineRLManager:
                     "obs": [round(float(x), 4) for x in obs],
                     "position": state_dict["position"],
                     "velocity": state_dict["velocity"],
+                    "acceleration": state_dict.get("acceleration", [0.0, 0.0, 0.0]),
                     "quaternion": state_dict["quaternion"],
                     "angular_velocity": state_dict["angular_velocity"],
                     "lidar_ranges": state_dict["lidar_ranges"],
@@ -740,6 +786,10 @@ class OnlineRLManager:
             lr = max(1e-6, float(self.config.learning_rate))
             self.actor_opt = torch.optim.Adam(self.policy.parameters(), lr=lr)
             self._obs_rms = obs_rms
+            self._obs_rms_tracker = None
+            self.control_prior_active = hasattr(self.policy, "control_prior")
+            if self.control_prior_active and obs_rms is not None and hasattr(self.policy, "set_obs_normalization"):
+                self.policy.set_obs_normalization(obs_rms["mean"], obs_rms["std"])
             self.loaded_policy_path = str(Path(artifact_path).expanduser().resolve())
             self.eval_policy_active = True
             pt = str(manifest.get("policy_type") or manifest.get("architecture") or "").lower()
@@ -804,6 +854,8 @@ class OnlineRLManager:
             "obs_dim": self.obs_dim,
             "action_dim": self.action_dim,
             "hidden_dims": list(self.config.hidden_dims or [128, 128]),
+            "use_control_prior": bool(hasattr(self.policy, "control_prior")),
+            "control_mode": str(getattr(self.policy, "control_mode", "ctbr")),
             "step": self.step_count,
             "episode": self.episode,
             "policy_state_dict": self.policy.state_dict(),
@@ -886,6 +938,7 @@ class OnlineRLManager:
             "eval_policy_active": self.eval_policy_active,
             "loaded_policy_path": self.loaded_policy_path,
             "has_obs_rms": self._obs_rms is not None,
+            "use_control_prior": bool(self.control_prior_active),
             "edge_profile": profile,
         }
 

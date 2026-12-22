@@ -10,7 +10,6 @@ import {
 } from '@hugeicons/core-free-icons'
 import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { api } from '@/lib/api'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { AIChatMessage, EnvironmentSpec, RLConfig, RobotSpec } from '@/types/dronelab'
@@ -63,6 +62,7 @@ export function AIConnectionPanel() {
   // Chat state
   const [prompt, setPrompt] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -78,10 +78,10 @@ export function AIConnectionPanel() {
     if (!patchType || !patch) return
     if (patchType === 'robot') {
       setRobot({ ...robot, ...(patch as Partial<RobotSpec>) })
-      toast.success('AI updated robot specs')
+      setNotice({ kind: 'success', text: 'AI updated robot specs' })
     } else if (patchType === 'environment') {
       setEnv({ ...env, ...(patch as Partial<EnvironmentSpec>) })
-      toast.success('AI updated 3D world')
+      setNotice({ kind: 'success', text: 'AI updated 3D world' })
     } else if (patchType === 'incidents') {
       const incidents = Array.isArray(patch.incidents)
         ? patch.incidents
@@ -89,13 +89,13 @@ export function AIConnectionPanel() {
           ? patch
           : [patch]
       setEnv({ ...env, incidents: incidents as EnvironmentSpec['incidents'] })
-      toast.success('AI added dynamic incidents')
+      setNotice({ kind: 'success', text: 'AI added dynamic incidents' })
     } else if (patchType === 'reward') {
       setRLConfig({
         ...rlConfig,
         reward: { ...rlConfig.reward, ...(patch as Partial<RLConfig['reward']>) },
       })
-      toast.success('AI tuned reward function')
+      setNotice({ kind: 'success', text: 'AI tuned reward function' })
     }
   }
 
@@ -208,7 +208,7 @@ export function AIConnectionPanel() {
         content: `Error: ${msg}`,
         streaming: false,
       }))
-      toast.error('AI Copilot error', { description: msg })
+      setNotice({ kind: 'error', text: `AI Copilot error: ${msg}` })
     } finally {
       setStreaming(false)
       setAIProgress({ active: false, done: true, progress_pct: 100 })
@@ -218,6 +218,7 @@ export function AIConnectionPanel() {
 
   const handleSaveBYOK = async () => {
     setSavingProvider(true)
+    setNotice(null)
     try {
       await api.updateAIConfig({
         mode: 'byok',
@@ -229,44 +230,58 @@ export function AIConnectionPanel() {
       })
       setByokKey('') // clear key immediately from React memory
       await refreshAIStatus()
-      toast.success('AI provider saved securely')
+      setNotice({ kind: 'success', text: 'AI provider saved securely' })
     } catch (err) {
-      toast.error('Save failed', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     } finally {
       setSavingProvider(false)
     }
   }
 
   const handleTestProvider = async (provider?: string) => {
+    setNotice(null)
     try {
       const res = await api.testAI({ provider })
-      toast(res.ok ? 'Connection verified' : 'Test finished', {
-        description: res.fallback_mode
-          ? 'Smart offline fallback active (add API key in .env or BYOK to upgrade)'
-          : res.message || res.error || `${res.model ?? provider} (${res.latency_ms ?? 0}ms)`,
+      const detail = res.fallback_mode
+        ? 'Smart offline fallback active (add API key in .env or BYOK to upgrade)'
+        : res.message || res.error || `${res.model ?? provider} (${res.latency_ms ?? 0}ms)`
+      setNotice({
+        kind: res.ok ? 'success' : 'error',
+        text: `${res.ok ? 'Connection verified' : 'Test finished'} · ${detail}`,
       })
     } catch (err) {
-      toast.error('Test failed', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `Test failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     }
   }
 
   const handleOAuthStart = async (provider: 'openai_codex' | 'google_gemini') => {
+    setNotice(null)
     try {
       const res = await api.oauthStart(provider)
       const url = res.authorize_url || res.auth_url || ''
       if (url) {
         setOauthAuthUrl((prev) => ({ ...prev, [provider]: url }))
         window.open(url, '_blank', 'noopener,noreferrer')
-        toast('OAuth PKCE browser flow started', {
-          description: res.loopback_active
-            ? 'Complete sign-in in the opened tab'
-            : 'Paste the callback URL or code below',
+        setNotice({
+          kind: 'success',
+          text: res.loopback_active
+            ? 'OAuth PKCE browser flow started · Complete sign-in in the opened tab'
+            : 'OAuth PKCE flow started · Paste the callback URL or code below',
         })
       } else {
-        toast.error(res.error || 'Could not generate OAuth URL')
+        setNotice({ kind: 'error', text: res.error || 'Could not generate OAuth URL' })
       }
     } catch (err) {
-      toast.error('OAuth start failed', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `OAuth start failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     }
   }
 
@@ -274,6 +289,7 @@ export function AIConnectionPanel() {
     provider: 'openai_codex' | 'google_gemini',
     opts: { import_local?: boolean },
   ) => {
+    setNotice(null)
     try {
       const paste = oauthPaste[provider]?.trim() ?? ''
       const res = await api.oauthComplete(provider, {
@@ -282,16 +298,23 @@ export function AIConnectionPanel() {
         import_local: opts.import_local,
       })
       if (res.ok || res.connected) {
-        toast.success('Subscription OAuth connected', {
-          description: res.email || res.message || provider,
+        setNotice({
+          kind: 'success',
+          text: `Subscription OAuth connected · ${res.email || res.message || provider}`,
         })
         setOauthPaste((prev) => ({ ...prev, [provider]: '' }))
         await refreshAIStatus()
       } else {
-        toast.error('OAuth failed', { description: res.error || res.message })
+        setNotice({
+          kind: 'error',
+          text: `OAuth failed: ${res.error || res.message || 'Unknown error'}`,
+        })
       }
     } catch (err) {
-      toast.error('OAuth error', { description: err instanceof Error ? err.message : String(err) })
+      setNotice({
+        kind: 'error',
+        text: `OAuth error: ${err instanceof Error ? err.message : String(err)}`,
+      })
     }
   }
 
@@ -328,31 +351,27 @@ export function AIConnectionPanel() {
         </GlassButton>
       </div>
 
-      {/* Compact Triad Status Pills (always visible at top) */}
-      <div className="flex shrink-0 flex-col gap-1.5 border-b border-white/10 px-3 py-2.5">
+      {/* Compact Triad Status Strip (always visible at top) */}
+      <div className="flex shrink-0 flex-col gap-1 border-b border-white/10 px-3 py-2">
         {triadEntries.map(({ key, title, role }) => {
           const info = aiStatus.triad?.[key]
           const ok = Boolean(info?.configured)
           return (
             <div
               key={key}
-              className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/[0.025] px-2.5 py-1.5"
+              className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-2.5 py-1"
             >
               <div className="flex min-w-0 items-center gap-2">
                 <span
-                  className={`size-2 shrink-0 rounded-full ${
-                    ok
-                      ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                      : 'bg-amber-400/90'
+                  className={`size-1.5 shrink-0 rounded-full ${
+                    ok ? 'bg-emerald-400' : 'bg-amber-400/80'
                   }`}
                 />
-                <div className="min-w-0 leading-tight">
-                  <div className="truncate text-[11px] font-medium text-white">{title}</div>
-                  <div className="truncate text-[9px] text-neutral-500">{role}</div>
-                </div>
+                <span className="truncate text-[11px] font-medium text-white">{title}</span>
+                <span className="truncate text-[10px] text-neutral-500">· {role}</span>
               </div>
               <span
-                className={`shrink-0 text-[10px] font-medium ${
+                className={`shrink-0 font-mono text-[10px] font-medium ${
                   ok ? 'text-emerald-400' : 'text-amber-300'
                 }`}
               >
@@ -362,6 +381,27 @@ export function AIConnectionPanel() {
           )
         })}
       </div>
+
+      {notice && (
+        <div
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`mx-3 mt-2 flex shrink-0 items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+            notice.kind === 'error'
+              ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="shrink-0 cursor-pointer text-[10px] opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Expandable Connection Drawer (Triad / BYOK / OAuth PKCE) */}
       {connOpen && (
@@ -399,9 +439,16 @@ export function AIConnectionPanel() {
                   size="sm"
                   material="tinted"
                   onClick={async () => {
-                    await api.updateAIConfig({ mode: 'triad', active_provider: 'triad' })
-                    await refreshAIStatus()
-                    toast.success('Switched to Free Collaborative Triad')
+                    try {
+                      await api.updateAIConfig({ mode: 'triad', active_provider: 'triad' })
+                      await refreshAIStatus()
+                      setNotice({ kind: 'success', text: 'Switched to Free Collaborative Triad' })
+                    } catch (err) {
+                      setNotice({
+                        kind: 'error',
+                        text: `Switch failed: ${err instanceof Error ? err.message : String(err)}`,
+                      })
+                    }
                   }}
                   className="flex-1 bg-[#3291ff] text-white"
                 >
@@ -536,9 +583,16 @@ export function AIConnectionPanel() {
                           material="tinted"
                           aria-label={`Disconnect ${p.title}`}
                           onClick={async () => {
-                            await api.oauthDisconnect(p.id)
-                            await refreshAIStatus()
-                            toast(`Disconnected ${p.title}`)
+                            try {
+                              await api.oauthDisconnect(p.id)
+                              await refreshAIStatus()
+                              setNotice({ kind: 'success', text: `Disconnected ${p.title}` })
+                            } catch (err) {
+                              setNotice({
+                                kind: 'error',
+                                text: `Disconnect failed: ${err instanceof Error ? err.message : String(err)}`,
+                              })
+                            }
                           }}
                           className="w-8 !px-0 bg-[#be123c] text-white"
                         >

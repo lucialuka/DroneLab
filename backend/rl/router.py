@@ -27,7 +27,10 @@ from backend.rl.headless_trainer import (
     evaluate_policy,
     normalize_obs_with_stats,
 )
-from backend.rl.local_llm_experiment import run_local_1b_experiment
+from backend.rl.local_llm_experiment import (
+    DEFAULT_LORA_ADAPTER_DIR,
+    run_local_1b_experiment,
+)
 from backend.rl.model_manager import get_model_manager
 from backend.rl.policies import load_edge_policy
 from backend.rl.ssh_runner import get_ssh_runner
@@ -300,6 +303,22 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Dict[str, str]:
     return _launch_job("train_headless", "Queued headless parallel RL training", _work)
 
 
+@rl_router.get("/api/rl/control-status")
+async def get_control_status() -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    lora_ready = (DEFAULT_LORA_ADAPTER_DIR / "adapter_config.json").exists()
+    eval_path = DEFAULT_LORA_ADAPTER_DIR.parent.parent / "runs" / "local_1b_control_eval.json"
+    return {
+        "control_prior_active": bool(getattr(mgr, "control_prior_active", False)),
+        "use_control_prior": bool(getattr(mgr.config, "use_control_prior", True)),
+        "control_mode": mgr.engine.robot.control_mode if mgr.engine is not None else "ctbr",
+        "lora_adapter_dir": str(DEFAULT_LORA_ADAPTER_DIR),
+        "lora_adapter_ready": lora_ready,
+        "eval_report_exists": eval_path.exists(),
+        "eval_report_path": str(eval_path) if eval_path.exists() else None,
+    }
+
+
 @rl_router.post("/api/rl/local-1b-experiment", status_code=202)
 async def start_local_1b_experiment(req: Local1BExperimentRequest) -> Dict[str, str]:
     def _work(progress_cb: Callable[[float, str], None]) -> Dict[str, Any]:
@@ -310,6 +329,9 @@ async def start_local_1b_experiment(req: Local1BExperimentRequest) -> Dict[str, 
             max_steps=req.max_steps,
             decision_stride=req.decision_stride,
             run_bc_distill=req.run_bc_distill,
+            use_control_bridge=req.use_control_bridge,
+            lora_adapter_path=req.lora_adapter_path,
+            auto_load_lora=bool(req.use_control_bridge),
             seed=req.seed,
             dataset_pipeline=mgr.dataset,
             progress_cb=progress_cb,

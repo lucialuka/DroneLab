@@ -238,6 +238,8 @@ class _EdgeActorWrapper(nn.Module):
 
 
 def infer_policy_type(policy: BaseActorCritic) -> str:
+    if hasattr(policy, "backbone_type"):
+        return str(getattr(policy, "backbone_type")).lower()
     if isinstance(policy, EdgeGRUPolicy):
         return "edge_gru"
     if isinstance(policy, LiDARCNNPolicy):
@@ -268,15 +270,36 @@ def build_policy(
     obs_dim: int,
     action_dim: int,
     hidden_dims: List[int] | None = None,
+    *,
+    use_control_prior: bool = False,
+    control_mode: str = "ctbr",
+    residual_scale: float = 0.65,
+    lidar_max_range_m: float = 25.0,
+    lidar_fov_deg: float = 360.0,
 ) -> BaseActorCritic:
     pt = (policy_type or "edge_mlp").lower()
     if pt == "edge_gru":
-        return EdgeGRUPolicy(obs_dim, action_dim, hidden_dims)
-    if pt == "lidar_cnn":
-        return LiDARCNNPolicy(obs_dim, action_dim, hidden_dims)
-    if pt == "hf_backbone_adapter":
-        return HFBackboneAdapterPolicy(obs_dim, action_dim, hidden_dims)
-    return EdgeMLPPolicy(obs_dim, action_dim, hidden_dims)
+        backbone: BaseActorCritic = EdgeGRUPolicy(obs_dim, action_dim, hidden_dims)
+    elif pt == "lidar_cnn":
+        backbone = LiDARCNNPolicy(obs_dim, action_dim, hidden_dims)
+    elif pt == "hf_backbone_adapter":
+        backbone = HFBackboneAdapterPolicy(obs_dim, action_dim, hidden_dims)
+    else:
+        pt = "edge_mlp"
+        backbone = EdgeMLPPolicy(obs_dim, action_dim, hidden_dims)
+
+    if use_control_prior:
+        from backend.control.dynamic_controller import ControlAugmentedActorCritic
+
+        return ControlAugmentedActorCritic(
+            backbone,
+            control_mode=control_mode,
+            backbone_type=pt,
+            residual_scale=residual_scale,
+            lidar_max_range_m=lidar_max_range_m,
+            lidar_fov_deg=lidar_fov_deg,
+        )
+    return backbone
 
 
 def count_parameters(module: nn.Module) -> int:
@@ -400,6 +423,10 @@ def export_edge_model(
 
     arch = (policy_type or infer_policy_type(cpu_policy)).lower()
     h_dims = list(hidden_dims if hidden_dims is not None else getattr(cpu_policy, "hidden_dims", [128, 128]))
+    has_cp = hasattr(cpu_policy, "control_prior")
+    cp_mode = str(getattr(cpu_policy, "control_mode", "ctbr")) if has_cp else None
+    cp_res_scale = float(getattr(cpu_policy, "residual_scale").item()) if has_cp and hasattr(cpu_policy, "residual_scale") else None
+    cp_lidar_max = float(getattr(cpu_policy.control_prior, "lidar_max_range_m", 25.0)) if has_cp else None
     profile = estimate_edge_profile(cpu_policy, device_name=target_device, precision=precision)
     artifacts = {
         "onnx": str(onnx_path) if onnx_ok else None,
@@ -417,6 +444,10 @@ def export_edge_model(
         "action_dim": int(cpu_policy.action_dim),
         "precision": precision,
         "created_at": ts,
+        "use_control_prior": has_cp,
+        "control_mode": cp_mode,
+        "control_prior_residual_scale": cp_res_scale,
+        "lidar_max_range_m": cp_lidar_max,
         "edge_profile": profile,
         "artifacts": artifacts,
         "obs_mean": obs_mean_list,
@@ -444,10 +475,18 @@ def export_edge_model(
     }
 
 
+def _has_control_prior_keys(state_dict: Dict[str, torch.Tensor]) -> bool:
+    return any(k.startswith("control_prior.") or k.startswith("backbone.") for k in state_dict.keys())
+
+
 def _infer_arch_from_state_dict(
     state_dict: Dict[str, torch.Tensor],
     obs_dim_hint: Optional[int] = None,
 ) -> Tuple[str, int, int, List[int]]:
+    if _has_control_prior_keys(state_dict):
+        sub = {k[len("backbone."):]: v for k, v in state_dict.items() if k.startswith("backbone.")}
+        if sub:
+            return _infer_arch_from_state_dict(sub, obs_dim_hint=obs_dim_hint)
     if "in_proj.weight" in state_dict and "gru.weight_ih_l0" in state_dict:
         w_in = state_dict["in_proj.weight"]
         h0, obs_d = int(w_in.shape[0]), int(w_in.shape[1])
@@ -565,8 +604,23 @@ def load_edge_policy(
         obs_dim = int(manifest.get("obs_dim") or inferred_obs)
         action_dim = int(manifest.get("action_dim") or inferred_act)
         hidden_dims = list(manifest.get("hidden_dims") or inferred_hidden)
-        policy = build_policy(policy_type, obs_dim, action_dim, hidden_dims=hidden_dims)
+        use_cp = bool(manifest.get("use_control_prior") or _has_control_prior_keys(state_dict))
+        cp_mode = str(manifest.get("control_mode") or "ctbr")
+        cp_res = float(manifest.get("control_prior_residual_scale") or 0.65)
+        cp_lidar_max = float(manifest.get("lidar_max_range_m") or 25.0)
+        policy = build_policy(
+            policy_type,
+            obs_dim,
+            action_dim,
+            hidden_dims=hidden_dims,
+            use_control_prior=use_cp,
+            control_mode=cp_mode,
+            residual_scale=cp_res,
+            lidar_max_range_m=cp_lidar_max,
+        )
         policy.load_state_dict(state_dict, strict=True)
+        if use_cp and obs_rms is not None and hasattr(policy, "set_obs_normalization") and "control_prior.obs_mean" not in state_dict:
+            policy.set_obs_normalization(obs_rms["mean"], obs_rms["std"])
         policy.eval()
         return policy, obs_rms, manifest
 
@@ -617,14 +671,40 @@ def load_edge_policy(
                 or manifest.get("hidden_dims")
                 or inferred_hidden
             )
-            policy = build_policy(policy_type, obs_dim, action_dim, hidden_dims=hidden_dims)
+            use_cp = bool(
+                loaded_obj.get("use_control_prior")
+                or manifest.get("use_control_prior")
+                or _has_control_prior_keys(state_dict)
+            )
+            cp_mode = str(loaded_obj.get("control_mode") or manifest.get("control_mode") or "ctbr")
+            cp_res = float(
+                loaded_obj.get("control_prior_residual_scale")
+                or manifest.get("control_prior_residual_scale")
+                or cfg_dict.get("control_prior_residual_scale")
+                or 0.65
+            )
+            cp_lidar_max = float(manifest.get("lidar_max_range_m") or 25.0)
+            policy = build_policy(
+                policy_type,
+                obs_dim,
+                action_dim,
+                hidden_dims=hidden_dims,
+                use_control_prior=use_cp,
+                control_mode=cp_mode,
+                residual_scale=cp_res,
+                lidar_max_range_m=cp_lidar_max,
+            )
             policy.load_state_dict(state_dict, strict=True)
+            if use_cp and obs_rms is not None and hasattr(policy, "set_obs_normalization") and "control_prior.obs_mean" not in state_dict:
+                policy.set_obs_normalization(obs_rms["mean"], obs_rms["std"])
             policy.eval()
             merged_manifest = dict(manifest)
             merged_manifest.setdefault("policy_type", policy_type)
             merged_manifest.setdefault("obs_dim", obs_dim)
             merged_manifest.setdefault("action_dim", action_dim)
             merged_manifest.setdefault("hidden_dims", hidden_dims)
+            merged_manifest.setdefault("use_control_prior", use_cp)
+            merged_manifest.setdefault("control_mode", cp_mode)
             return policy, obs_rms, merged_manifest
 
         # TorchScript archive: check if sibling .safetensors exists for full BaseActorCritic fidelity

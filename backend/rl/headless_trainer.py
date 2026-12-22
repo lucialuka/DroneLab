@@ -141,7 +141,10 @@ def _init_actor_critic_weights(policy: BaseActorCritic) -> None:
     """Initialize policy with gentle exploration std while preserving untrained network behavior."""
     if hasattr(policy, "log_std") and isinstance(policy.log_std, nn.Parameter):
         with torch.no_grad():
-            policy.log_std.fill_(-1.15)
+            if hasattr(policy, "control_prior"):
+                policy.log_std.fill_(-1.6)
+            else:
+                policy.log_std.fill_(-1.15)
 
 
 def evaluate_policy(
@@ -393,13 +396,23 @@ class HeadlessRLTrainer:
                     with torch.no_grad():
                         self.policy.log_std.clamp_(min=-1.2, max=0.5)
             else:
+                from backend.control.dynamic_controller import is_aerial_control_robot
+
+                use_cp = bool(self.config.use_control_prior and is_aerial_control_robot(self.robot))
                 self.policy = build_policy(
                     self.config.policy_type,
                     obs_dim=obs_dim,
                     action_dim=act_dim,
                     hidden_dims=hidden_dims,
+                    use_control_prior=use_cp,
+                    control_mode=self.robot.control_mode,
+                    residual_scale=float(self.config.control_prior_residual_scale),
+                    lidar_max_range_m=float(self.robot.sensors.lidar_max_range_m),
+                    lidar_fov_deg=float(self.robot.sensors.lidar_fov_deg),
                 ).to(self.device)
                 _init_actor_critic_weights(self.policy)
+            if hasattr(self.policy, "set_obs_normalization"):
+                self.policy.set_obs_normalization(self.obs_rms.mean, self.obs_rms.std)
 
             self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=lr, eps=1e-5)
 
@@ -489,12 +502,14 @@ class HeadlessRLTrainer:
 
                 # Bootstrap value at T with consistent rollout-frozen obs_rms, then update obs_rms
                 norm_last = self.obs_rms.normalize(raw_obs)
-                self.obs_rms.update(raw_obs_buf.reshape(-1, obs_dim))
                 with torch.no_grad():
                     _, last_val_t = self.policy(
                         torch.as_tensor(norm_last, dtype=torch.float32, device=self.device)
                     )
                     last_val = last_val_t.squeeze(-1).detach().cpu().numpy().astype(np.float32)
+                self.obs_rms.update(raw_obs_buf.reshape(-1, obs_dim))
+                if hasattr(self.policy, "set_obs_normalization"):
+                    self.policy.set_obs_normalization(self.obs_rms.mean, self.obs_rms.std)
 
                 # Vectorized [T, N] GAE
                 adv_buf = np.zeros((rollout_T, num_envs), dtype=np.float32)
@@ -604,7 +619,10 @@ class HeadlessRLTrainer:
             ts = int(time.time())
             prefix = filename_prefix or f"{self.robot.id}_{task}_{self.config.policy_type}"
             safe_prefix = "".join(c for c in prefix if c.isalnum() or c in ("_", "-")) or "dronelab_headless"
+            if hasattr(self.policy, "set_obs_normalization"):
+                self.policy.set_obs_normalization(self.obs_rms.mean, self.obs_rms.std)
             ckpt_path = self.models_dir / f"{safe_prefix}_ckpt_{ts}.pt"
+            has_cp = hasattr(self.policy, "control_prior")
             torch.save(
                 {
                     "algorithm": "ppo",
@@ -613,6 +631,13 @@ class HeadlessRLTrainer:
                     "obs_dim": obs_dim,
                     "action_dim": act_dim,
                     "hidden_dims": hidden_dims,
+                    "use_control_prior": has_cp,
+                    "control_mode": str(getattr(self.policy, "control_mode", self.robot.control_mode)),
+                    "control_prior_residual_scale": (
+                        float(getattr(self.policy, "residual_scale").item())
+                        if has_cp and hasattr(self.policy, "residual_scale")
+                        else None
+                    ),
                     "total_steps": actual_steps,
                     "policy_state_dict": {k: v.detach().cpu() for k, v in self.policy.state_dict().items()},
                     "obs_rms": self.obs_rms.to_dict(),
@@ -651,6 +676,7 @@ class HeadlessRLTrainer:
                 "task": task,
                 "algorithm": "ppo",
                 "policy_type": self.config.policy_type,
+                "use_control_prior": bool(has_cp),
                 "num_envs": num_envs,
                 "total_steps": actual_steps,
                 "elapsed_s": round(elapsed_s, 3),

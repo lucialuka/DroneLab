@@ -18,6 +18,11 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from backend.config import DATASETS_DIR, MODELS_DIR, RUNS_DIR
+from backend.control import (
+    StructuredControlCommand,
+    StructuredDroneState,
+    StructuredLLMControlBridge,
+)
 from backend.gis import get_default_environment, get_preset_by_id
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.control_mixer import _quat_to_euler
@@ -35,6 +40,7 @@ except Exception:  # pragma: no cover - optional fallback
 
 
 DEFAULT_LOCAL_1B_MODEL_ID = "Qwen/Qwen2.5-1.5B-Instruct"
+DEFAULT_LORA_ADAPTER_DIR = MODELS_DIR / "qwen2.5-1.5b-flight-control-lora"
 _CONTROL_KEYS = ("throttle", "roll", "pitch", "yaw")
 
 
@@ -235,17 +241,23 @@ class HFLocalLLMRunner:
         self,
         model_id: str = DEFAULT_LOCAL_1B_MODEL_ID,
         device_pref: str = "auto",
+        lora_adapter_path: Optional[str] = None,
+        auto_load_lora: bool = True,
     ) -> None:
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.model_id = model_id
+        self.lora_adapter_path: Optional[str] = None
         self.hardware_constraints: List[str] = []
         source, is_local_dir = _resolve_local_model_source(model_id)
         if is_local_dir:
             self.hardware_constraints.append(f"loaded_from_local_dir:{source}")
 
         t0 = time.perf_counter()
-        self.tokenizer = AutoTokenizer.from_pretrained(source, trust_remote_code=False)
+        try:
+            self.tokenizer = AutoTokenizer.from_pretrained(source, trust_remote_code=False, local_files_only=True)
+        except Exception:
+            self.tokenizer = AutoTokenizer.from_pretrained(source, trust_remote_code=False)
         if self.tokenizer.pad_token_id is None and self.tokenizer.eos_token_id is not None:
             self.tokenizer.pad_token_id = self.tokenizer.eos_token_id
 
@@ -256,14 +268,56 @@ class HFLocalLLMRunner:
         self.device = "cpu"
         self.dtype = "torch.float32"
 
-        if want_mps:
+        def _load_base(dtype_val: torch.dtype, target_dev: str) -> Any:
             try:
-                model = AutoModelForCausalLM.from_pretrained(
+                m = AutoModelForCausalLM.from_pretrained(
                     source,
-                    dtype=torch.float16,
+                    dtype=dtype_val,
+                    low_cpu_mem_usage=True,
+                    local_files_only=True,
+                )
+            except Exception:
+                m = AutoModelForCausalLM.from_pretrained(
+                    source,
+                    dtype=dtype_val,
                     low_cpu_mem_usage=True,
                 )
-                model = model.to("mps")
+            return m.to(target_dev)
+
+        def _maybe_attach_lora(base_model: Any, target_dev: str) -> Any:
+            adapter_cand: Optional[Path] = None
+            if lora_adapter_path:
+                cand = Path(lora_adapter_path).expanduser().resolve()
+                if (cand / "adapter_config.json").exists():
+                    adapter_cand = cand
+                else:
+                    self.hardware_constraints.append(f"lora_adapter_missing:{cand}")
+            elif auto_load_lora and model_id == DEFAULT_LOCAL_1B_MODEL_ID:
+                if (DEFAULT_LORA_ADAPTER_DIR / "adapter_config.json").exists():
+                    adapter_cand = DEFAULT_LORA_ADAPTER_DIR
+            if adapter_cand is None:
+                return base_model
+            try:
+                from peft import PeftModel
+
+                peft_m = PeftModel.from_pretrained(base_model, str(adapter_cand))
+                try:
+                    peft_m = peft_m.merge_and_unload()
+                except Exception:
+                    pass
+                peft_m = peft_m.to(target_dev)
+                self.lora_adapter_path = str(adapter_cand)
+                return peft_m
+            except Exception as exc:
+                self.hardware_constraints.append(
+                    f"lora_load_failed:{type(exc).__name__}:{str(exc)[:140]}"
+                )
+                return base_model
+
+        if want_mps:
+            try:
+                model = _load_base(torch.float16, "mps")
+                model = _maybe_attach_lora(model, "mps")
                 model.eval()
                 self.model = model
                 self.device = "mps"
@@ -277,12 +331,8 @@ class HFLocalLLMRunner:
             self.hardware_constraints.append("mps_unavailable_fallback_to_cpu_fp32")
 
         if self.model is None:
-            model = AutoModelForCausalLM.from_pretrained(
-                source,
-                dtype=torch.float32,
-                low_cpu_mem_usage=True,
-            )
-            model = model.to("cpu")
+            model = _load_base(torch.float32, "cpu")
+            model = _maybe_attach_lora(model, "cpu")
             model.eval()
             self.model = model
             self.device = "cpu"
@@ -446,6 +496,7 @@ def _build_transition_record(
         "truncated": bool(truncated),
         "position": state_dict.get("position", [0.0, 0.0, 0.0]),
         "velocity": state_dict.get("velocity", [0.0, 0.0, 0.0]),
+        "acceleration": state_dict.get("acceleration", [0.0, 0.0, 0.0]),
         "quaternion": state_dict.get("quaternion", [1.0, 0.0, 0.0, 0.0]),
         "angular_velocity": state_dict.get("angular_velocity", [0.0, 0.0, 0.0]),
         "actuator_outputs": state_dict.get("actuator_outputs", []),
@@ -473,6 +524,9 @@ def run_local_1b_experiment(
     max_steps: int = 120,
     decision_stride: int = 10,
     run_bc_distill: bool = True,
+    use_control_bridge: bool = False,
+    lora_adapter_path: Optional[str] = None,
+    auto_load_lora: bool = False,
     seed: int = 42,
     device: str = "auto",
     report_dir: Optional[Path] = None,
@@ -494,7 +548,12 @@ def run_local_1b_experiment(
     if model_runner is not None:
         runner = model_runner
     else:
-        runner = HFLocalLLMRunner(model_id=model_id, device_pref=device)
+        runner = HFLocalLLMRunner(
+            model_id=model_id,
+            device_pref=device,
+            lora_adapter_path=lora_adapter_path,
+            auto_load_lora=auto_load_lora or bool(use_control_bridge),
+        )
 
     rss_after_load_mb = get_process_rss_mb()
     rss_peak_mb = max(rss_peak_mb, rss_after_load_mb)
@@ -504,6 +563,7 @@ def run_local_1b_experiment(
     env = get_preset_by_id(preset_id) or get_default_environment()
     engine = PhysicsEngine(robot, env)
     reward_cfg: RewardConfig = _default_reward_for_task("obstacle_avoidance")
+    bridge = StructuredLLMControlBridge(control_mode=robot.control_mode) if use_control_bridge else None
 
     stride = max(1, int(decision_stride))
     n_steps = max(1, int(max_steps))
@@ -521,26 +581,71 @@ def run_local_1b_experiment(
 
     obs = engine.reset(seed=int(seed))
     sd = engine.get_state_dict()
-    prev_dist_goal = float(sd.get("dist_goal_m", 10.0))
+    init_dist_goal = float(sd.get("dist_goal_m", 10.0))
+    prev_dist_goal = init_dist_goal
 
     latencies_ms: List[float] = []
     tokens_per_sec_list: List[float] = []
     valid_json_flags: List[bool] = []
+    structured_json_flags: List[bool] = []
     bc_pairs: List[Tuple[np.ndarray, np.ndarray]] = []
     dist_goals: List[float] = []
+    agl_samples: List[float] = []
     min_clearance = float(sd.get("min_lidar_m", 25.0))
     total_reward = 0.0
     collisions = 0
     waypoints_reached = 0
     sim_steps = 0
     current_action = np.zeros(engine.action_dim, dtype=np.float32)
+    current_cmd: Optional[StructuredControlCommand] = StructuredControlCommand(mode="hover") if use_control_bridge else None
+    prev_vel = engine.vel.copy()
 
     if progress_cb:
         progress_cb(20.0, f"Running {n_steps} closed-loop steps in {env.id}...")
 
     base_step_offset = int(ds.summary().get("total_transitions", 0))
     for step_idx in range(n_steps):
-        if step_idx % stride == 0:
+        cur_agl = max(0.0, float(engine.pos[2]) - engine.terrain_height(float(engine.pos[0]), float(engine.pos[1])))
+        if bridge is not None:
+            st_struct = StructuredDroneState.from_state_dict(
+                sd,
+                agl_m=cur_agl,
+                last_action=current_action,
+                control_mode=engine.robot.control_mode,
+                max_lidar_range_m=float(engine.robot.sensors.lidar_max_range_m),
+                lidar_fov_deg=float(engine.robot.sensors.lidar_fov_deg),
+                prev_vel=prev_vel,
+                dt=FIXED_CONTROL_DT,
+            )
+            if step_idx % stride == 0:
+                hazards = [str(i.get("type", "hazard")) for i in (i.to_dict() for i in engine.incidents.active) if isinstance(i, dict)]
+                if sd.get("gps_jammed"):
+                    hazards.append("gps_jammed")
+                if sd.get("failed_motors"):
+                    hazards.append(f"failed_motors:{list(sd.get('failed_motors', []))}")
+                prompt = bridge.format_prompt(st_struct, env_name=env.id, step_idx=step_idx, hazards=hazards)
+                decoded, gen_tokens, latency_ms = runner.generate(prompt, max_new_tokens=96)
+                parsed_cmd, is_valid_json, parse_kind, _ = bridge.parse_command(decoded)
+                current_cmd = parsed_cmd
+                latencies_ms.append(float(latency_ms))
+                tok_s = (float(gen_tokens) / max(1e-6, latency_ms / 1000.0)) if gen_tokens > 0 else 0.0
+                tokens_per_sec_list.append(tok_s)
+                valid_json_flags.append(bool(is_valid_json))
+                structured_json_flags.append(parse_kind == "structured")
+                rss_peak_mb = max(rss_peak_mb, get_process_rss_mb())
+                cur_mps, cur_drv = get_mps_memory_mb()
+                mps_alloc_mb = max(mps_alloc_mb, cur_mps)
+                mps_driver_mb = max(mps_driver_mb, cur_drv)
+
+            act4 = bridge.controller.compute_action(st_struct, current_cmd, dt=FIXED_CONTROL_DT)
+            if engine.action_dim != 4:
+                act_use = np.zeros(engine.action_dim, dtype=np.float32)
+                m = min(4, engine.action_dim)
+                act_use[:m] = act4[:m]
+                current_action = act_use
+            else:
+                current_action = act4
+        elif step_idx % stride == 0:
             prompt = format_telemetry_prompt(
                 sd,
                 robot_spec=engine.robot,
@@ -562,17 +667,21 @@ def run_local_1b_experiment(
             tok_s = (float(gen_tokens) / max(1e-6, latency_ms / 1000.0)) if gen_tokens > 0 else 0.0
             tokens_per_sec_list.append(tok_s)
             valid_json_flags.append(bool(is_valid_json))
+            structured_json_flags.append(False)
             rss_peak_mb = max(rss_peak_mb, get_process_rss_mb())
             cur_mps, cur_drv = get_mps_memory_mb()
             mps_alloc_mb = max(mps_alloc_mb, cur_mps)
             mps_driver_mb = max(mps_driver_mb, cur_drv)
 
+        prev_vel = engine.vel.copy()
         next_obs, next_sd = engine.step(
             current_action,
             dt=FIXED_CONTROL_DT,
             fixed_step=True,
             render_vision=False,
         )
+        next_agl = max(0.0, float(engine.pos[2]) - engine.terrain_height(float(engine.pos[0]), float(engine.pos[1])))
+        agl_samples.append(next_agl)
         rew, _ = compute_reward(
             reward_cfg,
             prev_dist_goal=prev_dist_goal,
@@ -649,6 +758,8 @@ def run_local_1b_experiment(
     p95_lat = float(np.percentile(latencies_ms, 95)) if num_inf else 0.0
     mean_tps = float(np.mean(tokens_per_sec_list)) if tokens_per_sec_list else 0.0
     valid_rate = float(np.mean([1.0 if v else 0.0 for v in valid_json_flags])) if valid_json_flags else 0.0
+    structured_rate = float(np.mean([1.0 if v else 0.0 for v in structured_json_flags])) if structured_json_flags else 0.0
+    final_dist_val = float(dist_goals[-1]) if dist_goals else prev_dist_goal
 
     out_dir = Path(report_dir) if report_dir is not None else RUNS_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -682,11 +793,17 @@ def run_local_1b_experiment(
         "p95_latency_ms": round(p95_lat, 2),
         "mean_tokens_per_sec": round(mean_tps, 2),
         "valid_json_rate": round(valid_rate, 4),
+        "structured_json_rate": round(structured_rate, 4),
+        "use_control_bridge": bool(use_control_bridge),
+        "lora_adapter_path": getattr(runner, "lora_adapter_path", None),
         "sim_steps": int(sim_steps),
         "sim_time_s": round(sim_steps * FIXED_CONTROL_DT, 4),
         "total_reward": round(total_reward, 4),
         "mean_dist_goal_m": round(float(np.mean(dist_goals)) if dist_goals else prev_dist_goal, 3),
-        "final_dist_goal_m": round(float(dist_goals[-1]) if dist_goals else prev_dist_goal, 3),
+        "final_dist_goal_m": round(final_dist_val, 3),
+        "goal_progress_m": round(init_dist_goal - final_dist_val, 3),
+        "min_agl_m": round(float(min(agl_samples)) if agl_samples else 0.0, 3),
+        "mean_agl_m": round(float(np.mean(agl_samples)) if agl_samples else 0.0, 3),
         "min_clearance_m": round(min_clearance, 3),
         "collisions": int(collisions),
         "waypoints_reached": int(waypoints_reached),
@@ -706,6 +823,7 @@ def run_local_1b_experiment(
 
 __all__ = [
     "DEFAULT_LOCAL_1B_MODEL_ID",
+    "DEFAULT_LORA_ADAPTER_DIR",
     "HFLocalLLMRunner",
     "extract_action_from_text",
     "format_telemetry_prompt",

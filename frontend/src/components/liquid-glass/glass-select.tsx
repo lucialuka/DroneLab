@@ -1,20 +1,9 @@
 'use client'
 
-// GlassSelect — a select whose list is one body of liquid glass with its trigger: it swells out
-// of the whole button, holds on by a neck that thins and snaps, and closes by the same motion
-// played backwards (GlassPopup, `glass-popup.tsx`).
-//
-//   <GlassSelect label="Role" placeholder="Pick a role" options={[{ value: 'admin', label: 'Admin' }]} />
-//
-// UI SDK owns the behaviour (keyboard, typeahead, focus, the top layer, positioning, ARIA); the
-// kit's engine owns the material. Needs @ui-sdk/core and @ui-sdk/react.
-// Without WebGL2 it is a plain frosted list.
-
 import { Select, SelectContent, SelectItem, SelectLabel, SelectList, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 import type { GlassTempo } from './engine'
-import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from './glass-popup'
 
 export type GlassSelectOption = { value: string; label: ReactNode; disabled?: boolean }
 
@@ -27,13 +16,22 @@ export type GlassSelectProps = {
   placeholder?: string
   disabled?: boolean
   name?: string
-  /** `quick`: it opens in 250 ms and shuts in 200 (Emil Kowalski's timings for a list that opens), the same motion played faster. Default: the page's tempo (`setGlassTempo`), else `default`, the time it was made with. */
   tempo?: GlassTempo
   className?: string
 }
 
-export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, disabled, name, tempo, className = '' }: GlassSelectProps) {
-  const popup = useGlassPopup({ matchWidth: true, tempo })
+export function GlassSelect({
+  label,
+  options,
+  value,
+  defaultValue,
+  onValueChange,
+  placeholder,
+  disabled,
+  name,
+  tempo: _tempo,
+  className = '',
+}: GlassSelectProps) {
   const controlled = value !== undefined ? { value } : {}
   const initial = defaultValue !== undefined ? { defaultValue } : {}
 
@@ -46,34 +44,35 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
       disabled={disabled}
       name={name}
     >
-      <div className={`flex w-64 flex-col gap-2 ${className}`}>
-        <SelectLabel className="text-sm font-medium text-neutral-900 dark:text-white">{label}</SelectLabel>
-        <SelectTrigger
-          data-glass-host=""
-          className="flex h-12 w-full cursor-pointer items-center justify-between rounded-full border border-black/10 bg-white/60 pr-4 pl-5 text-[15px] font-medium text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/15 dark:bg-white/10 dark:text-white data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
-        >
-          <GlassPopupAnchor popup={popup} />
+      <div className={`flex w-64 flex-col gap-1.5 ${className}`}>
+        <SelectLabel className="text-xs font-medium text-neutral-300">{label}</SelectLabel>
+        <SelectTrigger className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg border border-white/12 bg-white/[0.05] pr-3 pl-3.5 text-[13px] font-medium text-white outline-none select-none transition-colors duration-150 hover:border-white/20 hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-1 focus-visible:ring-offset-black disabled:cursor-not-allowed disabled:opacity-40">
           <SelectValue />
-          <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0 opacity-60">
+          <svg
+            aria-hidden
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="size-4 shrink-0 text-neutral-400"
+          >
             <path d="m6 9 6 6 6-6" />
           </svg>
         </SelectTrigger>
       </div>
       <SelectContent
-        data-glass-popup=""
-        data-glass-skip=""
-        sideOffset={12}
-        className="rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
+        sideOffset={6}
+        className="z-50 min-w-[var(--trigger-width,12rem)] rounded-xl border border-white/12 bg-[#111318]/95 p-1 text-[13px] text-white shadow-lg backdrop-blur-md outline-none"
       >
-        <GlassPopupSurface popup={popup} />
-        <SelectList className="max-h-72 overflow-y-auto rounded-[18px] outline-none">
-          {options.map((o, i) => (
+        <SelectList className="max-h-72 overflow-y-auto rounded-lg outline-none">
+          {options.map((o) => (
             <SelectItem
               key={o.value}
               value={o.value}
               disabled={o.disabled}
-              style={{ '--glass-i': i } as CSSProperties}
-              className="relative flex h-10 cursor-pointer items-center rounded-2xl px-3.5 font-medium outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 data-[highlighted]:bg-black/8 data-[selected]:font-semibold dark:data-[highlighted]:bg-white/12"
+              className="relative flex h-8 cursor-pointer items-center rounded-md px-2.5 font-medium text-neutral-200 outline-none select-none transition-colors duration-150 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 data-[highlighted]:bg-white/10 data-[highlighted]:text-white data-[selected]:bg-white/12 data-[selected]:font-semibold data-[selected]:text-white"
             >
               {o.label}
             </SelectItem>

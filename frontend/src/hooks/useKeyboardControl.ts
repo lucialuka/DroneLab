@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
-import { toast } from '@/components/liquid-glass/glass-toast'
 
 const IGNORED_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 
@@ -148,7 +147,6 @@ export function useKeyboardControl() {
           hoverHold: nextSticky ? store.manualControlState.hoverHold : false,
         })
         computeAndSend(true)
-        toast(nextSticky ? 'Manual override locked ON' : 'Manual override returned to AI')
         return
       }
       if (code === 'KeyH') {
@@ -160,17 +158,14 @@ export function useKeyboardControl() {
           active: nextSticky || nextHover,
         })
         computeAndSend(true)
-        toast(nextHover ? 'Hover hold engaged' : 'Hover hold released')
         return
       }
       if (code === 'KeyR') {
         store.resetEpisodeLive()
-        toast('Episode reset')
         return
       }
       if (code === 'KeyB') {
         store.triggerIncidentLive()
-        toast('Dynamic incident triggered')
         return
       }
 

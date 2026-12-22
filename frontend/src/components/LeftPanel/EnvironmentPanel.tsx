@@ -12,7 +12,6 @@ import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { api } from '@/lib/api'
 import { formatNum } from '@/lib/utils'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -135,20 +134,23 @@ export function EnvironmentPanel() {
     add_waypoints: true,
   })
   const [newIncType, setNewIncType] = useState<IncidentType>('bird_strike')
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const worldFileRef = useRef<HTMLInputElement>(null)
 
   const google3dEnabled = Boolean(geoCapabilities?.google_photorealistic_3d)
 
-  const commitEnv = async (next: EnvironmentSpec, label = 'Environment updated') => {
+  const commitEnv = async (next: EnvironmentSpec, label = 'Environment updated', silent = false) => {
     setEnv(next)
     setSaving(true)
+    if (!silent) setNotice(null)
     try {
       await saveEnv(next)
       setPhysicsDirty(false)
-      toast.success(label, { description: next.name })
+      if (!silent) setNotice({ kind: 'success', text: `${label} · ${next.name}` })
     } catch (err) {
-      toast.error('Failed to save environment', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Failed to save environment: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setSaving(false)
@@ -170,13 +172,15 @@ export function EnvironmentPanel() {
 
   const handleLoadCachedScene = async (sceneId: string, name: string) => {
     setLoadingSceneId(sceneId)
+    setNotice(null)
     try {
       await loadRealWorldScene(sceneId)
       setActiveStage('world')
-      toast.success('Real-world scene loaded', { description: name })
+      setNotice({ kind: 'success', text: `Real-world scene loaded · ${name}` })
     } catch (err) {
-      toast.error('Failed to load real-world scene', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Failed to load real-world scene: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setLoadingSceneId(null)
@@ -185,15 +189,17 @@ export function EnvironmentPanel() {
 
   const handleWorldUpload = async (file: File) => {
     setUploadingWorld(true)
+    setNotice(null)
     try {
       const updated = await api.uploadEnv3D(file)
       clearRealWorldScene()
       setEnv(updated)
       setActiveStage('world')
-      toast.success('3D world imported', { description: file.name })
+      setNotice({ kind: 'success', text: `3D world imported · ${file.name}` })
     } catch (err) {
-      toast.error('World upload failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `World upload failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setUploadingWorld(false)
@@ -233,7 +239,7 @@ export function EnvironmentPanel() {
       incidents: env.incidents.map((i) => (i.id === id ? { ...i, ...patch } : i)),
     }
     if (persistNow) {
-      commitEnv(nextEnv, 'Incident updated')
+      commitEnv(nextEnv, 'Incident updated', true)
     } else {
       setEnv(nextEnv)
     }
@@ -241,15 +247,18 @@ export function EnvironmentPanel() {
 
   const handleGenerateCourse = async () => {
     setBuildingCourse(true)
+    setNotice(null)
     try {
       const built = await buildCourseEnv(courseReq)
       setActiveStage('world')
-      toast.success('Obstacle course generated', {
-        description: `${built.buildings?.length ?? 0} obstacles · ${built.waypoints?.length ?? 0} waypoints`,
+      setNotice({
+        kind: 'success',
+        text: `Obstacle course generated · ${built.buildings?.length ?? 0} obstacles · ${built.waypoints?.length ?? 0} waypoints`,
       })
     } catch (err) {
-      toast.error('Course build failed', {
-        description: err instanceof Error ? err.message : String(err),
+      setNotice({
+        kind: 'error',
+        text: `Course build failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       setBuildingCourse(false)
@@ -305,6 +314,27 @@ export function EnvironmentPanel() {
           </button>
         ))}
       </div>
+
+      {notice && (
+        <div
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${
+            notice.kind === 'error'
+              ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="shrink-0 cursor-pointer text-[10px] opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* SUBTAB: REAL-WORLD 3D ENVIRONMENT (PRIMARY) + LEGACY SYNTHETIC ARENAS */}
       {subTab === 'world' && (
@@ -536,7 +566,7 @@ export function EnvironmentPanel() {
             value={env.weather}
             onValueChange={(val) => {
               if (!val) return
-              commitEnv({ ...env, weather: val as WeatherType }, 'Weather updated')
+              commitEnv({ ...env, weather: val as WeatherType }, 'Weather updated', true)
             }}
             options={WEATHER_OPTIONS}
           />
@@ -571,16 +601,18 @@ export function EnvironmentPanel() {
             />
           </div>
 
-          {/* 3D Collision Inspection Toggle (works for both synthetic & real-world arenas) */}
-          <div className="studio-section flex flex-col gap-1.5 rounded-xl p-3">
-            <Switch
-              size="sm"
-              label="3D Collision Wireframe Overlay"
-              description="Inspect building OBBs & tree collision hulls"
-              checked={showCollisionOverlay}
-              onChange={() => toggleCollisionOverlay()}
-            />
-          </div>
+          {/* 3D Collision Inspection Toggle (synthetic arenas; real-world card renders its own toggle above) */}
+          {!realWorldScene && (
+            <div className="studio-section flex flex-col gap-1.5 rounded-xl p-3">
+              <Switch
+                size="sm"
+                label="3D Collision Wireframe Overlay"
+                description="Inspect building OBBs & tree collision hulls"
+                checked={showCollisionOverlay}
+                onChange={() => toggleCollisionOverlay()}
+              />
+            </div>
+          )}
 
           {/* Collapsed Legacy Synthetic Test Arenas */}
           <details className="studio-section rounded-xl p-3">
@@ -767,7 +799,7 @@ export function EnvironmentPanel() {
                       next[idx] = Number(e.target.value) || 0
                       setSpawnPosition(next, false)
                     }}
-                    onBlur={() => commitEnv(env, 'Spawn position saved')}
+                    onBlur={() => commitEnv(env, 'Spawn position saved', true)}
                     className="studio-input h-7 text-[11px]"
                   />
                 </label>
@@ -878,7 +910,7 @@ export function EnvironmentPanel() {
                             pos[ax] = Number(e.target.value) || 0
                             updateObstacle(b.id, { position: pos }, false)
                           }}
-                          onBlur={() => commitEnv(env, 'Obstacle updated')}
+                          onBlur={() => commitEnv(env, 'Obstacle updated', true)}
                           className="studio-input h-7 px-1.5 text-[10px]"
                         />
                       </label>
@@ -896,7 +928,7 @@ export function EnvironmentPanel() {
                             sz[ax] = Math.max(0.5, Number(e.target.value) || 0.5)
                             updateObstacle(b.id, { size: sz }, false)
                           }}
-                          onBlur={() => commitEnv(env, 'Obstacle resized')}
+                          onBlur={() => commitEnv(env, 'Obstacle resized', true)}
                           className="studio-input h-7 px-1.5 text-[10px]"
                         />
                       </label>
@@ -914,8 +946,8 @@ export function EnvironmentPanel() {
                       onChange={(e) =>
                         updateObstacle(b.id, { rotation_y: Number(e.target.value) || 0 }, false)
                       }
-                      onMouseUp={() => commitEnv(env, 'Obstacle rotated')}
-                      onTouchEnd={() => commitEnv(env, 'Obstacle rotated')}
+                      onMouseUp={() => commitEnv(env, 'Obstacle rotated', true)}
+                      onTouchEnd={() => commitEnv(env, 'Obstacle rotated', true)}
                       className="h-1 flex-1 cursor-pointer accent-amber-400"
                     />
                     <span className="w-14 text-right font-mono text-[10px] text-amber-200">
@@ -1217,7 +1249,7 @@ export function EnvironmentPanel() {
                     onChange={(e) =>
                       updateIncident(inc.id, { trigger_value: Number(e.target.value) || 0 }, false)
                     }
-                    onBlur={() => commitEnv(env, 'Incident trigger updated')}
+                    onBlur={() => commitEnv(env, 'Incident trigger updated', true)}
                     className="studio-input h-8 text-[11px]"
                     title="Trigger value (s or m)"
                   />
@@ -1229,7 +1261,7 @@ export function EnvironmentPanel() {
                     material="tinted"
                     onClick={async () => {
                       await triggerIncidentLive(inc)
-                      toast(`Triggered: ${inc.name}`)
+                      setNotice({ kind: 'success', text: `Triggered: ${inc.name}` })
                     }}
                     className="flex-1 bg-[#d97706] text-white"
                     icon={<HugeiconsIcon icon={FlashIcon} />}

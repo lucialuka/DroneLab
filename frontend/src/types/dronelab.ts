@@ -315,6 +315,8 @@ export interface RLConfig {
   render_vision?: boolean
   domain_randomization?: DomainRandomizationConfig
   resume_checkpoint?: string | null
+  use_control_prior?: boolean
+  control_prior_residual_scale?: number
 }
 
 export interface ModelHostConfig {
@@ -376,6 +378,7 @@ export interface SimStateSnapshot {
   t: number
   position: [number, number, number]
   velocity: [number, number, number]
+  acceleration?: [number, number, number]
   quaternion: [number, number, number, number]
   angular_velocity: [number, number, number]
   actuator_outputs: number[]
@@ -659,6 +662,8 @@ export interface Local1BExperimentRequest {
   max_steps: number
   decision_stride: number
   run_bc_distill: boolean
+  use_control_bridge?: boolean
+  lora_adapter_path?: string | null
   seed: number
 }
 
@@ -677,6 +682,12 @@ export interface Local1BExperimentReport {
   p95_latency_ms?: number
   mean_tokens_per_sec?: number
   valid_json_rate: number
+  structured_json_rate?: number
+  use_control_bridge?: boolean
+  lora_adapter_path?: string | null
+  min_agl_m?: number
+  mean_agl_m?: number
+  goal_progress_m?: number
   sim_steps: number
   total_reward: number
   min_clearance_m: number

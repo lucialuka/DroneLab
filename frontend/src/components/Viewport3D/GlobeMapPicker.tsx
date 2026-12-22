@@ -14,7 +14,6 @@ import {
 } from 'terra-draw'
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter'
 import { GlassButton } from '@/components/liquid-glass'
-import { toast } from '@/components/liquid-glass/glass-toast'
 import { realworldApi } from '@/lib/realworldApi'
 import { FEATURED_PLACES } from '@/realworld/featuredPlaces'
 import { bboxDimensionsM, bboxFromCenterAndMeters } from '@/realworld/geo'
@@ -617,6 +616,7 @@ export function GlobeMapPicker({
   const [drawTool, setDrawTool] = useState<'select' | 'rectangle'>('select')
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null)
   const [loadingCachedId, setLoadingCachedId] = useState<string | null>(null)
+  const [inlineError, setInlineError] = useState<string | null>(null)
 
   const searchAbortRef = useRef<AbortController | null>(null)
   const reverseAbortRef = useRef<AbortController | null>(null)
@@ -784,28 +784,24 @@ export function GlobeMapPicker({
 
   const handleStartBuild = useCallback(async () => {
     if (areaExceeded) return
+    setInlineError(null)
     try {
       await buildRealWorldFromBbox(bbox, placeName)
-      toast.success('Real-world 3D environment loaded', { description: placeName })
     } catch (err) {
-      toast.error('Real-world build failed', {
-        description: err instanceof Error ? err.message : String(err),
-      })
+      setInlineError(err instanceof Error ? err.message : String(err))
     }
   }, [areaExceeded, bbox, buildRealWorldFromBbox, placeName])
 
   const handleReloadCachedScene = useCallback(
-    async (sceneId: string, name: string) => {
+    async (sceneId: string, _name: string) => {
       setLoadingCachedId(sceneId)
+      setInlineError(null)
       try {
         await loadRealWorldScene(sceneId)
         setActiveStage('world')
         onClose()
-        toast.success('Loaded cached scene', { description: name })
       } catch (err) {
-        toast.error('Failed to load cached scene', {
-          description: err instanceof Error ? err.message : String(err),
-        })
+        setInlineError(err instanceof Error ? err.message : String(err))
       } finally {
         setLoadingCachedId(null)
       }
@@ -928,7 +924,7 @@ export function GlobeMapPicker({
           )}
 
           {dropdownOpen && dropdownItems.length > 0 && (
-            <div className="absolute top-9 right-0 left-0 z-50 max-h-72 overflow-y-auto rounded-xl border border-white/15 bg-[#0b0f18]/98 p-1 shadow-[0_18px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+            <div className="absolute top-9 right-0 left-0 z-50 max-h-72 overflow-y-auto rounded-xl border border-white/12 bg-[#111318]/98 p-1 shadow-lg backdrop-blur-md">
               {!searchQuery.trim() && (
                 <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-neutral-500 uppercase">
                   Recent Searches
@@ -1077,7 +1073,7 @@ export function GlobeMapPicker({
 
               {/* Floating Dropped Pin Action Card */}
               {droppedPin && (
-                <div className="absolute right-4 bottom-4 left-4 z-20 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/45 bg-[#070b14]/92 px-4 py-3 shadow-[0_16px_48px_rgba(0,0,0,0.75)] backdrop-blur-xl">
+                <div className="absolute right-4 bottom-4 left-4 z-20 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-xl border border-white/12 bg-[#08090c]/94 px-4 py-3 backdrop-blur-md">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="h-2 w-2 rounded-full bg-emerald-400" />
@@ -1197,6 +1193,11 @@ export function GlobeMapPicker({
                     {areaExceeded && ` (max ${maxAreaKm2} km²)`}
                   </div>
                   <div className="font-mono text-neutral-400">Est. ~{estBuildMb.toFixed(1)} MB</div>
+                  {inlineError && !buildError && (
+                    <div role="status" className="rounded border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-300">
+                      {inlineError}
+                    </div>
+                  )}
                 </div>
 
                 <GlassButton
@@ -1212,6 +1213,23 @@ export function GlobeMapPicker({
             </div>
           )}
 
+          {/* Inline error bar when in globe mode (e.g. cached scene load failure) */}
+          {inlineError && viewMode === 'globe' && !buildError && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 border-t border-rose-500/30 bg-rose-950/60 px-3 py-1.5 text-[11px] text-rose-200"
+            >
+              <span className="truncate">{inlineError}</span>
+              <button
+                type="button"
+                onClick={() => setInlineError(null)}
+                className="cursor-pointer rounded px-1.5 text-rose-300 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {/* Attribution Footer */}
           <div className="flex shrink-0 items-center justify-between border-t border-white/8 bg-[#05070c] px-3 py-1 text-[10px] text-neutral-500">
             <span>© OpenStreetMap contributors (ODbL) · Imagery © Esri · Terrain: AWS Terrain Tiles</span>
@@ -1221,14 +1239,14 @@ export function GlobeMapPicker({
           {/* Live SSE Build Progress / Error Overlay */}
           {(isBuilding || buildError) && (
             <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/82 p-6 backdrop-blur-md">
-              <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0a0f1a] p-5 shadow-2xl">
+              <div className="w-full max-w-md rounded-xl border border-white/12 bg-[#08090c] p-5">
                 {buildError ? (
                   <>
                     <div className="flex items-center gap-2 text-rose-400">
                       <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
                       <h3 className="text-[14px] font-semibold">Real-World Build Failed</h3>
                     </div>
-                    <p className="mt-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 font-mono text-[11px] leading-relaxed text-rose-200">
+                    <p className="mt-2 rounded-lg border border-rose-500/25 bg-rose-500/10 p-3 font-mono text-[11px] leading-relaxed text-rose-200">
                       {buildError}
                     </p>
                     <p className="mt-2 text-[11px] text-neutral-400">
@@ -1239,7 +1257,10 @@ export function GlobeMapPicker({
                         size="sm"
                         material="tinted"
                         className="bg-[#1e2636] text-white"
-                        onClick={cancelRealWorldBuildJob}
+                        onClick={() => {
+                          setInlineError(null)
+                          cancelRealWorldBuildJob()
+                        }}
                       >
                         Dismiss
                       </GlassButton>
@@ -1257,7 +1278,7 @@ export function GlobeMapPicker({
                   <>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-cyan-400" />
+                        <span className="h-2 w-2 rounded-full bg-cyan-400" />
                         <h3 className="text-[14px] font-semibold text-white">
                           Building {placeName}
                         </h3>
@@ -1289,16 +1310,16 @@ export function GlobeMapPicker({
                             key={st.id}
                             className={`flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] ${
                               current
-                                ? 'border-cyan-400/55 bg-cyan-500/15 text-cyan-200'
+                                ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
                                 : done
                                   ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                                  : 'border-white/8 bg-white/[0.02] text-neutral-500'
+                                  : 'border-white/10 bg-white/[0.02] text-neutral-500'
                             }`}
                           >
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${
                                 current
-                                  ? 'animate-pulse bg-cyan-400'
+                                  ? 'bg-cyan-400'
                                   : done
                                     ? 'bg-emerald-400'
                                     : 'bg-neutral-600'
