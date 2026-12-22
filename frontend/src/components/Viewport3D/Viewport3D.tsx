@@ -1,4 +1,5 @@
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { toast } from '@/components/liquid-glass/glass-toast'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import { HudOverlay } from './HudOverlay'
 import { SceneEngine } from './SceneEngine'
@@ -50,6 +51,17 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   const showFpvPip = useDroneLabStore((s) => s.showFpvPip)
   const debugGizmos = useDroneLabStore((s) => s.debugGizmos)
 
+  const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
+  const realWorldTerrain = useDroneLabStore((s) => s.realWorldTerrain)
+  const realWorldRenderMode = useDroneLabStore((s) => s.realWorldRenderMode)
+  const realWorldQuality = useDroneLabStore((s) => s.realWorldQuality)
+  const timeOfDayHours = useDroneLabStore((s) => s.timeOfDayHours)
+  const showCollisionOverlay = useDroneLabStore((s) => s.showCollisionOverlay)
+  const showRoadLabels = useDroneLabStore((s) => s.showRoadLabels)
+  const navToolActive = useDroneLabStore((s) => s.navToolActive)
+  const navWaypointAglM = useDroneLabStore((s) => s.navWaypointAglM)
+  const plannedRoadRoute = useDroneLabStore((s) => s.plannedRoadRoute)
+
   // Mount single WebGLRenderer SceneEngine once
   useEffect(() => {
     const canvas = canvasRef.current
@@ -66,6 +78,32 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
         cameraMode: initial.cameraMode,
         showFpvPip: initial.showFpvPip,
         debugGizmos: initial.debugGizmos,
+        realWorldScene: initial.realWorldScene,
+        realWorldTerrain: initial.realWorldTerrain,
+        realWorldRenderMode: initial.realWorldRenderMode,
+        realWorldQuality: initial.realWorldQuality,
+        timeOfDayHours: initial.timeOfDayHours,
+        showCollisionOverlay: initial.showCollisionOverlay,
+        showRoadLabels: initial.showRoadLabels,
+        navToolActive: initial.navToolActive,
+        navWaypointAglM: initial.navWaypointAglM,
+        plannedRoadRoute: initial.plannedRoadRoute,
+        isManualDroneLocked: () => {
+          const st = useDroneLabStore.getState()
+          return st.manualControlState.sticky || st.manualControlState.hoverHold
+        },
+        onNavClickWaypoint: (enu) => {
+          useDroneLabStore
+            .getState()
+            .addWaypoint(enu)
+            .then(() => {
+              toast(`Waypoint added (${enu[0].toFixed(0)}m, ${enu[1].toFixed(0)}m, ${enu[2].toFixed(0)}m)`)
+            })
+            .catch(() => {})
+        },
+        onGoogleAttribution: (attributions) => {
+          useDroneLabStore.getState().setGoogleAttributions(attributions)
+        },
       })
     } catch (err) {
       setInitError(err instanceof Error ? err.message : 'Unable to initialize WebGL renderer.')
@@ -118,6 +156,38 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   useEffect(() => {
     engineRef.current?.setDebugGizmos(debugGizmos)
   }, [debugGizmos])
+
+  useEffect(() => {
+    engineRef.current?.setRealWorldScene(realWorldScene, realWorldTerrain)
+  }, [realWorldScene, realWorldTerrain])
+
+  useEffect(() => {
+    engineRef.current?.setRealWorldRenderMode(realWorldRenderMode)
+  }, [realWorldRenderMode])
+
+  useEffect(() => {
+    engineRef.current?.setRealWorldQuality(realWorldQuality)
+  }, [realWorldQuality])
+
+  useEffect(() => {
+    engineRef.current?.setTimeOfDayHours(timeOfDayHours)
+  }, [timeOfDayHours])
+
+  useEffect(() => {
+    engineRef.current?.setShowCollisionOverlay(showCollisionOverlay)
+  }, [showCollisionOverlay])
+
+  useEffect(() => {
+    engineRef.current?.setShowRoadLabels(showRoadLabels)
+  }, [showRoadLabels])
+
+  useEffect(() => {
+    engineRef.current?.setNavTool(navToolActive, navWaypointAglM)
+  }, [navToolActive, navWaypointAglM])
+
+  useEffect(() => {
+    engineRef.current?.setPlannedRoadRoute(plannedRoadRoute)
+  }, [plannedRoadRoute])
 
   const handleResetCamera = useCallback(() => {
     engineRef.current?.resetCamera()

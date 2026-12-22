@@ -23,6 +23,11 @@ DATASETS_DIR = DRONELAB_HOME / "datasets"
 ASSETS_DIR = DRONELAB_HOME / "assets"
 ROBOT_ASSETS_DIR = ASSETS_DIR / "robots"
 ENV_ASSETS_DIR = ASSETS_DIR / "environments"
+REALWORLD_SCENES_DIR = ENV_ASSETS_DIR / "realworld"
+CACHE_DIR = DRONELAB_HOME / "cache"
+TILES_CACHE_DIR = CACHE_DIR / "tiles"
+GEOCODE_CACHE_DIR = CACHE_DIR / "geocode"
+OVERPASS_CACHE_DIR = CACHE_DIR / "overpass"
 RUNS_DIR = DRONELAB_HOME / "runs"
 AUTH_DIR = DRONELAB_HOME / "auth"
 
@@ -33,6 +38,11 @@ for _d in (
     ASSETS_DIR,
     ROBOT_ASSETS_DIR,
     ENV_ASSETS_DIR,
+    REALWORLD_SCENES_DIR,
+    CACHE_DIR,
+    TILES_CACHE_DIR,
+    GEOCODE_CACHE_DIR,
+    OVERPASS_CACHE_DIR,
     RUNS_DIR,
     AUTH_DIR,
 ):
@@ -65,7 +75,13 @@ _KEY_ENV_MAP: Dict[str, str] = {
     "openai": "OPENAI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "qwen": "QWEN_API_KEY",
+    "google_maps": "GOOGLE_MAPS_API_KEY",
 }
+
+
+def get_google_maps_api_key() -> str:
+    """Internal helper returning GOOGLE_MAPS_API_KEY for server-side proxy ONLY."""
+    return (os.getenv("GOOGLE_MAPS_API_KEY") or "").strip()
 
 
 def get_env_api_key(provider: str) -> str:

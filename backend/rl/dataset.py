@@ -9,9 +9,9 @@ import re
 import threading
 import time
 import zipfile
-from collections import deque
+from collections import defaultdict, deque
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, Iterable, List, Optional, Tuple, Union
 
 import numpy as np
 import pyarrow as pa
@@ -50,6 +50,250 @@ def _apply_custom_mapping(rows: List[Dict[str, Any]], mapping_json: Optional[str
     return mapped_rows
 
 
+_CORE_REQUIRED_FIELDS = (
+    "step",
+    "episode",
+    "episode_step",
+    "obs",
+    "action",
+    "reward",
+    "control_source",
+)
+
+_V2_REQUIRED_FIELDS = (
+    "schema_version",
+    "env_id",
+    "sim_time_s",
+    "dt_s",
+    "timestamp",
+    "task",
+    "next_obs",
+    "done",
+    "terminated",
+    "truncated",
+    "position",
+    "velocity",
+    "quaternion",
+    "angular_velocity",
+    "actuator_outputs",
+    "motor_rpms",
+    "lidar_ranges",
+    "min_lidar_m",
+    "dist_goal_m",
+    "power_w",
+    "sensors",
+    "contacts",
+    "events",
+    "domain_randomization",
+)
+
+
+def _is_finite_seq(seq: Any) -> Tuple[bool, Optional[np.ndarray]]:
+    if not isinstance(seq, (list, tuple, np.ndarray)):
+        return False, None
+    try:
+        arr = np.asarray(seq, dtype=np.float64)
+    except Exception:
+        return False, None
+    if arr.ndim != 1 or arr.size == 0:
+        return False, None
+    if not np.all(np.isfinite(arr)):
+        return False, arr
+    return True, arr
+
+
+def validate_dataset_integrity(
+    rows_or_path: Union[str, Path, Iterable[Dict[str, Any]]],
+) -> Dict[str, Any]:
+    """Validate transition schema, finite numerics, contiguous episode steps, and next_obs continuity."""
+    errors: List[str] = []
+    warnings: List[str] = []
+    rows: List[Dict[str, Any]] = []
+
+    if isinstance(rows_or_path, (str, Path)):
+        path = Path(rows_or_path)
+        if not path.exists():
+            return {
+                "valid": False,
+                "total_transitions": 0,
+                "episodes": 0,
+                "env_ids": [],
+                "obs_dim": None,
+                "action_dim": None,
+                "schema_versions": [],
+                "errors": [f"Dataset file not found: {path}"],
+                "warnings": [],
+            }
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                for line_no, line in enumerate(f, start=1):
+                    s = line.strip()
+                    if not s:
+                        continue
+                    try:
+                        rec = json.loads(s)
+                        if isinstance(rec, dict):
+                            rows.append(rec)
+                        else:
+                            errors.append(f"Line {line_no}: expected JSON object")
+                    except Exception as exc:
+                        errors.append(f"Line {line_no}: invalid JSON ({exc})")
+        except OSError as exc:
+            return {
+                "valid": False,
+                "total_transitions": 0,
+                "episodes": 0,
+                "env_ids": [],
+                "obs_dim": None,
+                "action_dim": None,
+                "schema_versions": [],
+                "errors": [f"Failed reading dataset file: {exc}"],
+                "warnings": [],
+            }
+    else:
+        for item in rows_or_path:
+            if isinstance(item, dict):
+                rows.append(item)
+            else:
+                errors.append("Encountered non-dict transition record")
+
+    if not rows:
+        if not errors:
+            errors.append("Dataset is empty (0 transitions)")
+        return {
+            "valid": False,
+            "total_transitions": 0,
+            "episodes": 0,
+            "env_ids": [],
+            "obs_dim": None,
+            "action_dim": None,
+            "schema_versions": [],
+            "errors": errors,
+            "warnings": warnings,
+        }
+
+    obs_dim: Optional[int] = None
+    action_dim: Optional[int] = None
+    groups: Dict[Tuple[int, int], List[Dict[str, Any]]] = defaultdict(list)
+
+    for idx, rec in enumerate(rows):
+        missing_core = [k for k in _CORE_REQUIRED_FIELDS if k not in rec]
+        if missing_core:
+            errors.append(f"Row {idx}: missing core fields {missing_core}")
+
+        is_v2 = str(rec.get("schema_version", "")) == "2.0"
+        if is_v2:
+            missing_v2 = [k for k in _V2_REQUIRED_FIELDS if k not in rec]
+            if missing_v2:
+                errors.append(f"Row {idx}: missing v2.0 fields {missing_v2}")
+
+        ok_obs, obs_arr = _is_finite_seq(rec.get("obs"))
+        if not ok_obs or obs_arr is None:
+            errors.append(f"Row {idx}: invalid or non-finite 'obs'")
+        else:
+            if obs_dim is None:
+                obs_dim = int(obs_arr.shape[0])
+            elif int(obs_arr.shape[0]) != obs_dim:
+                errors.append(
+                    f"Row {idx}: obs dim {obs_arr.shape[0]} != expected {obs_dim}"
+                )
+
+        ok_act, act_arr = _is_finite_seq(rec.get("action"))
+        if not ok_act or act_arr is None:
+            errors.append(f"Row {idx}: invalid or non-finite 'action'")
+        else:
+            if action_dim is None:
+                action_dim = int(act_arr.shape[0])
+            elif int(act_arr.shape[0]) != action_dim:
+                errors.append(
+                    f"Row {idx}: action dim {act_arr.shape[0]} != expected {action_dim}"
+                )
+
+        if "next_obs" in rec:
+            ok_nobs, nobs_arr = _is_finite_seq(rec.get("next_obs"))
+            if not ok_nobs or nobs_arr is None:
+                errors.append(f"Row {idx}: invalid or non-finite 'next_obs'")
+            elif obs_dim is not None and int(nobs_arr.shape[0]) != obs_dim:
+                errors.append(
+                    f"Row {idx}: next_obs dim {nobs_arr.shape[0]} != expected {obs_dim}"
+                )
+
+        for scalar_k in ("reward", "min_lidar_m", "dist_goal_m", "power_w", "sim_time_s", "dt_s"):
+            if scalar_k in rec and rec[scalar_k] is not None:
+                try:
+                    val = float(rec[scalar_k])
+                    if not np.isfinite(val):
+                        errors.append(f"Row {idx}: non-finite '{scalar_k}'")
+                except Exception:
+                    errors.append(f"Row {idx}: non-numeric '{scalar_k}'")
+
+        for vec_k in ("position", "velocity", "quaternion", "angular_velocity"):
+            if vec_k in rec and rec[vec_k] is not None:
+                ok_v, _ = _is_finite_seq(rec[vec_k])
+                if not ok_v:
+                    errors.append(f"Row {idx}: invalid or non-finite '{vec_k}'")
+
+        env_id = int(rec.get("env_id", 0))
+        ep = int(rec.get("episode", 0))
+        groups[(env_id, ep)].append(rec)
+
+    for (env_id, ep), ep_rows in sorted(groups.items()):
+        ep_rows.sort(key=lambda r: int(r.get("episode_step", 0)))
+        ep_steps = [int(r.get("episode_step", 0)) for r in ep_rows]
+        if ep_steps and ep_steps[0] > 1:
+            warnings.append(
+                f"(env_id={env_id}, episode={ep}): starts at episode_step={ep_steps[0]}"
+            )
+
+        for k in range(len(ep_rows) - 1):
+            r0 = ep_rows[k]
+            r1 = ep_rows[k + 1]
+            s0 = ep_steps[k]
+            s1 = ep_steps[k + 1]
+            if s1 == s0:
+                errors.append(
+                    f"(env_id={env_id}, episode={ep}): duplicate episode_step {s0}"
+                )
+            elif s1 != s0 + 1:
+                errors.append(
+                    f"(env_id={env_id}, episode={ep}): non-contiguous episode_step {s0} -> {s1}"
+                )
+
+            if "sim_time_s" in r0 and "sim_time_s" in r1:
+                t0 = float(r0["sim_time_s"])
+                t1 = float(r1["sim_time_s"])
+                dt_s = float(r1.get("dt_s", r0.get("dt_s", 1.0 / 30.0)))
+                if t1 <= t0:
+                    errors.append(
+                        f"(env_id={env_id}, episode={ep}, step={s0}): non-increasing sim_time_s {t0} -> {t1}"
+                    )
+                elif abs((t1 - t0) - dt_s) > 0.01:
+                    errors.append(
+                        f"(env_id={env_id}, episode={ep}, step={s0}): sim_time_s jump {t0} -> {t1} (dt={dt_s})"
+                    )
+
+            if not bool(r0.get("done", False)) and "next_obs" in r0 and "obs" in r1:
+                n0 = np.asarray(r0["next_obs"], dtype=np.float64)
+                o1 = np.asarray(r1["obs"], dtype=np.float64)
+                if n0.shape == o1.shape and not np.allclose(n0, o1, atol=1e-4, rtol=1e-4):
+                    max_diff = float(np.max(np.abs(n0 - o1)))
+                    errors.append(
+                        f"(env_id={env_id}, episode={ep}, step={s0}): next_obs != next obs (max_diff={max_diff:.6f})"
+                    )
+
+    return {
+        "valid": len(errors) == 0,
+        "total_transitions": len(rows),
+        "episodes": len(groups),
+        "env_ids": sorted({int(r.get("env_id", 0)) for r in rows}),
+        "obs_dim": obs_dim,
+        "action_dim": action_dim,
+        "schema_versions": sorted({str(r.get("schema_version", "1.0")) for r in rows}),
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
 class DatasetPipeline:
     """Thread-safe ring buffer + persistent JSONL store queryable anytime during or after RL."""
 
@@ -65,7 +309,7 @@ class DatasetPipeline:
         self._human_count: int = 0
         self._ai_count: int = 0
         self._crash_count: int = 0
-        self._episodes: Dict[int, Dict[str, Any]] = {}
+        self._episodes: Dict[Tuple[int, int], Dict[str, Any]] = {}
         self._load_existing()
 
     def _load_existing(self) -> None:
@@ -99,12 +343,16 @@ class DatasetPipeline:
         if rec.get("crashed"):
             self._crash_count += 1
 
+        env_id = int(rec.get("env_id", 0))
         ep = int(rec.get("episode", 0))
-        ep_stat = self._episodes.get(ep)
+        ep_key = (env_id, ep)
+        ep_stat = self._episodes.get(ep_key)
         rew = float(rec.get("reward", 0.0))
         min_l = float(rec.get("min_lidar_m", 25.0))
+        dt_s = float(rec.get("dt_s", 1.0 / 30.0))
         if ep_stat is None:
             ep_stat = {
+                "env_id": env_id,
                 "episode": ep,
                 "steps": 0,
                 "total_reward": 0.0,
@@ -114,7 +362,7 @@ class DatasetPipeline:
                 "min_lidar_m": min_l,
                 "duration_s": 0.0,
             }
-            self._episodes[ep] = ep_stat
+            self._episodes[ep_key] = ep_stat
         ep_stat["steps"] += 1
         ep_stat["total_reward"] = round(ep_stat["total_reward"] + rew, 4)
         ep_stat["mean_reward"] = round(ep_stat["total_reward"] / max(1, ep_stat["steps"]), 4)
@@ -125,7 +373,7 @@ class DatasetPipeline:
         if rec.get("crashed"):
             ep_stat["crashed"] = True
             ep_stat["crash_reason"] = str(rec.get("crash_reason", ""))
-        ep_stat["duration_s"] = round(ep_stat["steps"] / 30.0, 2)
+        ep_stat["duration_s"] = round(ep_stat["steps"] * dt_s, 2)
 
         if append_disk:
             self._pending_disk.append(json.dumps(rec))
@@ -194,12 +442,27 @@ class DatasetPipeline:
         with self._lock:
             return [dict(self._episodes[k]) for k in sorted(self._episodes.keys())]
 
-    def _filter_rows(self, source: str = "all", episode: Optional[int] = None) -> List[Dict[str, Any]]:
+    def check_integrity(self) -> Dict[str, Any]:
+        with self._lock:
+            self._flush_unlocked()
+            if self._total_count > len(self._rows) and self.jsonl_path.exists():
+                return validate_dataset_integrity(self.jsonl_path)
+            rows = list(self._rows)
+        return validate_dataset_integrity(rows)
+
+    def _filter_rows(
+        self,
+        source: str = "all",
+        episode: Optional[int] = None,
+        env_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
         rows = list(self._rows)
         if source and source != "all":
             rows = [r for r in rows if r.get("control_source") == source]
         if episode is not None:
             rows = [r for r in rows if int(r.get("episode", -1)) == int(episode)]
+        if env_id is not None:
+            rows = [r for r in rows if int(r.get("env_id", 0)) == int(env_id)]
         return rows
 
     def query_transitions(
@@ -209,11 +472,12 @@ class DatasetPipeline:
         offset: int = 0,
         source: str = "all",
         episode: Optional[int] = None,
+        env_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         limit = max(1, min(1000, int(limit)))
         offset = max(0, int(offset))
         with self._lock:
-            filtered = self._filter_rows(source=source, episode=episode)
+            filtered = self._filter_rows(source=source, episode=episode, env_id=env_id)
             total = len(filtered)
             page = filtered[offset : offset + limit]
             return {
@@ -274,16 +538,21 @@ class DatasetPipeline:
             out_path = self.exports_dir / filename
             if processed:
                 obs_list = [np.asarray(r["obs"], dtype=np.float32) for r in processed if "obs" in r and isinstance(r["obs"], list)]
+                nobs_list = [np.asarray(r["next_obs"], dtype=np.float32) for r in processed if "next_obs" in r and isinstance(r["next_obs"], list)]
                 act_list = [np.asarray(r["action"], dtype=np.float32) for r in processed if "action" in r and isinstance(r["action"], list)]
                 arrays: Dict[str, np.ndarray] = {
                     "reward": np.asarray([float(r.get("reward", 0.0)) for r in processed], dtype=np.float32),
                     "episode": np.asarray([int(r.get("episode", 0)) for r in processed], dtype=np.int32),
+                    "env_id": np.asarray([int(r.get("env_id", 0)) for r in processed], dtype=np.int32),
                     "step": np.asarray([int(r.get("step", 0)) for r in processed], dtype=np.int32),
                     "crashed": np.asarray([bool(r.get("crashed", False)) for r in processed], dtype=np.bool_),
+                    "done": np.asarray([bool(r.get("done", r.get("crashed", False))) for r in processed], dtype=np.bool_),
                     "control_source": np.asarray([str(r.get("control_source", "")) for r in processed]),
                 }
                 if obs_list and len({a.shape for a in obs_list}) == 1:
                     arrays["obs"] = np.stack(obs_list, axis=0)
+                if nobs_list and len(nobs_list) == len(processed) and len({a.shape for a in nobs_list}) == 1:
+                    arrays["next_obs"] = np.stack(nobs_list, axis=0)
                 if act_list and len({a.shape for a in act_list}) == 1:
                     arrays["action"] = np.stack(act_list, axis=0)
             else:
@@ -350,9 +619,9 @@ class DatasetPipeline:
             vals = [r.get(k) for r in rows]
             if all(v is None or isinstance(v, bool) for v in vals):
                 cols[k] = pa.array([bool(v) if v is not None else False for v in vals], type=pa.bool_())
-            elif all(v is None or isinstance(v, int) for v in vals):
+            elif all(v is None or (isinstance(v, int) and not isinstance(v, bool)) for v in vals):
                 cols[k] = pa.array([int(v) if v is not None else 0 for v in vals], type=pa.int64())
-            elif all(v is None or isinstance(v, (int, float)) for v in vals):
+            elif all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) for v in vals):
                 cols[k] = pa.array([float(v) if v is not None else 0.0 for v in vals], type=pa.float64())
             else:
                 cols[k] = pa.array([_flatten_value(v) for v in vals], type=pa.string())

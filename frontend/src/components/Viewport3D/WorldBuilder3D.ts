@@ -41,6 +41,8 @@ export interface WorldRig {
   waterMats: THREE.ShaderMaterial[]
   windField: WindFieldSystem
   waypointGroup: THREE.Group
+  collisionOverlayGroup: THREE.Group
+  setCollisionOverlay: (show: boolean) => void
   update: (
     dt: number,
     elapsed: number,
@@ -335,7 +337,11 @@ function createIncidentVisual(inc: ActiveIncidentRuntime, frameIdx: number): Inc
   }
 }
 
-export function buildWorldRig(env: EnvironmentSpec, initialShaderMode: ShaderMode): WorldRig {
+export function buildWorldRig(
+  env: EnvironmentSpec,
+  initialShaderMode: ShaderMode,
+  initialCollisionOverlay = false,
+): WorldRig {
   const root = new THREE.Group()
   root.name = `WorldRig_${env.id}`
 
@@ -489,6 +495,90 @@ export function buildWorldRig(env: EnvironmentSpec, initialShaderMode: ShaderMod
     addTreeBatch(pineTrees, true)
     addTreeBatch(decTrees, false)
   }
+
+  // 4b. Physics Collision Wireframe Overlay (exact Building OBBs + Tree trunk/crown hulls)
+  const collisionOverlayGroup = new THREE.Group()
+  collisionOverlayGroup.name = 'SyntheticCollisionOverlay'
+  collisionOverlayGroup.visible = initialCollisionOverlay
+
+  const obbEdgeMat = new THREE.LineBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.95,
+    depthTest: true,
+  })
+  const obbWireMat = new THREE.LineBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.25,
+    depthTest: true,
+  })
+  const trunkWireMat = new THREE.LineBasicMaterial({
+    color: 0xfb923c,
+    transparent: true,
+    opacity: 0.85,
+  })
+  const crownWireMat = new THREE.LineBasicMaterial({
+    color: 0x34d399,
+    transparent: true,
+    opacity: 0.65,
+  })
+
+  for (const b of env.buildings ?? []) {
+    const sx = Math.max(0.5, b.size[0] ?? 6)
+    const sy = Math.max(0.5, b.size[1] ?? 6)
+    const sz = Math.max(0.5, b.size[2] ?? 10)
+    const posX = b.position[0] ?? 0
+    const posY = (b.position[2] ?? 0) + sz * 0.5
+    const posZ = -(b.position[1] ?? 0)
+    const rotY = b.rotation_y ?? 0
+
+    const boxGeo = new THREE.BoxGeometry(sx, sz, sy)
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), obbEdgeMat)
+    edges.position.set(posX, posY, posZ)
+    edges.rotation.y = rotY
+    collisionOverlayGroup.add(edges)
+
+    const wire = new THREE.LineSegments(new THREE.WireframeGeometry(boxGeo), obbWireMat)
+    wire.position.set(posX, posY, posZ)
+    wire.rotation.y = rotY
+    collisionOverlayGroup.add(wire)
+    boxGeo.dispose()
+  }
+
+  for (const tr of trees) {
+    const bx = tr.position[0] ?? 0
+    const bz = -(tr.position[1] ?? 0)
+    const baseY = tr.position[2] ?? 0
+    const h = Math.max(2.0, tr.height_m ?? 8)
+    const r = Math.max(0.8, tr.radius_m ?? 2.2)
+    const trunkR = Math.max(0.14, tr.trunk_radius_m ?? 0.3)
+    const isPine = tr.kind !== 'deciduous' && tr.kind !== 'oak' && tr.kind !== 'broadleaf'
+    const trunkH = h * (isPine ? 0.35 : 0.48)
+
+    const trunkGeo = new THREE.CylinderGeometry(trunkR, trunkR, trunkH, 10)
+    const trunkWire = new THREE.LineSegments(new THREE.WireframeGeometry(trunkGeo), trunkWireMat)
+    trunkWire.position.set(bx, baseY + trunkH * 0.5, bz)
+    collisionOverlayGroup.add(trunkWire)
+    trunkGeo.dispose()
+
+    if (isPine) {
+      const ch = h * 0.78
+      const coneGeo = new THREE.ConeGeometry(r, ch, 12)
+      const coneWire = new THREE.LineSegments(new THREE.WireframeGeometry(coneGeo), crownWireMat)
+      coneWire.position.set(bx, baseY + trunkH * 0.7 + ch * 0.48, bz)
+      collisionOverlayGroup.add(coneWire)
+      coneGeo.dispose()
+    } else {
+      const sphereGeo = new THREE.SphereGeometry(1.0, 12, 8)
+      const sphereWire = new THREE.LineSegments(new THREE.WireframeGeometry(sphereGeo), crownWireMat)
+      sphereWire.position.set(bx, baseY + trunkH + r * 0.58, bz)
+      sphereWire.scale.set(r, r * 0.92, r)
+      collisionOverlayGroup.add(sphereWire)
+      sphereGeo.dispose()
+    }
+  }
+  root.add(collisionOverlayGroup)
 
   // 5. Animated Fresnel Water Zones / Basin
   const waterMeshes: THREE.Mesh[] = []
@@ -893,6 +983,10 @@ export function buildWorldRig(env: EnvironmentSpec, initialShaderMode: ShaderMod
     incidentVisuals.clear()
   }
 
+  const setCollisionOverlay = (show: boolean) => {
+    collisionOverlayGroup.visible = show
+  }
+
   return {
     root,
     skyDome,
@@ -903,6 +997,8 @@ export function buildWorldRig(env: EnvironmentSpec, initialShaderMode: ShaderMod
     waterMats,
     windField,
     waypointGroup,
+    collisionOverlayGroup,
+    setCollisionOverlay,
     update,
     applyShaderMode,
     dispose,

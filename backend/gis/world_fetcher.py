@@ -289,98 +289,33 @@ async def fetch_real_world_environment(
     location_name: str = "Selected Region",
     zoom: int = 14,
 ) -> EnvironmentSpec:
-    """Fetch real-world elevation + OSM features with resilient offline fallback."""
-    c_lat = 0.5 * (south + north)
-    c_lon = 0.5 * (west + east)
-    bbox = GeoBBox(
-        south=round(south, 5),
-        west=round(west, 5),
-        north=round(north, 5),
-        east=round(east, 5),
-        center_lat=round(c_lat, 5),
-        center_lon=round(c_lon, 5),
-        zoom=int(max(10, min(15, zoom))),
-        location_name=location_name or "Selected Region",
+    """Build a persisted RealWorldScene via the real-world GIS pipeline (NO synthetic fallback).
+
+    Raises ValueError for invalid/oversized bounding boxes, or RuntimeError if live/cached
+    terrain, imagery, or Overpass data cannot be retrieved.
+    """
+    from backend.gis.realworld.builder import (
+        BuildJob,
+        BuildRealWorldRequest,
+        _run_build_job,
+        load_realworld_scene,
+        scene_to_environment_spec,
     )
+    from backend.gis.realworld.geo import MAX_AREA_KM2, validate_bbox
 
-    grid_size = 65
-    terrain_source = "fallback_geo_seeded"
-    osm_source = "fallback_geo_seeded"
-    base_elev_m = 0.0
-    size_m = 240.0
-    errors: List[str] = []
-
-    async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": "DroneLab-Simulator/1.0"}) as client:
-        try:
-            terrain_arr, size_m, terrain_source, base_elev_m = await _fetch_terrarium_heightfield(client, bbox, grid_size=grid_size)
-        except Exception as exc:
-            errors.append(f"AWS Terrarium fetch failed: {exc}")
-            terrain_arr, fb_b, fb_t, fb_w = _deterministic_fallback_terrain(bbox, grid_size=grid_size, size_m=size_m)
-        else:
-            fb_b, fb_t, fb_w = [], [], []
-
-        if terrain_source == "aws_terrarium_live":
-            try:
-                buildings, trees, water_zones, osm_source = await _fetch_overpass_features(client, bbox, terrain_arr, size_m)
-            except Exception as exc:
-                errors.append(f"Overpass OSM fetch failed: {exc}")
-                _, buildings, trees, water_zones = _deterministic_fallback_terrain(bbox, grid_size=grid_size, size_m=size_m)
-                osm_source = "fallback_osm"
-        else:
-            buildings, trees, water_zones = fb_b, fb_t, fb_w
-
-    center_h = _bilinear_height(terrain_arr, size_m, 0.0, 0.0)
-    td = TerrainData(
-        grid_size=grid_size,
-        size_m=round(size_m, 2),
-        min_height_m=round(float(terrain_arr.min()), 3),
-        max_height_m=round(float(terrain_arr.max()), 3),
-        heights=[round(float(v), 3) for v in terrain_arr.ravel().tolist()],
+    validate_bbox(south, west, north, east, max_area_km2=MAX_AREA_KM2)
+    req = BuildRealWorldRequest(
+        south=south,
+        west=west,
+        north=north,
+        east=east,
+        name=location_name or "Selected Region",
+        imagery_zoom=int(max(10, min(19, zoom))) if zoom else None,
     )
+    job = BuildJob(f"rwfetch_{hashlib.sha1(f'{south},{west},{north},{east}'.encode()).hexdigest()[:10]}", req)
+    await _run_build_job(job)
+    if job.status != "done" or not job.scene_id:
+        raise RuntimeError(job.error or "Failed to fetch real-world GIS data.")
+    scene = load_realworld_scene(job.scene_id)
+    return scene_to_environment_spec(scene)
 
-    # ISA air density adjustment for real-world base elevation
-    pressure_hpa = 1013.25 * math.pow(max(0.1, 1.0 - 2.25577e-5 * max(0.0, base_elev_m)), 5.25588)
-    temp_c = 15.0 - 0.0065 * max(0.0, base_elev_m)
-    slug = hashlib.sha1(f"{south:.4f},{west:.4f},{north:.4f},{east:.4f}".encode()).hexdigest()[:8]
-
-    return EnvironmentSpec(
-        id=f"geo_{slug}",
-        name=f"{location_name} (Real-World GIS)",
-        source="real_world_map",
-        description=f"Fetched {size_m:.0f}m x {size_m:.0f}m region at ({c_lat:.4f}, {c_lon:.4f}). Terrain: {terrain_source}; OSM: {osm_source}.",
-        bounds_m=[round(size_m, 2), round(size_m, 2), round(max(90.0, float(terrain_arr.max()) + 65.0), 2)],
-        geo_bbox=bbox,
-        physics=PhysicsParams(
-            temperature_c=round(temp_c, 1),
-            pressure_hpa=round(pressure_hpa, 1),
-            air_density_kgm3=round(1.225 * (pressure_hpa / 1013.25) * (288.15 / (temp_c + 273.15)), 3),
-            wind_mps=[2.5, 1.2, 0.0],
-            turbulence_intensity=0.22,
-            water_enabled=len(water_zones) > 0,
-            water_level_m=water_zones[0].level_m if water_zones else 0.0,
-        ),
-        terrain=td,
-        buildings=buildings,
-        trees=trees,
-        water_zones=water_zones,
-        waypoints=[
-            [0.0, 0.0, round(center_h + 10.0, 2)],
-            [round(size_m * 0.16, 1), round(size_m * 0.12, 1), round(_bilinear_height(terrain_arr, size_m, size_m * 0.16, size_m * 0.12) + 14.0, 2)],
-            [round(-size_m * 0.14, 1), round(size_m * 0.16, 1), round(_bilinear_height(terrain_arr, size_m, -size_m * 0.14, size_m * 0.16) + 14.0, 2)],
-        ],
-        spawn_position=[0.0, 0.0, round(center_h + 6.0, 2)],
-        incidents=[
-            IncidentSpec(id="geo_gust", name="Regional Crosswind Gust", type="wind_gust", enabled=True, trigger_mode="manual", gust_mps=[7.5, -3.5, -1.0], duration_s=4.0),
-            IncidentSpec(id="geo_bird", name="Regional Bird Strike", type="bird_strike", enabled=True, trigger_mode="manual", spawn_offset_m=[15.0, 4.0, 2.0], velocity_mps=[-10.0, -2.5, -0.4], mass_kg=0.55, radius_m=0.4),
-        ],
-        weather="clear",
-        source_metadata={
-            "terrain_source": terrain_source,
-            "osm_source": osm_source,
-            "base_elevation_msl_m": round(base_elev_m, 1),
-            "building_count": len(buildings),
-            "tree_count": len(trees),
-            "water_zone_count": len(water_zones),
-            "errors": errors,
-        },
-    )

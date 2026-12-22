@@ -1,12 +1,19 @@
+import { useMemo, useState } from 'react'
 import { GlassButton, GlassCard } from '@/components/liquid-glass'
+import { toast } from '@/components/liquid-glass/glass-toast'
+import { realworldApi } from '@/lib/realworldApi'
+import { enuToGeodetic, geodeticToEnu } from '@/realworld/geo'
+import { computePathDistanceM } from '@/realworld/routing'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { CameraMode, DebugGizmos, ShaderMode } from '@/types/dronelab'
+import type { RealWorldQuality } from '@/types/realworld'
 
 const CAMERA_MODES: { id: CameraMode; label: string }[] = [
   { id: 'orbit', label: 'Orbit' },
   { id: 'chase', label: 'Chase' },
   { id: 'fpv', label: 'FPV' },
   { id: 'topdown', label: 'Top' },
+  { id: 'freefly', label: 'Free-Fly' },
 ]
 
 const SHADER_MODES: { id: ShaderMode; label: string }[] = [
@@ -14,6 +21,13 @@ const SHADER_MODES: { id: ShaderMode; label: string }[] = [
   { id: 'wireframe', label: 'Wire' },
   { id: 'contour', label: 'Contour' },
   { id: 'thermal', label: 'Thermal' },
+]
+
+const QUALITY_OPTIONS: { id: RealWorldQuality; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Med' },
+  { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
 ]
 
 const GIZMO_ITEMS: { key: keyof DebugGizmos; label: string }[] = [
@@ -42,6 +56,13 @@ function StatusPill({
   )
 }
 
+function formatHour(h: number): string {
+  const wrapped = ((h % 24) + 24) % 24
+  const hh = Math.floor(wrapped)
+  const mm = Math.round((wrapped - hh) * 60) % 60
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+
 export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const activeStage = useDroneLabStore((s) => s.activeStage)
   const cameraMode = useDroneLabStore((s) => s.cameraMode)
@@ -53,9 +74,44 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const debugGizmos = useDroneLabStore((s) => s.debugGizmos)
   const toggleGizmo = useDroneLabStore((s) => s.toggleGizmo)
   const robot = useDroneLabStore((s) => s.robot)
+  const env = useDroneLabStore((s) => s.env)
   const simFrame = useDroneLabStore((s) => s.simFrame)
   const manual = useDroneLabStore((s) => s.manualControlState)
   const aiProgress = useDroneLabStore((s) => s.aiProgress)
+  const evalPolicy = useDroneLabStore((s) => s.evalPolicy)
+
+  // Real-World state
+  const geoCapabilities = useDroneLabStore((s) => s.geoCapabilities)
+  const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
+  const realWorldRenderMode = useDroneLabStore((s) => s.realWorldRenderMode)
+  const setRealWorldRenderMode = useDroneLabStore((s) => s.setRealWorldRenderMode)
+  const realWorldQuality = useDroneLabStore((s) => s.realWorldQuality)
+  const setRealWorldQuality = useDroneLabStore((s) => s.setRealWorldQuality)
+  const timeOfDayHours = useDroneLabStore((s) => s.timeOfDayHours)
+  const setTimeOfDayHours = useDroneLabStore((s) => s.setTimeOfDayHours)
+  const showCollisionOverlay = useDroneLabStore((s) => s.showCollisionOverlay)
+  const toggleCollisionOverlay = useDroneLabStore((s) => s.toggleCollisionOverlay)
+  const showRoadLabels = useDroneLabStore((s) => s.showRoadLabels)
+  const toggleRoadLabels = useDroneLabStore((s) => s.toggleRoadLabels)
+  const navToolActive = useDroneLabStore((s) => s.navToolActive)
+  const setNavToolActive = useDroneLabStore((s) => s.setNavToolActive)
+  const navSnapToRoads = useDroneLabStore((s) => s.navSnapToRoads)
+  const setNavSnapToRoads = useDroneLabStore((s) => s.setNavSnapToRoads)
+  const navWaypointAglM = useDroneLabStore((s) => s.navWaypointAglM)
+  const setNavWaypointAglM = useDroneLabStore((s) => s.setNavWaypointAglM)
+  const googleAttributions = useDroneLabStore((s) => s.googleAttributions)
+  const addWaypoint = useDroneLabStore((s) => s.addWaypoint)
+  const removeWaypoint = useDroneLabStore((s) => s.removeWaypoint)
+  const clearWaypoints = useDroneLabStore((s) => s.clearWaypoints)
+  const planRoadRoute = useDroneLabStore((s) => s.planRoadRoute)
+
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false)
+  const [navAddressQuery, setNavAddressQuery] = useState('')
+  const [navSearching, setNavSearching] = useState(false)
+  const [planningRoute, setPlanningRoute] = useState(false)
+
+  const isRealWorld = Boolean(realWorldScene && activeStage !== 'device')
+  const google3dEnabled = Boolean(geoCapabilities?.google_photorealistic_3d)
 
   const state = simFrame?.state
   const isOverride = manual.active || simFrame?.control_source === 'human_override'
@@ -66,6 +122,15 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const battPct = state ? Math.round((state.battery_soc ?? 1) * 100) : 100
   const twr = robot.derived_metrics?.hover_twr ?? 2.0
   const numInputs = robot.derived_metrics?.num_control_inputs ?? robot.actuators.length
+  const minLidarM = state?.min_lidar_m ?? state?.sensors?.min_lidar_m
+  const contactCount = state?.contact_count ?? 0
+  const contactImpulse = state?.contact_impulse_n_s ?? 0
+  const sensors = state?.sensors
+  const gpsValid = sensors?.gps_valid ?? !(state?.gps_jammed ?? false)
+  const hasImu = Boolean(sensors?.accel_mps2 || sensors?.gyro_rads)
+  const hasBaro = typeof sensors?.baro_alt_m === 'number'
+  const isEvalPolicyActive =
+    evalPolicy.active || (simFrame?.control_source === 'ai_policy' && simFrame?.mode === 'preview')
 
   const badgeText = isOverride
     ? 'MANUAL'
@@ -75,30 +140,98 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         ? 'SIM'
         : 'IDLE'
   const badgeClass = isOverride
-    ? 'border-amber-400/60 bg-amber-500/25 text-amber-200'
+    ? 'border-amber-400/60 bg-amber-950/85 text-amber-200'
     : simFrame?.mode === 'training'
-      ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200'
+      ? 'border-emerald-400/60 bg-emerald-950/85 text-emerald-200'
       : simFrame?.mode === 'preview'
-        ? 'border-sky-400/55 bg-sky-500/20 text-sky-200'
-        : 'border-white/15 bg-black/55 text-white/75'
+        ? 'border-sky-400/60 bg-sky-950/85 text-sky-100'
+        : 'border-white/20 bg-black/75 text-white/80'
 
   const stageLabel =
-    activeStage === 'device' ? 'STUDIO' : activeStage === 'world' ? 'WORLD' : 'FLIGHT'
+    activeStage === 'device' ? 'STUDIO' : isRealWorld ? 'REAL-WORLD' : activeStage === 'world' ? 'WORLD' : 'FLIGHT'
+
+  const waypoints = env.waypoints ?? []
+  const totalRouteDistM = useMemo(() => computePathDistanceM(waypoints), [waypoints])
+
+  const handleAddressToWaypoint = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!navAddressQuery.trim() || !realWorldScene) return
+    setNavSearching(true)
+    try {
+      const results = await realworldApi.searchGeo(navAddressQuery.trim(), 1)
+      if (!results.length) {
+        toast.error('Address not found')
+        return
+      }
+      const hit = results[0]
+      const [east, north] = geodeticToEnu(hit.lat, hit.lon, realWorldScene.origin.alt_m, realWorldScene.origin)
+      const halfX = (realWorldScene.size_m[0] || 1000) * 0.55
+      const halfY = (realWorldScene.size_m[1] || 1000) * 0.55
+      if (Math.abs(east) > halfX || Math.abs(north) > halfY) {
+        toast.error('Location is outside the loaded real-world area', {
+          description: `${hit.display_name.split(',')[0]} (${Math.round(Math.hypot(east, north))}m from center)`,
+        })
+        return
+      }
+      await addWaypoint([Number(east.toFixed(1)), Number(north.toFixed(1)), navWaypointAglM])
+      setNavAddressQuery('')
+      toast.success('Waypoint added from address', { description: hit.display_name.split(',')[0] })
+    } catch (err) {
+      toast.error('Geocoding failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setNavSearching(false)
+    }
+  }
+
+  const handlePlanRoadRoute = async () => {
+    setPlanningRoute(true)
+    try {
+      const res = await planRoadRoute()
+      if (res.snapped) {
+        toast.success('A* road route planned', {
+          description: `${(res.distanceM / 1000).toFixed(2)} km${res.roadNames.length ? ` via ${res.roadNames.slice(0, 2).join(', ')}` : ''}`,
+        })
+      } else {
+        toast('Direct route computed (no nearby road graph edges)')
+      }
+    } catch (err) {
+      toast.error('Route planning failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setPlanningRoute(false)
+    }
+  }
+
+  const attributionLine = useMemo(() => {
+    if (!realWorldScene) return ''
+    const parts = [...(realWorldScene.attribution ?? [])]
+    if (realWorldRenderMode === 'photorealistic') {
+      if (googleAttributions.length > 0) {
+        parts.unshift(...googleAttributions)
+      } else {
+        parts.unshift('3D Tiles © Google')
+      }
+    }
+    return Array.from(new Set(parts)).join(' · ')
+  }, [realWorldScene, realWorldRenderMode, googleAttributions])
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between gap-2 overflow-hidden p-3 select-none">
-      {/* Top Toolbar Stack (in-flow flex rows — zero overlap at 1440x900 or narrow widths) */}
+      {/* Top Toolbar Stack (clean 3-row flex layout — zero overlap at 1440x900 or 1024px) */}
       <div className="pointer-events-auto flex w-full flex-col gap-1.5">
         {/* Row 1: Camera modes (left) | Static status pills (right) */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-black/60 p-0.5 backdrop-blur-md">
+            <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-black/65 p-0.5 backdrop-blur-md">
               {CAMERA_MODES.map((cm) => (
                 <button
                   key={cm.id}
                   type="button"
                   onClick={() => setCameraMode(cm.id)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
+                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
                     cameraMode === cm.id
                       ? 'bg-[#3291ff] text-white shadow-sm'
                       : 'text-white/65 hover:bg-white/10 hover:text-white'
@@ -111,7 +244,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             <GlassButton
               material="tinted"
               size="sm"
-              className="h-7 bg-zinc-800 px-3 text-[11px] text-white"
+              className="h-7 bg-[#1e2636] px-3 text-[11px] text-white"
               onClick={onResetCamera}
               aria-label="Reset camera view"
             >
@@ -120,20 +253,26 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <StatusPill label={stageLabel} className="border-white/15 bg-black/55 text-white/80" />
+            {isEvalPolicyActive && (
+              <StatusPill
+                label={evalPolicy.policy_type ? `AI POLICY · ${evalPolicy.policy_type}` : 'AI POLICY'}
+                className="border-cyan-400/55 bg-cyan-950/85 text-cyan-200"
+              />
+            )}
+            <StatusPill label={stageLabel} className="border-white/15 bg-black/60 text-white/85" />
             <StatusPill label={badgeText} className={badgeClass} />
           </div>
         </div>
 
         {/* Row 2: Shader modes (left) | Debug gizmo toggles wrapping cleanly (right) */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-black/60 p-0.5 backdrop-blur-md">
+          <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-black/65 p-0.5 backdrop-blur-md">
             {SHADER_MODES.map((sm) => (
               <button
                 key={sm.id}
                 type="button"
                 onClick={() => setShaderMode(sm.id)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
+                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
                   shaderMode === sm.id
                     ? 'bg-cyan-500/85 text-white shadow-sm'
                     : 'text-white/65 hover:bg-white/10 hover:text-white'
@@ -144,13 +283,13 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-black/65 p-0.5 backdrop-blur-md">
             {GIZMO_ITEMS.map((g) => (
               <button
                 key={g.key}
                 type="button"
                 onClick={() => toggleGizmo(g.key)}
-                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
+                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
                   debugGizmos[g.key]
                     ? 'bg-white/18 text-cyan-300 ring-1 ring-cyan-400/40'
                     : 'text-white/50 hover:text-white/85'
@@ -162,7 +301,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             <button
               type="button"
               onClick={() => setShowFpvPip(!showFpvPip)}
-              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
+              className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
                 showFpvPip
                   ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/45'
                   : 'text-white/50 hover:text-white/85'
@@ -170,12 +309,280 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             >
               PIP
             </button>
+            {!isRealWorld && activeStage !== 'device' && (
+              <button
+                type="button"
+                onClick={toggleCollisionOverlay}
+                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
+                  showCollisionOverlay
+                    ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/45'
+                    : 'text-white/50 hover:text-white/85'
+                }`}
+              >
+                Collision
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Row 3: Real-World Controls Strip (visible whenever a real-world scene is active) */}
+        {isRealWorld && (
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Reconstructed | Photorealistic */}
+              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-black/65 p-0.5 backdrop-blur-md">
+                <button
+                  type="button"
+                  onClick={() => setRealWorldRenderMode('reconstructed')}
+                  className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
+                    realWorldRenderMode === 'reconstructed'
+                      ? 'bg-[#0891b2] text-white'
+                      : 'text-white/65 hover:text-white'
+                  }`}
+                >
+                  Reconstructed
+                </button>
+                <button
+                  type="button"
+                  disabled={!google3dEnabled}
+                  title={
+                    google3dEnabled
+                      ? 'Google Photorealistic 3D Tiles'
+                      : 'Add GOOGLE_MAPS_API_KEY to .env (Map Tiles API enabled) and restart backend'
+                  }
+                  onClick={() => setRealWorldRenderMode('photorealistic')}
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
+                    !google3dEnabled
+                      ? 'cursor-not-allowed text-white/30'
+                      : realWorldRenderMode === 'photorealistic'
+                        ? 'cursor-pointer bg-[#047857] text-white'
+                        : 'cursor-pointer text-white/65 hover:text-white'
+                  }`}
+                >
+                  Photorealistic
+                </button>
+              </div>
+
+              {/* Collision & Road Labels */}
+              <div className="flex items-center gap-1 rounded-full border border-white/12 bg-black/65 p-0.5 backdrop-blur-md">
+                <button
+                  type="button"
+                  onClick={toggleCollisionOverlay}
+                  className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
+                    showCollisionOverlay
+                      ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/45'
+                      : 'text-white/55 hover:text-white'
+                  }`}
+                >
+                  Collision
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleRoadLabels}
+                  className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition ${
+                    showRoadLabels
+                      ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/45'
+                      : 'text-white/55 hover:text-white'
+                  }`}
+                >
+                  Roads
+                </button>
+              </div>
+
+              {/* Solar Time of Day Slider */}
+              <div className="flex items-center gap-2 rounded-full border border-white/12 bg-black/65 px-2.5 py-0.5 backdrop-blur-md">
+                <span className="font-mono text-[10px] text-amber-300">
+                  ☀ {formatHour(timeOfDayHours)}
+                </span>
+                <input
+                  type="range"
+                  aria-label="Solar time of day"
+                  min={0}
+                  max={24}
+                  step={0.25}
+                  value={timeOfDayHours}
+                  onChange={(e) => setTimeOfDayHours(Number(e.target.value))}
+                  className="h-1 w-20 cursor-pointer accent-amber-400"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Quality Selector */}
+              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-black/65 p-0.5 backdrop-blur-md">
+                {QUALITY_OPTIONS.map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => setRealWorldQuality(q.id)}
+                    className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                      realWorldQuality === q.id
+                        ? 'bg-white/20 text-white'
+                        : 'text-white/50 hover:text-white'
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Navigation Popover Trigger */}
+              <button
+                type="button"
+                onClick={() => setNavDrawerOpen((o) => !o)}
+                className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap backdrop-blur-md transition ${
+                  navDrawerOpen || navToolActive
+                    ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200'
+                    : 'border-white/15 bg-black/65 text-white/80 hover:border-white/30 hover:text-white'
+                }`}
+              >
+                Navigation ({waypoints.length})
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Middle In-Flow Zone: Manual Override Banner & AI Progress Card (never overlaps toolbar!) */}
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 py-1">
+      {/* Navigation Popover Drawer (floats cleanly without getting crushed by flex bands) */}
+      {isRealWorld && navDrawerOpen && realWorldScene && (
+        <div className="pointer-events-auto absolute top-[156px] right-3 z-30 flex max-h-[calc(100%-220px)] w-[310px] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-white/15 bg-[#080c15]/95 p-3.5 shadow-[0_20px_56px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-semibold text-white">Real-World Navigation</span>
+              <button
+                type="button"
+                onClick={() => setNavDrawerOpen(false)}
+                className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Click-to-add & AGL */}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setNavToolActive(!navToolActive)}
+                className={`flex-1 cursor-pointer rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  navToolActive
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                    : 'border-white/12 bg-white/[0.04] text-neutral-300 hover:bg-white/10'
+                }`}
+              >
+                {navToolActive ? '● Click 3D Map: ON' : 'Click 3D Map to Add'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setNavSnapToRoads(!navSnapToRoads)}
+                className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  navSnapToRoads
+                    ? 'border-cyan-400/55 bg-cyan-500/20 text-cyan-200'
+                    : 'border-white/12 bg-white/[0.04] text-neutral-400'
+                }`}
+              >
+                A* Snap
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-300">
+              <span>Waypoint AGL</span>
+              <input
+                type="range"
+                min={5}
+                max={150}
+                step={1}
+                value={navWaypointAglM}
+                onChange={(e) => setNavWaypointAglM(Number(e.target.value))}
+                className="h-1 flex-1 cursor-pointer accent-emerald-400"
+              />
+              <span className="w-10 text-right font-mono text-emerald-300">{navWaypointAglM}m</span>
+            </div>
+
+            {/* Address-to-Waypoint Search */}
+            <form onSubmit={handleAddressToWaypoint} className="flex gap-1.5">
+              <input
+                type="text"
+                value={navAddressQuery}
+                onChange={(e) => setNavAddressQuery(e.target.value)}
+                placeholder="Address or lat,lon → Waypoint"
+                className="studio-input h-7 flex-1 text-[11px]"
+              />
+              <GlassButton
+                type="submit"
+                size="sm"
+                material="tinted"
+                disabled={navSearching}
+                className="h-7 bg-[#0891b2] px-2.5 text-[10px] text-white"
+              >
+                {navSearching ? '…' : '+ Add'}
+              </GlassButton>
+            </form>
+
+            {/* Route Actions */}
+            <div className="flex items-center gap-1.5">
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={planningRoute || waypoints.length === 0}
+                onClick={handlePlanRoadRoute}
+                className="flex-1 bg-[#047857] text-[11px] text-white"
+              >
+                {planningRoute ? 'Routing…' : 'Plan A* Road Route'}
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={waypoints.length === 0}
+                onClick={() => clearWaypoints()}
+                className="bg-[#2a1720] px-2.5 text-[11px] text-rose-200"
+              >
+                Clear
+              </GlassButton>
+            </div>
+
+            {/* Waypoint List */}
+            <div className="flex items-center justify-between border-t border-white/10 pt-2 text-[10px] text-neutral-400">
+              <span>Waypoints ({waypoints.length})</span>
+              <span className="font-mono text-cyan-300">
+                Total {(totalRouteDistM / 1000).toFixed(2)} km
+              </span>
+            </div>
+            <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+              {waypoints.map((wp, idx) => {
+                const [lat, lon] = enuToGeodetic(wp[0], wp[1], wp[2], realWorldScene.origin)
+                return (
+                  <div
+                    key={`${idx}_${wp[0]}_${wp[1]}`}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-2 py-1 text-[10px]"
+                  >
+                    <div className="min-w-0 font-mono">
+                      <span className="mr-1.5 font-bold text-cyan-300">W{idx + 1}</span>
+                      <span className="text-neutral-200">
+                        {lat.toFixed(4)}, {lon.toFixed(4)}
+                      </span>
+                      <span className="ml-1.5 text-emerald-300">{wp[2].toFixed(0)}m</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeWaypoint(idx)}
+                      className="cursor-pointer rounded px-1 text-rose-300 hover:bg-rose-500/20"
+                      aria-label={`Remove waypoint ${idx + 1}`}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )
+              })}
+              {waypoints.length === 0 && (
+                <div className="py-3 text-center text-[11px] text-neutral-500">
+                  Enable click-to-add or search an address above.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+      {/* Middle In-Flow Zone: AI Progress Card (center) */}
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-3 py-1">
         {aiProgress.active && (
           <GlassCard
             tint={0.72}
@@ -217,11 +624,11 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         )}
       </div>
 
-      {/* Bottom Row: Manual banner (when active) + Telemetry Card & Keycaps (left) | FPV PiP frame (right) */}
+      {/* Bottom Row: Telemetry Card & Keycaps (left) | Attribution + FPV PiP (right) */}
       <div className="flex w-full items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-col items-start gap-2">
+        <div className="flex max-w-[78%] shrink-0 flex-col items-start gap-1.5">
           {isOverride && (
-            <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-amber-400/60 bg-amber-500/20 px-3.5 py-1.5 text-amber-100 shadow-[0_0_24px_rgba(245,158,11,0.28)] backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-amber-400/60 bg-amber-950/85 px-3.5 py-1.5 text-amber-100 shadow-[0_0_24px_rgba(245,158,11,0.28)] backdrop-blur-md">
               <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-400" />
               <span className="text-[11px] font-bold tracking-wider whitespace-nowrap uppercase">
                 Manual Keyboard Override
@@ -237,12 +644,12 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           )}
 
           <GlassCard
-            tint={0.58}
+            tint={0.62}
             blur={3}
             optics={{ borderAlpha: 0.16, borderColor: '#ffffff', outlineAlpha: 0.35 }}
-            className="rounded-2xl px-3.5 py-2.5"
+            className="w-fit min-w-[290px] rounded-2xl px-3.5 py-2.5"
           >
-            <div className="grid grid-cols-4 gap-x-4 gap-y-1 font-mono text-[11px]">
+            <div className="grid grid-cols-4 gap-x-4 gap-y-1 font-mono text-[11px] whitespace-nowrap">
               <div>
                 <div className="text-[9px] text-white/45 uppercase">Alt</div>
                 <div className="font-semibold text-white">{alt.toFixed(2)}m</div>
@@ -263,6 +670,42 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                   {twr.toFixed(2)} / {numInputs}
                 </div>
               </div>
+            </div>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[10px] text-white/65">
+              <span>
+                LiDAR{' '}
+                <strong
+                  className={
+                    typeof minLidarM === 'number' && minLidarM < 1.5
+                      ? 'text-rose-400'
+                      : typeof minLidarM === 'number' && minLidarM < 3.5
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                  }
+                >
+                  {typeof minLidarM === 'number' ? `${minLidarM.toFixed(2)}m` : '—'}
+                </strong>
+              </span>
+              <span
+                className={
+                  contactCount > 0 || contactImpulse > 0.05
+                    ? 'rounded bg-rose-500/20 px-1.5 py-0.2 text-rose-300'
+                    : ''
+                }
+              >
+                Contacts{' '}
+                <strong className={contactCount > 0 ? 'text-rose-300' : 'text-white/85'}>
+                  {contactCount}
+                  {contactImpulse > 0.01 ? ` (${contactImpulse.toFixed(1)}Ns)` : ''}
+                </strong>
+              </span>
+              <span>
+                Sensors{' '}
+                <strong className={gpsValid ? 'text-cyan-300' : 'text-amber-300'}>
+                  {hasImu ? 'IMU' : 'imu'}·{hasBaro ? 'BARO' : 'baro'}·{gpsValid ? 'GPS OK' : 'GPS JAM'}
+                </strong>
+              </span>
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[10px] text-white/65">
@@ -293,8 +736,8 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           {/* Compact Keycap Legend */}
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/8 bg-black/55 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm">
             {[
-              ['WASD', 'Pitch/Roll'],
-              ['Space/Shift', 'Thr'],
+              [cameraMode === 'freefly' && !manual.sticky ? 'WASD+Drag' : 'WASD', cameraMode === 'freefly' && !manual.sticky ? 'Free-Fly' : 'Pitch/Roll'],
+              ['Space/Shift', cameraMode === 'freefly' && !manual.sticky ? 'Up/Down' : 'Thr'],
               ['Q/E', 'Yaw'],
               ['H', 'Hover'],
               ['M', 'Manual'],
@@ -311,27 +754,36 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           </div>
         </div>
 
-        {/* FPV PiP Framing Border synced with SceneEngine scissor rect (bottom: 14px, right: 14px) */}
-        {showFpvPip && activeStage !== 'device' && (
-          <div
-            className="pointer-events-none mr-[2px] mb-[2px] flex shrink-0 flex-col justify-between overflow-hidden rounded-xl border border-cyan-400/55 shadow-[0_8px_28px_rgba(0,0,0,0.6)]"
-            style={{ width: 'clamp(168px, 27%, 260px)', aspectRatio: '1 / 0.62' }}
-          >
-            <div className="flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent px-2 py-1 font-mono text-[9px] text-cyan-300">
-              <span>FPV CAM · {robot.sensors?.camera_fov_deg ?? 90}°</span>
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+        <div className="flex min-w-0 flex-col items-end gap-2">
+          {/* FPV PiP Framing Border synced with SceneEngine scissor rect (bottom: 14px, right: 14px) */}
+          {showFpvPip && activeStage !== 'device' && (
+            <div
+              className="pointer-events-none mr-[2px] mb-[2px] flex shrink-0 flex-col justify-between overflow-hidden rounded-xl border border-cyan-400/55 shadow-[0_8px_28px_rgba(0,0,0,0.6)]"
+              style={{ width: 'clamp(168px, 27%, 260px)', aspectRatio: '1 / 0.62' }}
+            >
+              <div className="flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent px-2 py-1 font-mono text-[9px] text-cyan-300">
+                <span>FPV CAM · {robot.sensors?.camera_fov_deg ?? 90}°</span>
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+              </div>
+              <div className="flex items-center justify-center opacity-50">
+                <div className="h-px w-8 bg-cyan-300" />
+                <div className="mx-1 h-2 w-2 rounded-full border border-cyan-300" />
+                <div className="h-px w-8 bg-cyan-300" />
+              </div>
+              <div className="flex justify-between bg-gradient-to-t from-black/70 to-transparent px-2 py-0.5 font-mono text-[9px] text-white/70">
+                <span>{alt.toFixed(1)}m</span>
+                <span>{speed.toFixed(1)}m/s</span>
+              </div>
             </div>
-            <div className="flex items-center justify-center opacity-50">
-              <div className="h-px w-8 bg-cyan-300" />
-              <div className="mx-1 h-2 w-2 rounded-full border border-cyan-300" />
-              <div className="h-px w-8 bg-cyan-300" />
+          )}
+
+          {/* Crisp Bottom-Right Data Attribution Bar (including Google copyright in Photorealistic mode) */}
+          {isRealWorld && attributionLine && (
+            <div className="pointer-events-auto max-w-md truncate rounded-lg border border-white/10 bg-black/65 px-2.5 py-1 text-[9px] text-white/60 backdrop-blur-sm" title={attributionLine}>
+              {attributionLine}
             </div>
-            <div className="flex justify-between bg-gradient-to-t from-black/70 to-transparent px-2 py-0.5 font-mono text-[9px] text-white/70">
-              <span>{alt.toFixed(1)}m</span>
-              <span>{speed.toFixed(1)}m/s</span>
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   )

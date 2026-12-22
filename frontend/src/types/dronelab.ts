@@ -43,12 +43,14 @@ export type WeatherType = 'clear' | 'overcast' | 'fog' | 'rain' | 'night'
 export type PrecisionType = 'fp32' | 'fp16' | 'int8'
 export type RLAlgorithm = 'ppo' | 'sac' | 'td3' | 'bc_dagger'
 export type PolicyType = 'edge_mlp' | 'edge_gru' | 'lidar_cnn' | 'hf_backbone_adapter'
+export type RLTaskType = 'waypoint_nav' | 'obstacle_avoidance' | 'flight_control' | 'incident_recovery'
+export type CourseType = 'slalom' | 'pillars' | 'corridor' | 'urban_canyon' | 'custom'
 export type ControlSource = 'ai_policy' | 'human_override' | 'idle'
 export type SimMode = 'training' | 'preview' | 'stopped' | 'paused'
 
 export type StageId = 'device' | 'world' | 'train' | 'dataset'
 export type ShaderMode = 'pbr' | 'wireframe' | 'contour' | 'thermal'
-export type CameraMode = 'orbit' | 'chase' | 'fpv' | 'topdown'
+export type CameraMode = 'orbit' | 'chase' | 'fpv' | 'topdown' | 'freefly'
 export type DatasetFormat = 'jsonl' | 'csv' | 'parquet' | 'npz' | 'lerobot_zip'
 
 export interface ActuatorSpec {
@@ -254,6 +256,7 @@ export interface EnvironmentSpec {
   spawn_position: [number, number, number]
   incidents: IncidentSpec[]
   world_asset_url?: string | null
+  real_world_scene_id?: string | null
   weather: WeatherType
   source_metadata?: Record<string, unknown>
 }
@@ -271,6 +274,19 @@ export interface RewardConfig {
   human_bc_weight: number
   custom_expression: string
   preset_name: string
+}
+
+export interface DomainRandomizationConfig {
+  enabled: boolean
+  seed: number
+  wind_range_mps: [number, number]
+  turbulence_range: [number, number]
+  mass_scale_range: [number, number]
+  battery_sag_scale_range: [number, number]
+  initial_soc_range: [number, number]
+  spawn_jitter_m: number
+  obstacle_jitter_m: number
+  extra_obstacles: number
 }
 
 export interface RLConfig {
@@ -293,6 +309,12 @@ export interface RLConfig {
   human_override_enabled: boolean
   seed: number
   reward: RewardConfig
+  task?: RLTaskType
+  num_envs?: number
+  headless?: boolean
+  render_vision?: boolean
+  domain_randomization?: DomainRandomizationConfig
+  resume_checkpoint?: string | null
 }
 
 export interface ModelHostConfig {
@@ -339,6 +361,17 @@ export interface ActiveIncidentRuntime {
   [key: string]: unknown
 }
 
+export interface SimSensorData {
+  accel_mps2?: [number, number, number]
+  gyro_rads?: [number, number, number]
+  baro_alt_m?: number
+  gps_pos_m?: [number, number, number]
+  gps_valid?: boolean
+  optical_flow_mps?: [number, number]
+  min_lidar_m?: number
+  [key: string]: unknown
+}
+
 export interface SimStateSnapshot {
   t: number
   position: [number, number, number]
@@ -362,6 +395,11 @@ export interface SimStateSnapshot {
   grounded: boolean
   gps_jammed: boolean
   failed_motors: number[]
+  sensors?: SimSensorData
+  contact_count?: number
+  contact_impulse_n_s?: number
+  min_incident_dist_m?: number
+  jerk?: number
 }
 
 export interface SimFrame {
@@ -493,11 +531,14 @@ export interface DatasetSummary {
   dataset_path?: string
   size_bytes?: number
   available_fields?: string[]
+  integrity_ok?: boolean
+  env_ids?: number[]
   [key: string]: unknown
 }
 
 export interface EpisodeRow {
   episode: number
+  env_id?: number
   steps: number
   total_reward: number
   mean_reward?: number
@@ -511,9 +552,13 @@ export interface EpisodeRow {
 
 export interface TransitionRow {
   index?: number
+  env_id?: number
   step?: number
   episode?: number
   episode_step?: number
+  sim_time_s?: number
+  dt_s?: number
+  schema_version?: string
   control_source?: ControlSource | string
   reward?: number
   action?: number[]
@@ -523,7 +568,151 @@ export interface TransitionRow {
   crashed?: boolean
   in_water?: boolean
   min_lidar_m?: number
+  dist_goal_m?: number
+  power_w?: number
+  contacts?: unknown
   [key: string]: unknown
+}
+
+export interface CourseBuildRequest {
+  preset_id?: string | null
+  course_type: CourseType
+  num_obstacles: number
+  area_size_m: number
+  min_height_m: number
+  max_height_m: number
+  seed: number
+  include_trees: boolean
+  add_waypoints: boolean
+}
+
+export interface ParallelCollectRequest {
+  num_envs: number
+  steps_per_env: number
+  task: string
+  domain_randomization: DomainRandomizationConfig
+  policy_path?: string | null
+  seed: number
+  export_format?: DatasetFormat | null
+  clear_existing: boolean
+}
+
+export interface HeadlessTrainRequest {
+  rl_config?: RLConfig | null
+  total_steps: number
+  eval_episodes: number
+  export_precision: PrecisionType
+}
+
+export interface PolicyEvalRequest {
+  artifact_path?: string | null
+  num_episodes: number
+  seed: number
+  deterministic: boolean
+}
+
+export interface PolicyEvalMetrics {
+  mean_return: number
+  success_rate: number
+  collision_rate: number
+  mean_min_lidar_m: number
+  mean_steps: number
+  [key: string]: unknown
+}
+
+export interface PolicyEvalEpisode {
+  episode?: number
+  return?: number
+  total_reward?: number
+  steps?: number
+  success?: boolean
+  crashed?: boolean
+  min_lidar_m?: number
+  [key: string]: unknown
+}
+
+export interface PolicyEvalResponse extends PolicyEvalMetrics {
+  ok: boolean
+  artifact_path?: string | null
+  num_episodes: number
+  episodes: PolicyEvalEpisode[]
+}
+
+export interface LoadPolicyRequest {
+  artifact_path: string
+  start_eval_preview: boolean
+}
+
+export interface LoadPolicyResponse {
+  ok: boolean
+  artifact_path: string
+  policy_type: string
+  obs_dim: number
+  action_dim: number
+  mode: string
+  eval_policy_active: boolean
+}
+
+export interface Local1BExperimentRequest {
+  model_id: string
+  preset_id: string
+  max_steps: number
+  decision_stride: number
+  run_bc_distill: boolean
+  seed: number
+}
+
+export interface Local1BExperimentReport {
+  model_id: string
+  param_count: number
+  dtype: string
+  device: string
+  load_time_s?: number
+  rss_before_mb?: number
+  rss_after_load_mb?: number
+  rss_peak_mb: number
+  mps_allocated_mb: number
+  mean_latency_ms: number
+  p50_latency_ms?: number
+  p95_latency_ms?: number
+  mean_tokens_per_sec?: number
+  valid_json_rate: number
+  sim_steps: number
+  total_reward: number
+  min_clearance_m: number
+  collisions: number
+  waypoints_reached: number
+  bc_distill_loss?: number | null
+  hardware_constraints?: string[] | string | Record<string, unknown>
+  report_path?: string
+  [key: string]: unknown
+}
+
+export interface JobStatusResponse {
+  job_id: string
+  kind: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  progress_pct: number
+  message: string
+  result?: Record<string, unknown> | null
+  error?: string | null
+}
+
+export interface DatasetIntegrityReport {
+  valid: boolean
+  total_transitions: number
+  episodes: number
+  env_ids: number[]
+  errors: string[]
+  warnings: string[]
+}
+
+export interface EvalPolicyState {
+  active: boolean
+  artifact_path: string | null
+  policy_type?: string | null
+  obs_dim?: number
+  action_dim?: number
 }
 
 export interface LocalModelItem {

@@ -7,9 +7,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from backend.physics.constants import G0, RHO_STD
 from backend.schemas.models import DerivedMetrics, RobotSpec
-
-G0 = 9.80665
 
 
 def _quat_to_rotmat(q: np.ndarray) -> np.ndarray:
@@ -161,7 +160,7 @@ def compute_derived_metrics(robot: RobotSpec) -> DerivedMetrics:
         rotors = [a for a in robot.actuators if a.type == "rotor" and a.axis[2] > 0.3]
         if rotors:
             disk_area = sum(math.pi * (max(0.03, a.prop_diameter_m) * 0.5) ** 2 for a in rotors)
-            rho = 1.225
+            rho = RHO_STD
             induced_p = (weight_n ** 1.5) / math.sqrt(max(1e-4, 2.0 * rho * disk_area))
             hover_power_w = induced_p / 0.58  # combined FM + motor + ESC efficiency
         else:
@@ -203,6 +202,7 @@ class ControlMixer:
         # Inner-loop PID state for CTBR mode
         self._rate_integral = np.zeros(3, dtype=np.float64)
         self._prev_rate_err = np.zeros(3, dtype=np.float64)
+        self._d_err_filt = np.zeros(3, dtype=np.float64)
 
         # Precompute weighted pseudoinverse for multirotors (prioritize Fz, Tx, Ty, Tz)
         if self.n_actuators > 0:
@@ -227,6 +227,7 @@ class ControlMixer:
     def reset(self) -> None:
         self._rate_integral[:] = 0.0
         self._prev_rate_err[:] = 0.0
+        self._d_err_filt[:] = 0.0
 
     def action_dim(self) -> int:
         if self.robot.control_mode == "direct_motor":
@@ -267,13 +268,15 @@ class ControlMixer:
         I_diag = np.maximum(np.diag(np.array(self.robot.inertia_matrix, dtype=np.float64)), 1e-4)
         err = desired_rates - omega
         self._rate_integral = np.clip(self._rate_integral + err * dt, -1.5, 1.5)
-        d_err = (err - self._prev_rate_err) / max(dt, 1e-4)
+        raw_d_err = (err - self._prev_rate_err) / max(dt, 1e-4)
         self._prev_rate_err = err.copy()
+        alpha_d = dt / (0.012 + max(dt, 1e-6))
+        self._d_err_filt = self._d_err_filt + alpha_d * (raw_d_err - self._d_err_filt)
 
         kp = np.array([10.0, 10.0, 6.0])
         ki = np.array([1.2, 1.2, 0.6])
         kd = np.array([0.35, 0.35, 0.15])
-        tau_des = I_diag * (kp * err + ki * self._rate_integral + kd * d_err)
+        tau_des = I_diag * (kp * err + ki * self._rate_integral + kd * self._d_err_filt)
         return tau_des
 
     def _allocate_wrench_to_cmds(self, wrench: np.ndarray) -> np.ndarray:

@@ -1,0 +1,594 @@
+"""Spatial-grid-indexed real-world collision & vectorized LiDAR raycasting for PhysicsEngine."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from backend.gis.realworld.terrain import TerrainSampler
+from backend.gis.realworld.vector import point_in_ring
+
+
+@dataclass
+class BuildingPrism:
+    bid: str
+    outer: np.ndarray  # (N, 2) float64
+    holes: List[np.ndarray]
+    min_x: float
+    min_y: float
+    max_x: float
+    max_y: float
+    cx: float
+    cy: float
+    max_r: float
+    z_min: float
+    z_eave: float
+    z_top: float
+    is_pitched: bool
+
+
+@dataclass
+class WaterPoly:
+    wid: str
+    outer: np.ndarray  # (N, 2)
+    holes: List[np.ndarray]
+    min_x: float
+    min_y: float
+    max_x: float
+    max_y: float
+    level_z: float
+
+
+def _point_in_ring_np_single(x: float, y: float, ring: np.ndarray) -> bool:
+    n = ring.shape[0]
+    if n < 3:
+        return False
+    x1 = ring[:, 0]
+    y1 = ring[:, 1]
+    x2 = np.roll(x1, -1)
+    y2 = np.roll(y1, -1)
+    cond = (y1 > y) != (y2 > y)
+    if not np.any(cond):
+        return False
+    x_int = (x2[cond] - x1[cond]) * (y - y1[cond]) / (y2[cond] - y1[cond] + 1e-18) + x1[cond]
+    return bool(np.count_nonzero(x < x_int) & 1)
+
+
+def _closest_point_on_ring(x: float, y: float, ring: np.ndarray) -> Tuple[float, float, float]:
+    """Return (closest_x, closest_y, dist_sq) from (x, y) to the edges of a closed polygon ring."""
+    p0 = ring
+    p1 = np.roll(ring, -1, axis=0)
+    d = p1 - p0
+    len2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1]
+    px = x - p0[:, 0]
+    py = y - p0[:, 1]
+    t = np.where(len2 > 1e-12, (px * d[:, 0] + py * d[:, 1]) / np.maximum(1e-12, len2), 0.0)
+    t = np.clip(t, 0.0, 1.0)
+    cx = p0[:, 0] + t * d[:, 0]
+    cy = p0[:, 1] + t * d[:, 1]
+    dx = x - cx
+    dy = y - cy
+    dist2 = dx * dx + dy * dy
+    idx = int(np.argmin(dist2))
+    return float(cx[idx]), float(cy[idx]), float(dist2[idx])
+
+
+class RealWorldCollisionWorld:
+    """Uniform 2D spatial grid index for fast collision and LiDAR raycasting on a RealWorldScene."""
+
+    def __init__(self, scene: Dict[str, Any], sampler: TerrainSampler, cell_size_m: float = 25.0) -> None:
+        self.scene_id: str = str(scene.get("id") or "")
+        self.sampler = sampler
+        self.width_m = sampler.width_m
+        self.height_m = sampler.height_m
+        self.half_w = sampler.half_w
+        self.half_h = sampler.half_h
+        self.cell_size = max(12.0, float(cell_size_m))
+
+        self.prisms: List[BuildingPrism] = []
+        self._bldg_grid: Dict[Tuple[int, int], List[int]] = {}
+
+        self.waters: List[WaterPoly] = []
+        self._water_grid: Dict[Tuple[int, int], List[int]] = {}
+
+        self._tree_grid: Dict[Tuple[int, int], List[int]] = {}
+        self._furn_grid: Dict[Tuple[int, int], List[int]] = {}
+
+        self._build_buildings(scene.get("buildings") or [])
+        self._build_water(scene.get("water") or [])
+        self._build_trees(scene.get("trees") or [])
+        self._build_furniture(scene.get("furniture") or [])
+
+    def _cell_range(self, min_x: float, min_y: float, max_x: float, max_y: float) -> Tuple[int, int, int, int]:
+        inv = 1.0 / self.cell_size
+        return (
+            int(math.floor(min_x * inv)),
+            int(math.floor(min_y * inv)),
+            int(math.floor(max_x * inv)),
+            int(math.floor(max_y * inv)),
+        )
+
+    def _add_prism(self, bid: str, item: Dict[str, Any]) -> None:
+        fp = item.get("footprint") or []
+        if len(fp) < 3:
+            return
+        outer = np.asarray(fp, dtype=np.float64)
+        if outer.ndim != 2 or outer.shape[1] != 2:
+            return
+        holes = [
+            np.asarray(h, dtype=np.float64)
+            for h in (item.get("holes") or [])
+            if len(h) >= 3
+        ]
+        min_x, min_y = float(np.min(outer[:, 0])), float(np.min(outer[:, 1]))
+        max_x, max_y = float(np.max(outer[:, 0])), float(np.max(outer[:, 1]))
+        cx = 0.5 * (min_x + max_x)
+        cy = 0.5 * (min_y + max_y)
+        max_r = max(1.0, float(np.max(np.hypot(outer[:, 0] - cx, outer[:, 1] - cy))))
+
+        base_z = float(item.get("base_z") or 0.0)
+        min_h = float(item.get("min_height") or 0.0)
+        height = max(1.0, float(item.get("height") or 10.0))
+        roof = item.get("roof") or {}
+        roof_shape = str(roof.get("shape") or "flat")
+        roof_h = float(roof.get("height") or 0.0)
+        is_pitched = roof_shape != "flat" and roof_h > 0.2
+        z_top = base_z + height
+        z_eave = base_z + max(min_h + 0.5, height - roof_h) if is_pitched else z_top
+
+        idx = len(self.prisms)
+        self.prisms.append(
+            BuildingPrism(
+                bid=bid,
+                outer=outer,
+                holes=holes,
+                min_x=min_x,
+                min_y=min_y,
+                max_x=max_x,
+                max_y=max_y,
+                cx=cx,
+                cy=cy,
+                max_r=max_r,
+                z_min=base_z + min_h,
+                z_eave=z_eave,
+                z_top=z_top,
+                is_pitched=is_pitched,
+            )
+        )
+        cx0, cy0, cx1, cy1 = self._cell_range(min_x, min_y, max_x, max_y)
+        for gx in range(cx0, cx1 + 1):
+            for gy in range(cy0, cy1 + 1):
+                self._bldg_grid.setdefault((gx, gy), []).append(idx)
+
+    def _build_buildings(self, buildings: List[Dict[str, Any]]) -> None:
+        for b in buildings:
+            bid = str(b.get("id") or "b")
+            parts = b.get("parts") or []
+            if parts:
+                for p_idx, part in enumerate(parts):
+                    self._add_prism(f"{bid}_p{p_idx}", part)
+            else:
+                self._add_prism(bid, b)
+
+    def _build_water(self, water_list: List[Dict[str, Any]]) -> None:
+        for w in water_list:
+            wid = str(w.get("id") or "w")
+            lvl = float(w.get("level_z") or 0.0)
+            holes = [
+                np.asarray(h, dtype=np.float64)
+                for h in (w.get("holes") or [])
+                if len(h) >= 3
+            ]
+            for r in w.get("rings") or []:
+                if len(r) < 3:
+                    continue
+                outer = np.asarray(r, dtype=np.float64)
+                min_x, min_y = float(np.min(outer[:, 0])), float(np.min(outer[:, 1]))
+                max_x, max_y = float(np.max(outer[:, 0])), float(np.max(outer[:, 1]))
+                idx = len(self.waters)
+                self.waters.append(
+                    WaterPoly(wid=wid, outer=outer, holes=holes, min_x=min_x, min_y=min_y, max_x=max_x, max_y=max_y, level_z=lvl)
+                )
+                cx0, cy0, cx1, cy1 = self._cell_range(min_x, min_y, max_x, max_y)
+                for gx in range(cx0, cx1 + 1):
+                    for gy in range(cy0, cy1 + 1):
+                        self._water_grid.setdefault((gx, gy), []).append(idx)
+
+    def _build_trees(self, trees: List[Dict[str, Any]]) -> None:
+        n = len(trees)
+        self.tree_x = np.zeros(n, dtype=np.float64)
+        self.tree_y = np.zeros(n, dtype=np.float64)
+        self.tree_z = np.zeros(n, dtype=np.float64)
+        self.tree_h = np.zeros(n, dtype=np.float64)
+        self.tree_crown_r = np.zeros(n, dtype=np.float64)
+        self.tree_trunk_r = np.zeros(n, dtype=np.float64)
+        for i, tr in enumerate(trees):
+            x = float(tr.get("x") or 0.0)
+            y = float(tr.get("y") or 0.0)
+            z = float(tr.get("z") or 0.0)
+            h = max(1.5, float(tr.get("height") or 9.0))
+            cr = max(0.8, float(tr.get("crown_r") or 2.4))
+            self.tree_x[i] = x
+            self.tree_y[i] = y
+            self.tree_z[i] = z
+            self.tree_h[i] = h
+            self.tree_crown_r[i] = cr
+            self.tree_trunk_r[i] = max(0.15, min(0.6, cr * 0.14))
+            cx0, cy0, cx1, cy1 = self._cell_range(x - cr, y - cr, x + cr, y + cr)
+            for gx in range(cx0, cx1 + 1):
+                for gy in range(cy0, cy1 + 1):
+                    self._tree_grid.setdefault((gx, gy), []).append(i)
+
+    def _build_furniture(self, furniture: List[Dict[str, Any]]) -> None:
+        n = len(furniture)
+        self.furn_x = np.zeros(n, dtype=np.float64)
+        self.furn_y = np.zeros(n, dtype=np.float64)
+        self.furn_z = np.zeros(n, dtype=np.float64)
+        self.furn_h = np.zeros(n, dtype=np.float64)
+        self.furn_r = np.zeros(n, dtype=np.float64)
+        self.furn_kind: List[str] = []
+        radius_map = {
+            "street_lamp": 0.22,
+            "traffic_signal": 0.25,
+            "bench": 0.55,
+            "power_pole": 0.35,
+            "tower": 2.2,
+            "mast": 0.6,
+            "chimney": 1.4,
+            "wind_turbine": 2.5,
+        }
+        for i, f in enumerate(furniture):
+            x = float(f.get("x") or 0.0)
+            y = float(f.get("y") or 0.0)
+            z = float(f.get("z") or 0.0)
+            h = max(0.5, float(f.get("height") or 6.0))
+            kind = str(f.get("kind") or "pole")
+            r = radius_map.get(kind, 0.35)
+            self.furn_x[i] = x
+            self.furn_y[i] = y
+            self.furn_z[i] = z
+            self.furn_h[i] = h
+            self.furn_r[i] = r
+            self.furn_kind.append(kind)
+            cx0, cy0, cx1, cy1 = self._cell_range(x - r, y - r, x + r, y + r)
+            for gx in range(cx0, cx1 + 1):
+                for gy in range(cy0, cy1 + 1):
+                    self._furn_grid.setdefault((gx, gy), []).append(i)
+
+    def _query_grid(
+        self,
+        grid: Dict[Tuple[int, int], List[int]],
+        min_x: float,
+        min_y: float,
+        max_x: float,
+        max_y: float,
+    ) -> List[int]:
+        if not grid:
+            return []
+        cx0, cy0, cx1, cy1 = self._cell_range(min_x, min_y, max_x, max_y)
+        seen: set[int] = set()
+        out: List[int] = []
+        for gx in range(cx0, cx1 + 1):
+            for gy in range(cy0, cy1 + 1):
+                bucket = grid.get((gx, gy))
+                if not bucket:
+                    continue
+                for idx in bucket:
+                    if idx not in seen:
+                        seen.add(idx)
+                        out.append(idx)
+        return out
+
+    def prism_roof_z(self, p: BuildingPrism, x: float, y: float) -> float:
+        """Approximate pitched roof height profile smoothly from z_top at centre to z_eave at edges."""
+        if not p.is_pitched:
+            return p.z_top
+        frac = min(1.0, math.hypot(x - p.cx, y - p.cy) / p.max_r)
+        return p.z_top * (1.0 - frac) + p.z_eave * frac
+
+    def water_level_at(self, x: float, y: float) -> Tuple[bool, float]:
+        """Test whether (x, y) lies inside any real-world water polygon."""
+        cand = self._query_grid(self._water_grid, x, y, x, y)
+        for idx in cand:
+            w = self.waters[idx]
+            if not (w.min_x <= x <= w.max_x and w.min_y <= y <= w.max_y):
+                continue
+            if _point_in_ring_np_single(x, y, w.outer):
+                in_hole = any(_point_in_ring_np_single(x, y, h) for h in w.holes)
+                if not in_hole:
+                    return True, w.level_z
+        return False, -1e6
+
+    def resolve_sphere_contacts(
+        self,
+        pos: np.ndarray,
+        vel: np.ndarray,
+        rad: float,
+    ) -> Tuple[np.ndarray, np.ndarray, Optional[str]]:
+        """Resolve sphere-vs-buildings, trees (trunk cylinder + crown sphere), and furniture cylinders.
+
+        Returns (new_pos, new_vel, crash_reason_or_None).
+        """
+        pos = np.array(pos, dtype=np.float64, copy=True)
+        vel = np.array(vel, dtype=np.float64, copy=True)
+        px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+        crash_reason: Optional[str] = None
+
+        # 1. Buildings (extruded prisms with point-in-polygon + roof profile)
+        b_cands = self._query_grid(self._bldg_grid, px - rad, py - rad, px + rad, py + rad)
+        for idx in b_cands:
+            p = self.prisms[idx]
+            if px + rad < p.min_x or px - rad > p.max_x or py + rad < p.min_y or py - rad > p.max_y:
+                continue
+            if pz + rad < p.z_min or pz - rad > p.z_top:
+                continue
+
+            inside_xy = _point_in_ring_np_single(px, py, p.outer) and not any(
+                _point_in_ring_np_single(px, py, h) for h in p.holes
+            )
+            roof_z = self.prism_roof_z(p, px, py)
+
+            if inside_xy:
+                if pz - rad < roof_z and pz + rad > p.z_min:
+                    # Push out along shortest escape (top cap or nearest wall)
+                    cx, cy, d2 = _closest_point_on_ring(px, py, p.outer)
+                    wall_dist = math.sqrt(d2)
+                    top_pen = roof_z - (pz - rad)
+                    if top_pen <= wall_dist + rad:
+                        n = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+                        pos[2] = roof_z + rad
+                    else:
+                        dx, dy = cx - px, cy - py
+                        dn = math.hypot(dx, dy)
+                        n = np.array([dx / dn, dy / dn, 0.0], dtype=np.float64) if dn > 1e-6 else np.array([1.0, 0.0, 0.0], dtype=np.float64)
+                        pos[0] = cx + n[0] * rad
+                        pos[1] = cy + n[1] * rad
+                    vn = float(np.dot(vel, n))
+                    if vn < -2.2 and crash_reason is None:
+                        crash_reason = f"building_collision ({p.bid})"
+                    if vn < 0.0:
+                        vel = vel - 1.25 * vn * n
+                    px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+            else:
+                # Outside footprint: check horizontal distance to outer ring walls
+                if pz <= roof_z + rad and pz >= p.z_min - rad:
+                    cx, cy, d2 = _closest_point_on_ring(px, py, p.outer)
+                    cz = max(p.z_min, min(roof_z, pz))
+                    diff = np.array([px - cx, py - cy, pz - cz], dtype=np.float64)
+                    d = float(np.linalg.norm(diff))
+                    if d < rad:
+                        n = diff / max(1e-6, d)
+                        pos = np.array([cx, cy, cz], dtype=np.float64) + n * rad
+                        vn = float(np.dot(vel, n))
+                        if vn < -2.2 and crash_reason is None:
+                            crash_reason = f"building_collision ({p.bid})"
+                        if vn < 0.0:
+                            vel = vel - 1.25 * vn * n
+                        px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+
+        # 2. Trees (trunk cylinder + crown sphere)
+        t_cands = self._query_grid(self._tree_grid, px - rad, py - rad, px + rad, py + rad)
+        for idx in t_cands:
+            tx = float(self.tree_x[idx])
+            ty = float(self.tree_y[idx])
+            tz = float(self.tree_z[idx])
+            th = float(self.tree_h[idx])
+            cr = float(self.tree_crown_r[idx])
+            tr_r = float(self.tree_trunk_r[idx])
+
+            if pz + rad < tz or pz - rad > tz + th:
+                continue
+
+            # Trunk cylinder: [tz, tz + 0.55 * th]
+            trunk_top = tz + 0.55 * th
+            if tz <= pz <= trunk_top:
+                dx, dy = px - tx, py - ty
+                hd = math.hypot(dx, dy)
+                if hd < tr_r + rad:
+                    nx, ny = dx / max(1e-6, hd), dy / max(1e-6, hd)
+                    pos[0] = tx + nx * (tr_r + rad)
+                    pos[1] = ty + ny * (tr_r + rad)
+                    vn = float(vel[0] * nx + vel[1] * ny)
+                    if vn < -2.5 and crash_reason is None:
+                        crash_reason = f"tree_trunk_collision (tree_{idx})"
+                    if vn < 0.0:
+                        vel[0] -= 1.25 * vn * nx
+                        vel[1] -= 1.25 * vn * ny
+                    px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+                    continue
+
+            # Crown sphere centered at (tx, ty, tz + th - cr)
+            crown_cz = tz + max(0.45 * th, th - cr)
+            diff = np.array([px - tx, py - ty, pz - crown_cz], dtype=np.float64)
+            d = float(np.linalg.norm(diff))
+            if d < cr + rad:
+                n = diff / max(1e-6, d)
+                pos = np.array([tx, ty, crown_cz], dtype=np.float64) + n * (cr + rad)
+                vn = float(np.dot(vel, n))
+                if vn < -2.5 and crash_reason is None:
+                    crash_reason = f"tree_crown_collision (tree_{idx})"
+                if vn < 0.0:
+                    vel = vel - 1.2 * vn * n
+                px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+
+        # 3. Furniture (thin cylinders)
+        f_cands = self._query_grid(self._furn_grid, px - rad, py - rad, px + rad, py + rad)
+        for idx in f_cands:
+            fx = float(self.furn_x[idx])
+            fy = float(self.furn_y[idx])
+            fz = float(self.furn_z[idx])
+            fh = float(self.furn_h[idx])
+            fr = float(self.furn_r[idx])
+            if fz - rad <= pz <= fz + fh + rad:
+                dx, dy = px - fx, py - fy
+                hd = math.hypot(dx, dy)
+                if hd < fr + rad:
+                    nx, ny = dx / max(1e-6, hd), dy / max(1e-6, hd)
+                    pos[0] = fx + nx * (fr + rad)
+                    pos[1] = fy + ny * (fr + rad)
+                    vn = float(vel[0] * nx + vel[1] * ny)
+                    if vn < -2.5 and crash_reason is None:
+                        crash_reason = f"furniture_collision ({self.furn_kind[idx]})"
+                    if vn < 0.0:
+                        vel[0] -= 1.25 * vn * nx
+                        vel[1] -= 1.25 * vn * ny
+                    px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+
+        return pos, vel, crash_reason
+
+    def cast_lidar_rays(
+        self,
+        origin: np.ndarray,
+        dirs_w: np.ndarray,
+        max_r: float,
+    ) -> np.ndarray:
+        """Vectorized + spatial-grid raycast against terrain, buildings, trees, and furniture."""
+        n_rays = dirs_w.shape[0]
+        ranges = np.full(n_rays, max_r, dtype=np.float64)
+        ox, oy, oz = float(origin[0]), float(origin[1]), float(origin[2])
+
+        # 1. Vectorized terrain ray march (single numpy call for all rays x steps)
+        n_steps = 20
+        dists = np.linspace(max(1.0, max_r / n_steps), max_r, n_steps, dtype=np.float64)
+        # shape (n_rays, n_steps)
+        px = ox + dirs_w[:, 0:1] * dists[None, :]
+        py = oy + dirs_w[:, 1:2] * dists[None, :]
+        pz = oz + dirs_w[:, 2:3] * dists[None, :]
+        th = self.sampler.heights_at(px.ravel(), py.ravel()).reshape(n_rays, n_steps)
+        hits = pz <= th
+        any_hit = np.any(hits, axis=1)
+        if np.any(any_hit):
+            first_idx = np.argmax(hits[any_hit], axis=1)
+            ranges[any_hit] = np.minimum(ranges[any_hit], dists[first_idx])
+
+        # 2. Candidate buildings in range
+        b_cands = self._query_grid(self._bldg_grid, ox - max_r, oy - max_r, ox + max_r, oy + max_r)
+        if b_cands:
+            inv_dx = np.where(np.abs(dirs_w[:, 0]) > 1e-6, 1.0 / np.where(np.abs(dirs_w[:, 0]) > 1e-6, dirs_w[:, 0], 1.0), 1e9)
+            inv_dy = np.where(np.abs(dirs_w[:, 1]) > 1e-6, 1.0 / np.where(np.abs(dirs_w[:, 1]) > 1e-6, dirs_w[:, 1], 1.0), 1e9)
+            inv_dz = np.where(np.abs(dirs_w[:, 2]) > 1e-6, 1.0 / np.where(np.abs(dirs_w[:, 2]) > 1e-6, dirs_w[:, 2], 1.0), 1e9)
+
+            for idx in b_cands:
+                p = self.prisms[idx]
+                # Vectorized 3D AABB slab test across all rays
+                tx1 = (p.min_x - ox) * inv_dx
+                tx2 = (p.max_x - ox) * inv_dx
+                tmin = np.maximum(0.05, np.minimum(tx1, tx2))
+                tmax = np.minimum(ranges, np.maximum(tx1, tx2))
+
+                ty1 = (p.min_y - oy) * inv_dy
+                ty2 = (p.max_y - oy) * inv_dy
+                tmin = np.maximum(tmin, np.minimum(ty1, ty2))
+                tmax = np.minimum(tmax, np.maximum(ty1, ty2))
+
+                tz1 = (p.z_min - oz) * inv_dz
+                tz2 = (p.z_top - oz) * inv_dz
+                tmin = np.maximum(tmin, np.minimum(tz1, tz2))
+                tmax = np.minimum(tmax, np.maximum(tz1, tz2))
+
+                hit_rays = np.nonzero(tmin <= tmax)[0]
+                if hit_rays.size == 0:
+                    continue
+
+                # Exact 2D edge intersection + top cap for rays that passed AABB
+                p0 = p.outer
+                p1 = np.roll(p0, -1, axis=0)
+                ex = p1[:, 0] - p0[:, 0]
+                ey = p1[:, 1] - p0[:, 1]
+                qpx = p0[:, 0] - ox
+                qpy = p0[:, 1] - oy
+
+                for r_i in hit_rays:
+                    dx, dy, dz = float(dirs_w[r_i, 0]), float(dirs_w[r_i, 1]), float(dirs_w[r_i, 2])
+                    best = float(ranges[r_i])
+                    # Ray-vs-vertical-wall segments in 2D: (ox,oy) + t*(dx,dy) = p0 + u*e
+                    denom = dx * ey - dy * ex
+                    valid = np.abs(denom) > 1e-9
+                    if np.any(valid):
+                        t_vals = (qpx[valid] * ey[valid] - qpy[valid] * ex[valid]) / denom[valid]
+                        u_vals = (qpx[valid] * dy - qpy[valid] * dx) / denom[valid]
+                        mask = (t_vals > 0.05) & (t_vals < best) & (u_vals >= 0.0) & (u_vals <= 1.0)
+                        if np.any(mask):
+                            t_ok = t_vals[mask]
+                            z_ok = oz + dz * t_ok
+                            z_mask = (z_ok >= p.z_min) & (z_ok <= p.z_top)
+                            if np.any(z_mask):
+                                best = min(best, float(np.min(t_ok[z_mask])))
+                    # Top cap intersection if ray descends
+                    if dz < -1e-6 and oz >= p.z_eave:
+                        t_top = (p.z_top - oz) / dz
+                        if 0.05 < t_top < best:
+                            hx = ox + dx * t_top
+                            hy = oy + dy * t_top
+                            if _point_in_ring_np_single(hx, hy, p.outer) and not any(
+                                _point_in_ring_np_single(hx, hy, h) for h in p.holes
+                            ):
+                                best = t_top
+                    ranges[r_i] = best
+
+        # 3. Candidate trees (vectorized crown sphere + trunk cylinder)
+        t_cands = self._query_grid(self._tree_grid, ox - max_r, oy - max_r, ox + max_r, oy + max_r)
+        if t_cands:
+            c_idx = np.asarray(t_cands, dtype=np.int64)
+            tx = self.tree_x[c_idx]
+            ty = self.tree_y[c_idx]
+            tz = self.tree_z[c_idx]
+            th_a = self.tree_h[c_idx]
+            cr = self.tree_crown_r[c_idx]
+            cz = tz + np.maximum(0.45 * th_a, th_a - cr)
+
+            # Crown sphere intersection for all (n_rays, n_cand)
+            ocx = ox - tx[None, :]
+            ocy = oy - ty[None, :]
+            ocz = oz - cz[None, :]
+            b_coef = 2.0 * (ocx * dirs_w[:, 0:1] + ocy * dirs_w[:, 1:2] + ocz * dirs_w[:, 2:3])
+            c_coef = (ocx * ocx + ocy * ocy + ocz * ocz) - (cr * cr)[None, :]
+            disc = b_coef * b_coef - 4.0 * c_coef
+            hit = disc >= 0.0
+            if np.any(hit):
+                t_hit = np.where(hit, (-b_coef - np.sqrt(np.maximum(0.0, disc))) * 0.5, max_r)
+                t_hit = np.where((t_hit > 0.05) & (t_hit < ranges[:, None]), t_hit, max_r)
+                ranges = np.minimum(ranges, np.min(t_hit, axis=1))
+
+            # Trunk cylinder intersection
+            tr_r = self.tree_trunk_r[c_idx]
+            a_cyl = dirs_w[:, 0:1] ** 2 + dirs_w[:, 1:2] ** 2
+            b_cyl = 2.0 * (ocx * dirs_w[:, 0:1] + ocy * dirs_w[:, 1:2])
+            c_cyl = (ocx * ocx + ocy * ocy) - (tr_r * tr_r)[None, :]
+            disc_c = b_cyl * b_cyl - 4.0 * a_cyl * c_cyl
+            valid_c = (a_cyl > 1e-6) & (disc_c >= 0.0)
+            if np.any(valid_c):
+                t_c = np.where(valid_c, (-b_cyl - np.sqrt(np.maximum(0.0, disc_c))) / np.maximum(1e-6, 2.0 * a_cyl), max_r)
+                hz = oz + dirs_w[:, 2:3] * t_c
+                ok_c = valid_c & (t_c > 0.05) & (t_c < ranges[:, None]) & (hz >= tz[None, :]) & (hz <= (tz + 0.55 * th_a)[None, :])
+                if np.any(ok_c):
+                    ranges = np.minimum(ranges, np.min(np.where(ok_c, t_c, max_r), axis=1))
+
+        # 4. Candidate furniture (vectorized thin cylinders)
+        f_cands = self._query_grid(self._furn_grid, ox - max_r, oy - max_r, ox + max_r, oy + max_r)
+        if f_cands:
+            f_idx = np.asarray(f_cands, dtype=np.int64)
+            fx = self.furn_x[f_idx]
+            fy = self.furn_y[f_idx]
+            fz = self.furn_z[f_idx]
+            fh = self.furn_h[f_idx]
+            fr = self.furn_r[f_idx]
+
+            ocx = ox - fx[None, :]
+            ocy = oy - fy[None, :]
+            a_cyl = dirs_w[:, 0:1] ** 2 + dirs_w[:, 1:2] ** 2
+            b_cyl = 2.0 * (ocx * dirs_w[:, 0:1] + ocy * dirs_w[:, 1:2])
+            c_cyl = (ocx * ocx + ocy * ocy) - (fr * fr)[None, :]
+            disc_c = b_cyl * b_cyl - 4.0 * a_cyl * c_cyl
+            valid_c = (a_cyl > 1e-6) & (disc_c >= 0.0)
+            if np.any(valid_c):
+                t_c = np.where(valid_c, (-b_cyl - np.sqrt(np.maximum(0.0, disc_c))) / np.maximum(1e-6, 2.0 * a_cyl), max_r)
+                hz = oz + dirs_w[:, 2:3] * t_c
+                ok_c = valid_c & (t_c > 0.05) & (t_c < ranges[:, None]) & (hz >= fz[None, :]) & (hz <= (fz + fh)[None, :])
+                if np.any(ok_c):
+                    ranges = np.minimum(ranges, np.min(np.where(ok_c, t_c, max_r), axis=1))
+
+        return ranges

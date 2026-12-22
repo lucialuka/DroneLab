@@ -30,6 +30,8 @@ const EXPORT_FORMATS: { id: DatasetFormat; label: string; bg: string }[] = [
 ]
 
 const SCHEMA_FIELDS = [
+  'env_id',
+  'sim_time_s',
   'obs',
   'action',
   'reward',
@@ -48,6 +50,8 @@ export function DatasetExplorer() {
   const metricsHistory = useDroneLabStore((s) => s.metricsHistory)
   const datasetSummary = useDroneLabStore((s) => s.datasetSummary)
   const refreshDatasetSummary = useDroneLabStore((s) => s.refreshDatasetSummary)
+  const datasetIntegrity = useDroneLabStore((s) => s.datasetIntegrity)
+  const checkDatasetIntegrity = useDroneLabStore((s) => s.checkDatasetIntegrity)
   const simFrame = useDroneLabStore((s) => s.simFrame)
 
   const [episodes, setEpisodes] = useState<EpisodeRow[]>([])
@@ -72,6 +76,7 @@ export function DatasetExplorer() {
   const [customMapping, setCustomMapping] = useState('')
   const [exporting, setExporting] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [checkingIntegrity, setCheckingIntegrity] = useState(false)
 
   const loadData = useCallback(async () => {
     setRefreshing(true)
@@ -171,6 +176,28 @@ export function DatasetExplorer() {
     }
   }
 
+  const handleCheckIntegrity = async () => {
+    setCheckingIntegrity(true)
+    try {
+      const report = await checkDatasetIntegrity()
+      if (report.valid) {
+        toast.success('Dataset integrity verified', {
+          description: `${report.total_transitions} transitions · ${report.episodes} eps · ${report.env_ids.length} env(s)`,
+        })
+      } else {
+        toast.error('Dataset integrity errors found', {
+          description: report.errors[0] || `${report.errors.length} error(s)`,
+        })
+      }
+    } catch (err) {
+      toast.error('Integrity check failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setCheckingIntegrity(false)
+    }
+  }
+
   const toggleField = (field: string) => {
     setSelectedFields((prev) =>
       prev.includes(field) ? prev.filter((f) => f !== field) : [...prev, field],
@@ -232,7 +259,42 @@ export function DatasetExplorer() {
             Queryable in real time while training runs or paused · Stop &amp; export anytime
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {datasetIntegrity ? (
+            <span
+              className={`rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase ${
+                datasetIntegrity.valid
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-rose-400/50 bg-rose-500/15 text-rose-300'
+              }`}
+              title={
+                datasetIntegrity.errors?.length
+                  ? datasetIntegrity.errors.join('; ')
+                  : `${datasetIntegrity.total_transitions} transitions across ${datasetIntegrity.env_ids.length} env(s)`
+              }
+            >
+              {datasetIntegrity.valid ? 'INTEGRITY: VALID' : `INTEGRITY: ${datasetIntegrity.errors.length} ERR`}
+            </span>
+          ) : typeof datasetSummary?.integrity_ok === 'boolean' ? (
+            <span
+              className={`rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase ${
+                datasetSummary.integrity_ok
+                  ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
+                  : 'border-rose-400/40 bg-rose-500/10 text-rose-300'
+              }`}
+            >
+              {datasetSummary.integrity_ok ? 'INTEGRITY OK' : 'INTEGRITY ERR'}
+            </span>
+          ) : null}
+          <GlassButton
+            size="sm"
+            material="tinted"
+            disabled={checkingIntegrity}
+            onClick={handleCheckIntegrity}
+            className="bg-[#0891b2] text-white"
+          >
+            {checkingIntegrity ? 'Checking…' : 'Run Integrity Check'}
+          </GlassButton>
           <GlassButton
             size="sm"
             material="tinted"
@@ -268,6 +330,31 @@ export function DatasetExplorer() {
           </GlassButton>
         </div>
       </div>
+
+      {/* Integrity Report Details (if errors/warnings or just checked) */}
+      {datasetIntegrity && (datasetIntegrity.errors.length > 0 || datasetIntegrity.warnings.length > 0) && (
+        <div
+          className={`rounded-xl border p-3 font-mono text-[11px] ${
+            datasetIntegrity.valid
+              ? 'border-amber-400/35 bg-amber-950/25 text-amber-200'
+              : 'border-rose-400/40 bg-rose-950/30 text-rose-200'
+          }`}
+        >
+          <div className="font-semibold">
+            Integrity Report · {datasetIntegrity.total_transitions} rows · {datasetIntegrity.episodes} episodes · envs [{datasetIntegrity.env_ids.join(', ')}]
+          </div>
+          {datasetIntegrity.errors.slice(0, 5).map((e, i) => (
+            <div key={i} className="mt-1 text-[10px] text-rose-300">
+              • {e}
+            </div>
+          ))}
+          {datasetIntegrity.warnings.slice(0, 5).map((w, i) => (
+            <div key={i} className="mt-1 text-[10px] text-amber-300">
+              • {w}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-3 gap-2">
@@ -542,8 +629,10 @@ export function DatasetExplorer() {
           <table className="w-full text-left font-mono text-[11px]">
             <thead>
               <tr className="border-b border-white/10 text-neutral-400">
+                <th className="py-1.5 pr-3">Env</th>
                 <th className="py-1.5 pr-3">Step</th>
                 <th className="py-1.5 pr-3">Ep</th>
+                <th className="py-1.5 pr-3">SimTime</th>
                 <th className="py-1.5 pr-3">Source</th>
                 <th className="py-1.5 pr-3">Reward</th>
                 <th className="py-1.5 pr-3">Position</th>
@@ -554,8 +643,12 @@ export function DatasetExplorer() {
             <tbody>
               {transitions.map((row, idx) => (
                 <tr key={idx} className="border-b border-white/5 text-neutral-200">
+                  <td className="py-1.5 pr-3 text-cyan-300">E{row.env_id ?? 0}</td>
                   <td className="py-1.5 pr-3">{row.step ?? row.index ?? idx}</td>
                   <td className="py-1.5 pr-3">{row.episode ?? 0}</td>
+                  <td className="py-1.5 pr-3 text-neutral-400">
+                    {typeof row.sim_time_s === 'number' ? `${row.sim_time_s.toFixed(2)}s` : '—'}
+                  </td>
                   <td className="py-1.5 pr-3">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
@@ -594,7 +687,7 @@ export function DatasetExplorer() {
               ))}
               {transitions.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center font-sans text-[12px] text-neutral-500">
+                  <td colSpan={9} className="py-6 text-center font-sans text-[12px] text-neutral-500">
                     No transitions recorded yet. Click Start Online RL or fly manually to collect data.
                   </td>
                 </tr>
@@ -640,6 +733,7 @@ export function DatasetExplorer() {
             <table className="w-full text-left font-mono text-[11px]">
               <thead>
                 <tr className="border-b border-white/10 text-neutral-400">
+                  <th className="py-1 pr-3">Env</th>
                   <th className="py-1 pr-3">Ep</th>
                   <th className="py-1 pr-3">Steps</th>
                   <th className="py-1 pr-3">Return</th>
@@ -648,8 +742,9 @@ export function DatasetExplorer() {
                 </tr>
               </thead>
               <tbody>
-                {episodes.map((ep) => (
-                  <tr key={ep.episode} className="border-b border-white/5 text-neutral-200">
+                {episodes.map((ep, idx) => (
+                  <tr key={`${ep.env_id ?? 0}_${ep.episode}_${idx}`} className="border-b border-white/5 text-neutral-200">
+                    <td className="py-1 pr-3 text-cyan-300">E{ep.env_id ?? 0}</td>
                     <td className="py-1 pr-3">#{ep.episode}</td>
                     <td className="py-1 pr-3">{ep.steps}</td>
                     <td className="py-1 pr-3 text-emerald-400">

@@ -9,6 +9,12 @@ import type {
   SimFrame,
   StageId,
 } from '@/types/dronelab'
+import type {
+  RealWorldQuality,
+  RealWorldRenderMode,
+  RealWorldScene,
+} from '@/types/realworld'
+import { RealWorldRenderer } from '@/realworld/RealWorldRenderer'
 import { buildRobotRig, type RobotRig } from './RobotBuilder3D'
 import { buildWorldRig, type WorldRig } from './WorldBuilder3D'
 import {
@@ -19,6 +25,8 @@ import {
   getWeatherPalette,
 } from './Shaders'
 
+const IGNORED_INPUT_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
+
 export interface SceneEngineOptions {
   canvas: HTMLCanvasElement
   stage: StageId
@@ -28,15 +36,30 @@ export interface SceneEngineOptions {
   cameraMode: CameraMode
   showFpvPip: boolean
   debugGizmos: DebugGizmos
+  realWorldScene?: RealWorldScene | null
+  realWorldTerrain?: Float32Array | null
+  realWorldRenderMode?: RealWorldRenderMode
+  realWorldQuality?: RealWorldQuality
+  timeOfDayHours?: number
+  showCollisionOverlay?: boolean
+  showRoadLabels?: boolean
+  navToolActive?: boolean
+  navWaypointAglM?: number
+  plannedRoadRoute?: [number, number, number][]
+  isManualDroneLocked?: () => boolean
+  onNavClickWaypoint?: (enu: [number, number, number]) => void
+  onGoogleAttribution?: (attributions: string[]) => void
 }
 
 /**
  * Single-WebGLRenderer Three.js engine managing:
  * - Isolated pure-black engineering studio (`device` stage)
- * - Full 3D environment preview (`world` stage)
+ * - Real-World 3D environments via RealWorldRenderer (Reconstructed + Google Photorealistic 3D Tiles)
+ * - Legacy synthetic preset arenas via WorldBuilder3D
  * - Live 60fps interpolated flight telemetry (`train` stage)
- * - Camera modes: orbit, chase, fpv, topdown
- * - Optional FPV Picture-in-Picture corner viewport using scissor test on the SAME WebGLRenderer!
+ * - Camera modes: orbit, chase, fpv, topdown, freefly (WASD + mouse look)
+ * - Click-to-place navigation waypoints & A* road route polyline
+ * - Optional FPV Picture-in-Picture corner viewport using scissor test on the SAME WebGLRenderer
  */
 export class SceneEngine {
   private canvas: HTMLCanvasElement
@@ -64,6 +87,8 @@ export class SceneEngine {
   // Active rigs
   private robotRig: RobotRig | null = null
   private worldRig: WorldRig | null = null
+  private realWorldRenderer: RealWorldRenderer | null = null
+  private routeOverlayGroup: THREE.Group
 
   // State
   private stage: StageId
@@ -75,6 +100,34 @@ export class SceneEngine {
   private debugGizmos: DebugGizmos
   private latestFrame: SimFrame | null = null
   private isUserDragging = false
+
+  // Real-World state
+  private rwSceneData: RealWorldScene | null = null
+  private rwHeights: Float32Array | null = null
+  private rwRenderMode: RealWorldRenderMode = 'reconstructed'
+  private rwQuality: RealWorldQuality = 'high'
+  private rwTimeOfDayHours = 14.5
+  private rwCollisionOverlay = false
+  private rwShowLabels = false
+  private navToolActive = false
+  private navWaypointAglM = 25
+  private isManualDroneLocked: () => boolean
+  private onNavClickWaypoint?: (enu: [number, number, number]) => void
+  private onGoogleAttribution?: (attributions: string[]) => void
+
+  // Free-Fly camera state
+  private freeflyKeys = new Set<string>()
+  private freeflyYaw = 0
+  private freeflyPitch = -0.35
+  private freeflyLooking = false
+  private lastPointerX = 0
+  private lastPointerY = 0
+
+  // Pointer click detection for nav raycasting
+  private downX = 0
+  private downY = 0
+  private raycaster = new THREE.Raycaster()
+  private pointerNdc = new THREE.Vector2()
 
   // Smooth interpolation targets for 60fps flight
   private targetPos = new THREE.Vector3(0, 2.5, 0)
@@ -91,6 +144,7 @@ export class SceneEngine {
   private tmpRight = new THREE.Vector3()
   private tmpCamTarget = new THREE.Vector3()
   private tmpVec = new THREE.Vector3()
+  private tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ')
 
   constructor(opts: SceneEngineOptions) {
     this.canvas = opts.canvas
@@ -102,6 +156,17 @@ export class SceneEngine {
     this.showFpvPip = opts.showFpvPip
     this.debugGizmos = { ...opts.debugGizmos }
 
+    this.rwRenderMode = opts.realWorldRenderMode ?? 'reconstructed'
+    this.rwQuality = opts.realWorldQuality ?? 'high'
+    this.rwTimeOfDayHours = opts.timeOfDayHours ?? 14.5
+    this.rwCollisionOverlay = opts.showCollisionOverlay ?? false
+    this.rwShowLabels = opts.showRoadLabels ?? false
+    this.navToolActive = opts.navToolActive ?? false
+    this.navWaypointAglM = opts.navWaypointAglM ?? 25
+    this.isManualDroneLocked = opts.isManualDroneLocked ?? (() => false)
+    this.onNavClickWaypoint = opts.onNavClickWaypoint
+    this.onGoogleAttribution = opts.onGoogleAttribution
+
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
@@ -111,7 +176,7 @@ export class SceneEngine {
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.18
+    this.renderer.toneMappingExposure = 1.15
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -120,10 +185,10 @@ export class SceneEngine {
     this.scene = new THREE.Scene()
     this.scene.background = new THREE.Color(0x000000)
 
-    this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.04, 1500)
+    this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.04, 18000)
     this.camera.position.set(1.25, 0.72, 1.35)
 
-    this.pipCamera = new THREE.PerspectiveCamera(85, 16 / 10, 0.06, 600)
+    this.pipCamera = new THREE.PerspectiveCamera(85, 16 / 10, 0.06, 8000)
 
     this.controls = new OrbitControls(this.camera, this.canvas)
     this.controls.enableDamping = true
@@ -171,7 +236,6 @@ export class SceneEngine {
     floor.position.y = -0.35
     this.studioGroup.add(floor)
 
-    // Subtle matte shadow catcher disk directly under robot
     const shadowCatcher = new THREE.Mesh(
       new THREE.CircleGeometry(3.2, 48),
       new THREE.ShadowMaterial({ opacity: 0.45 }),
@@ -182,7 +246,7 @@ export class SceneEngine {
     this.studioGroup.add(shadowCatcher)
     this.scene.add(this.studioGroup)
 
-    // --- World Lighting (for `world` & `train` stages) ---
+    // --- World Lighting (for synthetic presets in `world` & `train` stages) ---
     this.worldLights = new THREE.Group()
     this.hemiLight = new THREE.HemisphereLight(0x6da7e8, 0x0f172a, 0.85)
     this.worldLights.add(this.hemiLight)
@@ -206,13 +270,32 @@ export class SceneEngine {
     this.worldLights.add(fillRim)
     this.scene.add(this.worldLights)
 
+    // --- Planned A* Road Route Overlay ---
+    this.routeOverlayGroup = new THREE.Group()
+    this.routeOverlayGroup.name = 'PlannedRoadRouteOverlay'
+    this.scene.add(this.routeOverlayGroup)
+
     // WebGL context loss safety guard
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost)
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored)
 
+    // Pointer & keyboard listeners for Free-Fly camera + Nav waypoint raycasting
+    this.canvas.addEventListener('pointerdown', this.handlePointerDown)
+    window.addEventListener('pointermove', this.handlePointerMove)
+    window.addEventListener('pointerup', this.handlePointerUp)
+    window.addEventListener('keydown', this.handleKeyDown)
+    window.addEventListener('keyup', this.handleKeyUp)
+    window.addEventListener('blur', this.handleBlur)
+
     // Build initial rigs
     this.rebuildWorld(this.envSpec)
     this.rebuildRobot(this.robotSpec)
+    if (opts.realWorldScene && opts.realWorldTerrain) {
+      this.setRealWorldScene(opts.realWorldScene, opts.realWorldTerrain)
+    }
+    if (opts.plannedRoadRoute && opts.plannedRoadRoute.length > 0) {
+      this.setPlannedRoadRoute(opts.plannedRoadRoute)
+    }
     this.applyStageVisibility()
     this.resetCameraForStage(this.stage)
 
@@ -241,6 +324,96 @@ export class SceneEngine {
     }
   }
 
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (this.cameraMode !== 'freefly' || this.stage === 'device') return
+    if (this.isManualDroneLocked()) return
+    if (e.target instanceof HTMLElement && (IGNORED_INPUT_TAGS.has(e.target.tagName) || e.target.isContentEditable)) {
+      return
+    }
+    if (
+      e.code === 'KeyW' ||
+      e.code === 'KeyA' ||
+      e.code === 'KeyS' ||
+      e.code === 'KeyD' ||
+      e.code === 'KeyQ' ||
+      e.code === 'KeyE' ||
+      e.code === 'Space' ||
+      e.code === 'ShiftLeft' ||
+      e.code === 'ShiftRight'
+    ) {
+      this.freeflyKeys.add(e.code)
+    }
+  }
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    this.freeflyKeys.delete(e.code)
+  }
+
+  private handleBlur = () => {
+    this.freeflyKeys.clear()
+    this.freeflyLooking = false
+  }
+
+  private handlePointerDown = (e: PointerEvent) => {
+    this.downX = e.clientX
+    this.downY = e.clientY
+    if (this.cameraMode === 'freefly' && this.stage !== 'device' && (!this.navToolActive || e.button === 2)) {
+      this.freeflyLooking = true
+      this.lastPointerX = e.clientX
+      this.lastPointerY = e.clientY
+    }
+  }
+
+  private handlePointerMove = (e: PointerEvent) => {
+    if (!this.freeflyLooking || this.cameraMode !== 'freefly') return
+    const dx = e.clientX - this.lastPointerX
+    const dy = e.clientY - this.lastPointerY
+    this.lastPointerX = e.clientX
+    this.lastPointerY = e.clientY
+    this.freeflyYaw -= dx * 0.0038
+    this.freeflyPitch = THREE.MathUtils.clamp(this.freeflyPitch - dy * 0.0038, -Math.PI * 0.48, Math.PI * 0.48)
+  }
+
+  private handlePointerUp = (e: PointerEvent) => {
+    this.freeflyLooking = false
+    if (!this.navToolActive || this.stage === 'device' || e.button !== 0) return
+    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 5) return
+
+    const rect = this.canvas.getBoundingClientRect()
+    if (
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom
+    ) {
+      return
+    }
+
+    this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
+    this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera)
+
+    let targets: THREE.Object3D[] = []
+    if (this.realWorldRenderer) {
+      targets = this.realWorldRenderer.getRaycastTargets()
+    } else if (this.worldRig?.terrainMesh) {
+      targets = [this.worldRig.terrainMesh]
+    }
+    if (targets.length === 0) return
+
+    const hits = this.raycaster.intersectObjects(targets, true)
+    if (hits.length > 0) {
+      const p = hits[0].point
+      // Three.js [tx, ty, tz] -> ENU [tx, -tz, ty + AGL]
+      const enu: [number, number, number] = [
+        Number(p.x.toFixed(2)),
+        Number((-p.z).toFixed(2)),
+        Number((p.y + this.navWaypointAglM).toFixed(2)),
+      ]
+      this.onNavClickWaypoint?.(enu)
+    }
+  }
+
   private handleResize(): void {
     if (this.disposed) return
     const parent = this.canvas.parentElement
@@ -251,6 +424,7 @@ export class SceneEngine {
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
+    this.realWorldRenderer?.handleResize(w, h)
   }
 
   private rebuildRobot(spec: RobotSpec, resetCam = true): void {
@@ -274,33 +448,81 @@ export class SceneEngine {
       this.worldRig.dispose()
     }
     this.envSpec = env
-    this.worldRig = buildWorldRig(env, this.shaderMode)
+    this.worldRig = buildWorldRig(env, this.shaderMode, this.rwCollisionOverlay)
     this.scene.add(this.worldRig.root)
     this.syncWeatherLighting()
     this.applyStageVisibility()
   }
 
+  private isRealWorldActive(): boolean {
+    return Boolean(this.realWorldRenderer && this.stage !== 'device')
+  }
+
   private syncWeatherLighting(): void {
+    if (this.stage === 'device') {
+      this.scene.fog = null
+      this.scene.background = new THREE.Color(0x000000)
+      return
+    }
+    if (this.realWorldRenderer) {
+      const fog = this.realWorldRenderer.getFogState()
+      this.scene.fog = new THREE.FogExp2(fog.color.getHex(), fog.density)
+      this.scene.background = fog.color.clone()
+      return
+    }
     const p = getWeatherPalette(this.envSpec.weather ?? 'clear')
     this.hemiLight.intensity = p.ambientIntensity
     this.sunLight.intensity = p.sunIntensity
     this.sunLight.color.copy(p.sunColor)
     this.sunLight.position.copy(p.sunDir).multiplyScalar(115)
-    if (this.stage === 'device') {
-      this.scene.fog = null
-      this.scene.background = new THREE.Color(0x000000)
-    } else {
-      this.scene.fog = new THREE.FogExp2(p.fogColor.getHex(), p.fogDensity)
-      this.scene.background = p.fogColor.clone()
-    }
+    this.scene.fog = new THREE.FogExp2(p.fogColor.getHex(), p.fogDensity)
+    this.scene.background = p.fogColor.clone()
   }
 
   private applyStageVisibility(): void {
     const isDevice = this.stage === 'device'
+    const rwActive = this.isRealWorldActive()
+
     this.studioGroup.visible = isDevice
     this.studioLights.visible = isDevice
-    this.worldLights.visible = !isDevice
-    if (this.worldRig) this.worldRig.root.visible = !isDevice
+    this.worldLights.visible = !isDevice && !rwActive
+    this.routeOverlayGroup.visible = !isDevice
+
+    if (this.realWorldRenderer) {
+      this.realWorldRenderer.root.visible = rwActive
+    }
+
+    if (this.worldRig) {
+      this.worldRig.root.visible = !isDevice
+      // In real-world mode, hide synthetic sky/terrain/water/buildings while keeping
+      // waypoints, dynamic incidents, LiDAR rays, and trajectory trail active!
+      this.worldRig.skyDome.visible = !rwActive
+      if (this.worldRig.terrainMesh) this.worldRig.terrainMesh.visible = !rwActive
+      this.worldRig.waterMeshes.forEach((m) => {
+        m.visible = !rwActive
+      })
+      const synthBldg = this.worldRig.root.getObjectByName('Buildings')
+      if (synthBldg) synthBldg.visible = !rwActive || (this.envSpec.buildings?.length ?? 0) > 0
+      this.worldRig.setCollisionOverlay(this.rwCollisionOverlay)
+    }
+
+    // Tune camera near/far planes cleanly for large 5 km real-world scenes vs. tabletop studio
+    if (isDevice) {
+      this.camera.near = 0.04
+      this.camera.far = 1500
+      this.controls.maxDistance = 40
+    } else if (rwActive && this.rwSceneData) {
+      const span = Math.max(this.rwSceneData.size_m[0], this.rwSceneData.size_m[1], 1000)
+      this.camera.near = 0.25
+      this.camera.far = Math.max(12000, span * 4.5)
+      this.controls.maxDistance = Math.max(2500, span * 1.8)
+    } else {
+      this.camera.near = 0.08
+      this.camera.far = 2500
+      this.controls.maxDistance = 420
+    }
+    this.camera.updateProjectionMatrix()
+
     this.syncWeatherLighting()
     this.updateRobotPlacement()
   }
@@ -323,7 +545,11 @@ export class SceneEngine {
   private resetCameraForStage(stage: StageId): void {
     this.controls.enableDamping = true
     if (stage === 'device') {
-      const span = Math.max(0.45, ...this.robotSpec.dimensions_m.map(Math.abs), this.robotSpec.wheelbase_m || 0.5)
+      const span = Math.max(
+        0.45,
+        ...this.robotSpec.dimensions_m.map(Math.abs),
+        this.robotSpec.wheelbase_m || 0.5,
+      )
       const dist = THREE.MathUtils.clamp(span * 2.55, 0.85, 5.2)
       this.camera.position.set(dist * 0.88, dist * 0.56, dist * 0.92)
       this.controls.target.set(0, 0.04, 0)
@@ -331,26 +557,141 @@ export class SceneEngine {
       this.controls.update()
     } else if (stage === 'world') {
       const spawn = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5])
-      const worldSpan = Math.min(180, Math.max(60, (this.envSpec.terrain?.size_m ?? 200) * 0.48))
-      this.camera.position.set(spawn.x + worldSpan * 0.58, Math.max(24, spawn.y + worldSpan * 0.42), spawn.z + worldSpan * 0.62)
-      this.controls.target.set(spawn.x, spawn.y + 2, spawn.z)
+      const rwSpan = this.rwSceneData
+        ? Math.min(800, Math.max(220, Math.max(this.rwSceneData.size_m[0], this.rwSceneData.size_m[1]) * 0.45))
+        : Math.min(180, Math.max(60, (this.envSpec.terrain?.size_m ?? 200) * 0.48))
+      this.camera.position.set(
+        spawn.x + rwSpan * 0.52,
+        Math.max(32, spawn.y + rwSpan * 0.38),
+        spawn.z + rwSpan * 0.58,
+      )
+      this.controls.target.set(spawn.x, spawn.y + 4, spawn.z)
       this.camera.lookAt(this.controls.target)
+      this.syncFreeflyAnglesFromCamera()
       this.controls.update()
     } else {
       const p = this.currentPos
       this.camera.position.set(p.x - 8, p.y + 5.2, p.z + 8)
       this.controls.target.copy(p)
       this.camera.lookAt(p)
+      this.syncFreeflyAnglesFromCamera()
       this.controls.update()
     }
   }
 
+  private syncFreeflyAnglesFromCamera(): void {
+    this.tmpEuler.setFromQuaternion(this.camera.quaternion, 'YXZ')
+    this.freeflyYaw = this.tmpEuler.y
+    this.freeflyPitch = THREE.MathUtils.clamp(this.tmpEuler.x, -Math.PI * 0.48, Math.PI * 0.48)
+  }
+
   // --- Public React integration API ---
+
+  public setRealWorldScene(sceneData: RealWorldScene | null, heights: Float32Array | null): void {
+    const sameId = this.rwSceneData?.id === sceneData?.id && this.rwHeights === heights
+    if (sameId) return
+
+    if (this.realWorldRenderer) {
+      this.scene.remove(this.realWorldRenderer.root)
+      this.realWorldRenderer.dispose()
+      this.realWorldRenderer = null
+    }
+
+    this.rwSceneData = sceneData
+    this.rwHeights = heights
+
+    if (sceneData && heights) {
+      this.realWorldRenderer = new RealWorldRenderer({
+        sceneData,
+        heights,
+        renderMode: this.rwRenderMode,
+        quality: this.rwQuality,
+        timeOfDayHours: this.rwTimeOfDayHours,
+        shaderMode: this.shaderMode,
+        showLabels: this.rwShowLabels,
+        collisionOverlay: this.rwCollisionOverlay,
+        camera: this.camera,
+        renderer: this.renderer,
+        onGoogleAttribution: this.onGoogleAttribution,
+      })
+      this.scene.add(this.realWorldRenderer.root)
+      this.realWorldRenderer.handleResize(this.width, this.height)
+    }
+
+    this.applyStageVisibility()
+    if (this.stage !== 'device' && sceneData) {
+      this.resetCameraForStage(this.stage)
+    }
+  }
+
+  public setRealWorldRenderMode(mode: RealWorldRenderMode): void {
+    this.rwRenderMode = mode
+    this.realWorldRenderer?.setRenderMode(mode)
+    this.syncWeatherLighting()
+  }
+
+  public setRealWorldQuality(quality: RealWorldQuality): void {
+    this.rwQuality = quality
+    this.realWorldRenderer?.setQuality(quality)
+  }
+
+  public setTimeOfDayHours(hours: number): void {
+    this.rwTimeOfDayHours = hours
+    if (this.realWorldRenderer) {
+      this.realWorldRenderer.applySolarLighting(hours)
+      this.syncWeatherLighting()
+    }
+  }
+
+  public setShowCollisionOverlay(show: boolean): void {
+    this.rwCollisionOverlay = show
+    this.realWorldRenderer?.setCollisionOverlay(show)
+    this.worldRig?.setCollisionOverlay(show)
+  }
+
+  public setShowRoadLabels(show: boolean): void {
+    this.rwShowLabels = show
+    this.realWorldRenderer?.setShowLabels(show)
+  }
+
+  public setNavTool(active: boolean, aglM: number): void {
+    this.navToolActive = active
+    this.navWaypointAglM = aglM
+    this.canvas.style.cursor = active && this.stage !== 'device' ? 'crosshair' : ''
+  }
+
+  public setPlannedRoadRoute(route: [number, number, number][]): void {
+    disposeObject3D(this.routeOverlayGroup)
+    this.routeOverlayGroup.clear()
+    if (!route || route.length < 2) return
+
+    const pts = route.map((p) => enuToThree(p))
+    const geo = new THREE.BufferGeometry().setFromPoints(pts)
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.92,
+    })
+    const line = new THREE.Line(geo, mat)
+    line.renderOrder = 5
+    this.routeOverlayGroup.add(line)
+
+    // Highlight route nodes
+    const nodeGeo = new THREE.SphereGeometry(0.65, 10, 10)
+    const nodeMat = new THREE.MeshBasicMaterial({ color: 0x34d399 })
+    const step = Math.max(1, Math.floor(pts.length / 24))
+    for (let i = 0; i < pts.length; i += step) {
+      const m = new THREE.Mesh(nodeGeo, nodeMat)
+      m.position.copy(pts[i])
+      this.routeOverlayGroup.add(m)
+    }
+  }
 
   public setStage(stage: StageId): void {
     if (this.stage === stage) return
     const prev = this.stage
     this.stage = stage
+    this.canvas.style.cursor = this.navToolActive && stage !== 'device' ? 'crosshair' : ''
     if (stage === 'train' && !this.hasTelemetryPose) {
       enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5], this.currentPos)
       this.targetPos.copy(this.currentPos)
@@ -362,8 +703,6 @@ export class SceneEngine {
   }
 
   public setRobot(robot: RobotSpec): void {
-    // Only reset studio camera when switching to a different robot platform;
-    // keep the user's orbit angle when tweaking live mass/inertia/actuator sliders.
     const sameId = robot.id === this.robotSpec.id && robot.category === this.robotSpec.category
     this.rebuildRobot(robot, !sameId)
   }
@@ -377,11 +716,16 @@ export class SceneEngine {
     this.studioFloorMat.uniforms.uMode.value = mode === 'thermal' ? 3 : mode === 'contour' ? 2 : 0
     this.robotRig?.applyShaderMode(mode)
     this.worldRig?.applyShaderMode(mode)
+    this.realWorldRenderer?.applyShaderMode(mode)
   }
 
   public setCameraMode(mode: CameraMode): void {
     this.cameraMode = mode
-    if (mode === 'orbit' && this.stage !== 'device') {
+    if (mode === 'freefly') {
+      this.syncFreeflyAnglesFromCamera()
+      this.controls.enabled = false
+    } else if (mode === 'orbit' && this.stage !== 'device') {
+      this.controls.enabled = true
       this.controls.target.copy(this.currentPos)
     }
   }
@@ -412,7 +756,49 @@ export class SceneEngine {
   }
 
   private updateCamera(dt: number): void {
-    if (this.stage === 'device' || this.stage === 'world') {
+    if (this.stage === 'device') {
+      this.controls.enabled = true
+      this.controls.update()
+      return
+    }
+
+    // Free-Fly camera works in BOTH `world` and `train` stages
+    if (this.cameraMode === 'freefly') {
+      this.controls.enabled = false
+      this.tmpEuler.set(this.freeflyPitch, this.freeflyYaw, 0, 'YXZ')
+      this.camera.quaternion.setFromEuler(this.tmpEuler)
+
+      if (!this.isManualDroneLocked()) {
+        const altAbove = Math.max(10, Math.abs(this.camera.position.y))
+        const speed = THREE.MathUtils.clamp(altAbove * 0.65, 22, 180)
+        this.tmpForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize()
+        this.tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize()
+        const move = this.tmpVec.set(0, 0, 0)
+        if (this.freeflyKeys.has('KeyW')) move.add(this.tmpForward)
+        if (this.freeflyKeys.has('KeyS')) move.sub(this.tmpForward)
+        if (this.freeflyKeys.has('KeyD')) move.add(this.tmpRight)
+        if (this.freeflyKeys.has('KeyA')) move.sub(this.tmpRight)
+        if (this.freeflyKeys.has('Space') || this.freeflyKeys.has('KeyE')) move.y += 1
+        if (
+          this.freeflyKeys.has('ShiftLeft') ||
+          this.freeflyKeys.has('ShiftRight') ||
+          this.freeflyKeys.has('KeyQ')
+        ) {
+          move.y -= 1
+        }
+        if (move.lengthSq() > 0) {
+          move.normalize().multiplyScalar(speed * dt)
+          this.camera.position.add(move)
+        }
+      }
+      this.controls.target.copy(this.camera.position).addScaledVector(
+        this.tmpForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion),
+        30,
+      )
+      return
+    }
+
+    if (this.stage === 'world') {
       this.controls.enabled = true
       this.controls.update()
       return
@@ -423,7 +809,6 @@ export class SceneEngine {
 
     if (this.cameraMode === 'orbit') {
       this.controls.enabled = true
-      // Smoothly follow robot while allowing full user orbit
       const delta = this.tmpVec.copy(pos).sub(this.controls.target)
       delta.multiplyScalar(Math.min(1, dt * 4.5))
       this.controls.target.add(delta)
@@ -457,7 +842,8 @@ export class SceneEngine {
       this.camera.up.set(0, 1, 0)
     } else if (this.cameraMode === 'topdown') {
       this.controls.enabled = false
-      this.tmpCamTarget.set(pos.x, pos.y + 32, pos.z + 0.01)
+      const height = this.realWorldRenderer ? 95 : 32
+      this.tmpCamTarget.set(pos.x, pos.y + height, pos.z + 0.01)
       this.camera.position.lerp(this.tmpCamTarget, Math.min(1, dt * 6.0))
       this.camera.lookAt(pos)
       this.controls.target.copy(pos)
@@ -478,7 +864,6 @@ export class SceneEngine {
         if (!this.isUserDragging) {
           this.robotRig.root.rotation.y += dt * 0.28
         }
-        // Subtle floating hover bob in isolated studio
         this.robotRig.root.position.y = 0.08 + Math.sin(this.elapsed * 1.9) * 0.018
         this.robotRig.update(dt, this.elapsed, { previewSpin: true })
       }
@@ -486,7 +871,6 @@ export class SceneEngine {
     } else {
       const f = this.latestFrame
       if (this.stage === 'train' && this.hasTelemetryPose && f?.state) {
-        // Silky 60fps exponential interpolation toward latest 30Hz WS pose
         const alpha = 1 - Math.exp(-dt * 18)
         this.currentPos.lerp(this.targetPos, alpha)
         this.currentQuat.slerp(this.targetQuat, alpha)
@@ -510,6 +894,10 @@ export class SceneEngine {
       }
 
       this.updateCamera(dt)
+
+      if (this.realWorldRenderer) {
+        this.realWorldRenderer.update(dt, this.elapsed, this.camera.position, this.controls.target)
+      }
 
       this.worldRig?.update(dt, this.elapsed, this.camera.position, {
         goalIndex: f?.state?.goal_index ?? 0,
@@ -550,7 +938,6 @@ export class SceneEngine {
       this.pipCamera.up.copy(this.tmpUp)
       this.pipCamera.lookAt(this.tmpLook.copy(this.pipCamera.position).addScaledVector(this.tmpForward, 20))
 
-      // Temporarily hide drone chassis so FPV camera doesn't clip nose
       const prevVis = this.robotRig.root.visible
       this.robotRig.root.visible = false
 
@@ -572,10 +959,19 @@ export class SceneEngine {
     this.controls.dispose()
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored)
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDown)
+    window.removeEventListener('pointermove', this.handlePointerMove)
+    window.removeEventListener('pointerup', this.handlePointerUp)
+    window.removeEventListener('keydown', this.handleKeyDown)
+    window.removeEventListener('keyup', this.handleKeyUp)
+    window.removeEventListener('blur', this.handleBlur)
+    this.realWorldRenderer?.dispose()
+    this.realWorldRenderer = null
     this.robotRig?.dispose()
     this.worldRig?.dispose()
     this.studioFloorMat.dispose()
     disposeObject3D(this.studioGroup)
+    disposeObject3D(this.routeOverlayGroup)
     this.renderer.dispose()
     this.canvas.width = 0
     this.canvas.height = 0

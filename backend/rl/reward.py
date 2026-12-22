@@ -194,15 +194,67 @@ def compute_reward(
     r_progress = reward_cfg.goal_progress_weight * progress
     r_goal = reward_cfg.goal_reached_bonus if goal_reached else 0.0
 
-    # Obstacle clearance penalty/bonus
-    clearance_margin = 4.0
-    if min_lidar < clearance_margin:
-        r_obs = -reward_cfg.obstacle_clearance_weight * ((clearance_margin - min_lidar) / clearance_margin)
-    else:
-        r_obs = 0.05 * reward_cfg.obstacle_clearance_weight
+    preset = str(getattr(reward_cfg, "preset_name", "balanced_flight") or "balanced_flight").lower().strip()
+    r_survival = 0.0
+    r_recovery = 0.0
 
-    # Attitude stability
-    r_stab = -reward_cfg.stability_weight * (tilt_rad * tilt_rad)
+    if preset == "obstacle_avoidance":
+        clearance_margin = 3.5
+        if min_lidar < clearance_margin:
+            pen_frac = (clearance_margin - max(0.0, min_lidar)) / clearance_margin
+            r_obs = -reward_cfg.obstacle_clearance_weight * (pen_frac + 0.5 * pen_frac * pen_frac)
+        else:
+            r_obs = 0.06 * reward_cfg.obstacle_clearance_weight * min(
+                1.0, (min_lidar - clearance_margin) / 5.0 + 0.3
+            )
+        r_survival = 0.08 if crashed < 0.5 else 0.0
+        r_stab = -reward_cfg.stability_weight * (tilt_rad * tilt_rad)
+    elif preset == "flight_control":
+        ang_vel = state_dict.get("angular_velocity", [0.0, 0.0, 0.0])
+        ang_speed = float(np.linalg.norm(np.asarray(ang_vel, dtype=np.float64)))
+        clearance_margin = 4.0
+        if min_lidar < clearance_margin:
+            r_obs = -reward_cfg.obstacle_clearance_weight * ((clearance_margin - min_lidar) / clearance_margin)
+        else:
+            r_obs = 0.05 * reward_cfg.obstacle_clearance_weight
+        r_hover = (
+            0.16 * math.exp(-0.22 * dist_goal) + 0.10 * math.exp(-0.45 * speed)
+            if crashed < 0.5
+            else 0.0
+        )
+        r_stab = -reward_cfg.stability_weight * (
+            tilt_rad * tilt_rad + 0.12 * ang_speed * ang_speed
+        ) + (0.10 * math.exp(-4.0 * tilt_rad * tilt_rad) if crashed < 0.5 else 0.0)
+        r_survival = (0.08 if crashed < 0.5 else 0.0) + r_hover
+    elif preset == "incident_recovery":
+        clearance_margin = 4.0
+        if min_lidar < clearance_margin:
+            r_obs = -reward_cfg.obstacle_clearance_weight * ((clearance_margin - min_lidar) / clearance_margin)
+        else:
+            r_obs = 0.05 * reward_cfg.obstacle_clearance_weight
+        wind_vec = state_dict.get("wind_mps", [0.0, 0.0, 0.0])
+        wind_speed = float(np.linalg.norm(np.asarray(wind_vec, dtype=np.float64)))
+        failed_motors = state_dict.get("failed_motors", []) or []
+        gps_jammed = bool(state_dict.get("gps_jammed", False))
+        has_active_disturbance = (
+            len(failed_motors) > 0
+            or gps_jammed
+            or wind_speed > 4.5
+            or incident_dist < 10.0
+        )
+        if crashed < 0.5:
+            r_survival = 0.40 if has_active_disturbance else 0.12
+            r_recovery = 0.22 * math.exp(-3.5 * tilt_rad * tilt_rad)
+        r_stab = -reward_cfg.stability_weight * (tilt_rad * tilt_rad) + r_recovery
+    else:
+        # Default / balanced_flight / waypoint_nav
+        clearance_margin = 4.0
+        if min_lidar < clearance_margin:
+            r_obs = -reward_cfg.obstacle_clearance_weight * ((clearance_margin - min_lidar) / clearance_margin)
+        else:
+            r_obs = 0.05 * reward_cfg.obstacle_clearance_weight
+        r_stab = -reward_cfg.stability_weight * (tilt_rad * tilt_rad)
+
     # Energy efficiency (scaled down so typical 100-500W doesn't swamp reward)
     r_energy = -reward_cfg.energy_weight * (power_w / 250.0)
     # Control smoothness
@@ -244,7 +296,7 @@ def compute_reward(
         except Exception:
             r_custom = 0.0
 
-    total = r_progress + r_goal + r_obs + r_stab + r_energy + r_jerk + r_crash + r_oob + r_inc + r_custom
+    total = r_progress + r_goal + r_obs + r_stab + r_survival + r_energy + r_jerk + r_crash + r_oob + r_inc + r_custom
     if not math.isfinite(total):
         total = 0.0
 
@@ -253,6 +305,8 @@ def compute_reward(
         "goal_bonus": round(r_goal, 4),
         "clearance": round(r_obs, 4),
         "stability": round(r_stab, 4),
+        "survival": round(r_survival, 4),
+        "recovery": round(r_recovery, 4),
         "energy": round(r_energy, 4),
         "jerk": round(r_jerk, 4),
         "crash": round(r_crash, 4),

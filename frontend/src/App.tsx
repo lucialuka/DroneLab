@@ -121,8 +121,8 @@ export function App() {
       <TopBar />
 
       <main className="flex min-h-0 flex-1 gap-3 p-3">
-        {/* Left Inspector Column */}
-        {leftPanelOpen && (
+        {/* Left Inspector Column (auto-collapses while full-workspace Globe/Map Picker is open) */}
+        {!mapPickerOpen && leftPanelOpen && (
           <aside className="studio-panel min-h-0 w-[360px] shrink-0 overflow-y-auto rounded-2xl p-4">
             {activeStage === 'device' && <DevicePanel />}
             {activeStage === 'world' && <EnvironmentPanel />}
@@ -130,9 +130,11 @@ export function App() {
           </aside>
         )}
 
-        {/* Center 3D Viewport / Dataset Explorer */}
+        {/* Center 3D Viewport / Full-Workspace World Picker / Dataset Explorer */}
         <section className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/10 bg-black">
-          {activeStage === 'dataset' ? (
+          {mapPickerOpen ? (
+            <GlobeMapPicker open={mapPickerOpen} onClose={() => setMapPickerOpen(false)} />
+          ) : activeStage === 'dataset' ? (
             <DatasetExplorer />
           ) : (
             <ViewportErrorBoundary>
@@ -141,18 +143,13 @@ export function App() {
           )}
         </section>
 
-        {/* Right AI Service & Copilot Column */}
-        {rightPanelOpen && (
+        {/* Right AI Service & Copilot Column (auto-collapses while Globe/Map Picker is open) */}
+        {!mapPickerOpen && rightPanelOpen && (
           <aside className="studio-panel min-h-0 w-[340px] shrink-0 overflow-hidden rounded-2xl">
             <AIConnectionPanel />
           </aside>
         )}
       </main>
-
-      {/* Interactive 3D Globe & 2D OSM Area Picker Overlay */}
-      {mapPickerOpen && (
-        <GlobeMapPicker open={mapPickerOpen} onClose={() => setMapPickerOpen(false)} />
-      )}
 
       <GlassToaster side="top" align="start" offset={68} title="DroneLab" />
     </div>

@@ -28,14 +28,17 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from backend.config import MODELS_DIR
+from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
 from backend.rl.dataset import DatasetPipeline
+from backend.rl.headless_trainer import normalize_obs_with_stats
 from backend.rl.policies import (
     BaseActorCritic,
     TwinQCritic,
     build_policy,
     estimate_edge_profile,
     export_edge_model,
+    load_edge_policy,
     select_device,
 )
 from backend.rl.reward import compute_reward
@@ -153,6 +156,9 @@ class OnlineRLManager:
         self.last_checkpoint: str = ""
         self._last_obs: Optional[np.ndarray] = None
         self._prev_dist_goal: float = 10.0
+        self.eval_policy_active: bool = False
+        self.loaded_policy_path: Optional[str] = None
+        self._obs_rms: Optional[Dict[str, np.ndarray]] = None
 
         if engine is not None:
             self.bind_engine(engine)
@@ -227,6 +233,9 @@ class OnlineRLManager:
 
         self._clear_ppo_rollout()
         self.replay = ReplayBuffer(20000)
+        self.eval_policy_active = False
+        self.loaded_policy_path = None
+        self._obs_rms = None
 
     def _clear_ppo_rollout(self) -> None:
         self._ppo_obs.clear()
@@ -533,7 +542,7 @@ class OnlineRLManager:
 
     # --- Single Sim/Train Step ---
 
-    def step_once(self, dt: float = 1.0 / 30.0, train_enabled: bool = True) -> Dict[str, Any]:
+    def step_once(self, dt: float = FIXED_CONTROL_DT, train_enabled: bool = True) -> Dict[str, Any]:
         """Advance physics by 1 frame, compute reward, record dataset, and update policy."""
         assert self.engine is not None, "PhysicsEngine not bound"
         with self._lock:
@@ -542,6 +551,7 @@ class OnlineRLManager:
                 self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
 
             obs = self._last_obs
+            policy_obs = normalize_obs_with_stats(obs, self._obs_rms) if self._obs_rms is not None else obs
             m = self.manual_state
             manual_active = bool(self.config.human_override_enabled and (m.get("active") or m.get("sticky")))
 
@@ -559,7 +569,7 @@ class OnlineRLManager:
                 val_est = 0.0
                 if self.policy is not None:
                     with torch.no_grad():
-                        obs_t = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
+                        obs_t = torch.as_tensor(policy_obs, dtype=torch.float32, device=self.device).unsqueeze(0)
                         lp, _, v = self.policy.evaluate_actions(
                             obs_t, torch.as_tensor(act_np, dtype=torch.float32, device=self.device).unsqueeze(0)
                         )
@@ -569,10 +579,11 @@ class OnlineRLManager:
                 self.human_bc.push(obs, act_np)
             else:
                 manual_dict = None
-                if self.policy is not None and train_enabled:
+                eval_preview = (not train_enabled) and (self.mode == "preview") and self.eval_policy_active
+                if self.policy is not None and (train_enabled or eval_preview):
                     with torch.no_grad():
-                        obs_t = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
-                        a_t, lp_t, v_t = self.policy.act(obs_t, deterministic=False)
+                        obs_t = torch.as_tensor(policy_obs, dtype=torch.float32, device=self.device).unsqueeze(0)
+                        a_t, lp_t, v_t = self.policy.act(obs_t, deterministic=eval_preview)
                         act_np = a_t.squeeze(0).cpu().numpy().astype(np.float32)
                         logp_val = float(lp_t.item())
                         val_est = float(v_t.item())
@@ -583,7 +594,7 @@ class OnlineRLManager:
                     val_est = 0.0
                     control_source = "idle"
 
-            next_obs, state_dict = self.engine.step(act_np, dt=dt, manual_override=manual_dict)
+            next_obs, state_dict = self.engine.step(act_np, dt=dt, manual_override=manual_dict, fixed_step=True)
             reward, _ = compute_reward(
                 self.config.reward,
                 prev_dist_goal=self._prev_dist_goal,
@@ -651,14 +662,15 @@ class OnlineRLManager:
 
             self._last_obs = next_obs
             is_training = self.mode == "training"
+            show_reward = train_enabled or manual_active or (self.mode == "preview" and self.eval_policy_active)
             frame = self.engine.get_frame(
                 mode=self.mode,
                 control_source=control_source,
                 step=self.step_count,
                 episode=self.episode,
                 episode_step=self.episode_step,
-                reward=self.last_reward if (train_enabled or manual_active) else 0.0,
-                episode_reward=self.episode_reward if (train_enabled or manual_active) else 0.0,
+                reward=self.last_reward if show_reward else 0.0,
+                episode_reward=self.episode_reward if show_reward else 0.0,
                 total_transitions=self.total_transitions,
                 human_transitions=self.human_transitions,
                 policy_loss=self.policy_loss,
@@ -689,20 +701,69 @@ class OnlineRLManager:
 
     async def _run_loop(self) -> None:
         last_t = time.perf_counter()
+        accumulator = 0.0
         while self.mode in ("training", "preview"):
-            target_hz = max(10, min(60, int(self.config.target_sim_hz or 30)))
-            target_dt = 1.0 / float(target_hz)
-            t0 = time.perf_counter()
-            dt = max(0.01, min(0.06, t0 - last_t))
-            last_t = t0
-            self.fps = 0.8 * self.fps + 0.2 * (1.0 / max(1e-3, dt))
+            now = time.perf_counter()
+            frame_dt = min(0.1, max(0.0, now - last_t))
+            last_t = now
+            accumulator += frame_dt
 
-            if self.engine is not None:
-                frame = self.step_once(dt=target_dt, train_enabled=(self.mode == "training"))
-                self._emit_frame(frame)
+            steps = 0
+            while accumulator >= FIXED_CONTROL_DT and steps < 2:
+                if self.engine is not None:
+                    frame = self.step_once(
+                        dt=FIXED_CONTROL_DT,
+                        train_enabled=(self.mode == "training"),
+                    )
+                    self._emit_frame(frame)
+                accumulator -= FIXED_CONTROL_DT
+                steps += 1
+                self.fps = 0.8 * self.fps + 0.2 * min(120.0, 1.0 / max(1e-3, frame_dt))
 
-            elapsed = time.perf_counter() - t0
-            await asyncio.sleep(max(0.002, target_dt - elapsed))
+            if accumulator > 2.0 * FIXED_CONTROL_DT:
+                accumulator = 0.0
+
+            await asyncio.sleep(max(0.002, FIXED_CONTROL_DT - accumulator))
+
+    def load_eval_policy(self, artifact_path: str) -> Dict[str, Any]:
+        policy, obs_rms, manifest = load_edge_policy(artifact_path)
+        expected_obs = self.engine.obs_dim if self.engine is not None else self.obs_dim
+        expected_act = self.engine.action_dim if self.engine is not None else self.action_dim
+        if policy.obs_dim != expected_obs or policy.action_dim != expected_act:
+            raise ValueError(
+                f"Loaded policy dims ({policy.obs_dim}, {policy.action_dim}) "
+                f"do not match active robot ({expected_obs}, {expected_act})"
+            )
+        with self._lock:
+            self.policy = policy.to(self.device).eval()
+            self.target_policy = copy.deepcopy(self.policy).to(self.device).eval()
+            lr = max(1e-6, float(self.config.learning_rate))
+            self.actor_opt = torch.optim.Adam(self.policy.parameters(), lr=lr)
+            self._obs_rms = obs_rms
+            self.loaded_policy_path = str(Path(artifact_path).expanduser().resolve())
+            self.eval_policy_active = True
+            pt = str(manifest.get("policy_type") or manifest.get("architecture") or "").lower()
+            if pt in ("edge_mlp", "edge_gru", "lidar_cnn", "hf_backbone_adapter"):
+                self.config.policy_type = pt  # type: ignore[assignment]
+            self._clear_ppo_rollout()
+        return {
+            "ok": True,
+            "artifact_path": self.loaded_policy_path,
+            "policy_type": manifest.get("policy_type", self.config.policy_type),
+            "obs_dim": int(expected_obs),
+            "action_dim": int(expected_act),
+            "has_obs_rms": obs_rms is not None,
+            "eval_policy_active": self.eval_policy_active,
+            "manifest": manifest,
+        }
+
+    def start_eval_preview(self) -> Dict[str, Any]:
+        with self._lock:
+            if self.policy is not None:
+                self.eval_policy_active = True
+            self.mode = "preview"
+        self._ensure_loop()
+        return self.get_status()
 
     def start(self, override_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if override_cfg:
@@ -737,19 +798,23 @@ class OnlineRLManager:
             return ""
         ckpt_name = f"checkpoint_{self.config.algorithm}_{tag}_{int(time.time())}.pt"
         ckpt_path = MODELS_DIR / ckpt_name
-        torch.save(
-            {
-                "algorithm": self.config.algorithm,
-                "policy_type": self.config.policy_type,
-                "obs_dim": self.obs_dim,
-                "action_dim": self.action_dim,
-                "step": self.step_count,
-                "episode": self.episode,
-                "policy_state_dict": self.policy.state_dict(),
-                "config": self.config.model_dump(),
-            },
-            str(ckpt_path),
-        )
+        ckpt_payload: Dict[str, Any] = {
+            "algorithm": self.config.algorithm,
+            "policy_type": self.config.policy_type,
+            "obs_dim": self.obs_dim,
+            "action_dim": self.action_dim,
+            "hidden_dims": list(self.config.hidden_dims or [128, 128]),
+            "step": self.step_count,
+            "episode": self.episode,
+            "policy_state_dict": self.policy.state_dict(),
+            "config": self.config.model_dump(),
+        }
+        if self._obs_rms is not None:
+            ckpt_payload["obs_rms"] = {
+                "mean": self._obs_rms["mean"].tolist(),
+                "std": self._obs_rms["std"].tolist(),
+            }
+        torch.save(ckpt_payload, str(ckpt_path))
         self.last_checkpoint = str(ckpt_path)
         return self.last_checkpoint
 
@@ -781,6 +846,10 @@ class OnlineRLManager:
             filename_prefix=prefix,
             precision=precision,
             target_device=target_dev,
+            obs_mean=self._obs_rms["mean"] if self._obs_rms is not None else None,
+            obs_std=self._obs_rms["std"] if self._obs_rms is not None else None,
+            policy_type=self.config.policy_type,
+            hidden_dims=list(self.config.hidden_dims or [128, 128]),
         )
 
     def get_status(self) -> Dict[str, Any]:
@@ -814,6 +883,9 @@ class OnlineRLManager:
             "bc_loss": round(self.bc_loss, 6),
             "fps": round(self.fps, 1),
             "last_checkpoint": self.last_checkpoint,
+            "eval_policy_active": self.eval_policy_active,
+            "loaded_policy_path": self.loaded_policy_path,
+            "has_obs_rms": self._obs_rms is not None,
             "edge_profile": profile,
         }
 

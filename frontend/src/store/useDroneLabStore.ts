@@ -1,16 +1,25 @@
 import { create } from 'zustand'
 import { api } from '@/lib/api'
+import { isFixtureModeEnabled, realworldApi } from '@/lib/realworldApi'
+import { FIXTURE_SCENE_ID } from '@/realworld/fixtures/demoScene'
+import { buildRoadGraph, findRoadRouteAStar } from '@/realworld/routing'
 import type {
   AIChatMessage,
   AIProgressEvent,
   AIStatus,
+  BuildingSpec,
   CameraMode,
+  CourseBuildRequest,
+  DatasetIntegrityReport,
   DatasetSummary,
   DebugGizmos,
+  DomainRandomizationConfig,
   EnvironmentSpec,
+  EvalPolicyState,
   HealthResponse,
   IncidentSpec,
   IncidentType,
+  JobStatusResponse,
   ManualControlState,
   MetricsPoint,
   RLConfig,
@@ -19,6 +28,27 @@ import type {
   SimFrame,
   StageId,
 } from '@/types/dronelab'
+import type {
+  GeoCapabilities,
+  RealWorldBBox,
+  RealWorldQuality,
+  RealWorldRenderMode,
+  RealWorldScene,
+  RealWorldSceneSummary,
+} from '@/types/realworld'
+
+export type CachedSceneSummary = RealWorldSceneSummary
+
+export interface RealWorldBuildJobState {
+  jobId: string | null
+  status: string
+  stage: string
+  progress: number
+  message: string
+  error: string | null
+}
+
+let activeBuildUnsub: (() => void) | null = null
 
 export const DEFAULT_ROBOT: RobotSpec = {
   id: 'holybro_x500_v2',
@@ -228,6 +258,19 @@ export const DEFAULT_ENV: EnvironmentSpec = {
   weather: 'clear',
 }
 
+export const DEFAULT_DOMAIN_RANDOMIZATION: DomainRandomizationConfig = {
+  enabled: false,
+  seed: 42,
+  wind_range_mps: [-4.0, 4.0],
+  turbulence_range: [0.05, 0.45],
+  mass_scale_range: [0.85, 1.15],
+  battery_sag_scale_range: [0.8, 1.4],
+  initial_soc_range: [0.65, 1.0],
+  spawn_jitter_m: 1.5,
+  obstacle_jitter_m: 0.0,
+  extra_obstacles: 0,
+}
+
 export const DEFAULT_RL_CONFIG: RLConfig = {
   algorithm: 'ppo',
   policy_type: 'edge_mlp',
@@ -247,6 +290,12 @@ export const DEFAULT_RL_CONFIG: RLConfig = {
   bc_coef: 1.5,
   human_override_enabled: true,
   seed: 42,
+  task: 'obstacle_avoidance',
+  num_envs: 4,
+  headless: false,
+  render_vision: false,
+  domain_randomization: { ...DEFAULT_DOMAIN_RANDOMIZATION },
+  resume_checkpoint: null,
   reward: {
     goal_progress_weight: 4.0,
     goal_reached_bonus: 25.0,
@@ -329,14 +378,42 @@ export const DEFAULT_GIZMOS: DebugGizmos = {
 
 const MAX_METRICS_POINTS = 240
 
+function sampleTerrainCenterZ(scene: RealWorldScene, heights: Float32Array): number {
+  const cols = scene.terrain.cols
+  const rows = scene.terrain.rows
+  if (cols <= 0 || rows <= 0 || heights.length < cols * rows) return 0
+  const r = Math.floor(rows / 2)
+  const c = Math.floor(cols / 2)
+  const val = heights[r * cols + c]
+  return Number.isFinite(val) ? val : 0
+}
+
 export interface DroneLabState {
   // Navigation & Viewport
   activeStage: StageId
   mapPickerOpen: boolean
+  pickerInitialQuery: string
   shaderMode: ShaderMode
   cameraMode: CameraMode
   showFpvPip: boolean
   debugGizmos: DebugGizmos
+
+  // Real-World Environment State
+  geoCapabilities: GeoCapabilities | null
+  realWorldScene: RealWorldScene | null
+  realWorldTerrain: Float32Array | null
+  recentRealWorldScenes: CachedSceneSummary[]
+  realWorldRenderMode: RealWorldRenderMode
+  realWorldQuality: RealWorldQuality
+  timeOfDayHours: number
+  showCollisionOverlay: boolean
+  showRoadLabels: boolean
+  navToolActive: boolean
+  navSnapToRoads: boolean
+  navWaypointAglM: number
+  plannedRoadRoute: [number, number, number][]
+  googleAttributions: string[]
+  realWorldBuildJob: RealWorldBuildJobState | null
 
   // Core data
   health: HealthResponse | null
@@ -360,6 +437,11 @@ export interface DroneLabState {
 
   // Dataset
   datasetSummary: DatasetSummary | null
+  datasetIntegrity: DatasetIntegrityReport | null
+
+  // Headless RL / Jobs / Eval Policy
+  activeRLJob: JobStatusResponse | null
+  evalPolicy: EvalPolicyState
 
   // UI feedback
   backendError: string | null
@@ -369,6 +451,7 @@ export interface DroneLabState {
   // Actions
   setActiveStage: (stage: StageId) => void
   setMapPickerOpen: (open: boolean) => void
+  setPickerInitialQuery: (q: string) => void
   setShaderMode: (mode: ShaderMode) => void
   setCameraMode: (mode: CameraMode) => void
   setShowFpvPip: (show: boolean) => void
@@ -377,6 +460,28 @@ export interface DroneLabState {
   setLeftPanelOpen: (open: boolean) => void
   setRightPanelOpen: (open: boolean) => void
 
+  // Real-World Actions
+  loadGeoCapabilities: () => Promise<GeoCapabilities>
+  loadRecentRealWorldScenes: () => Promise<CachedSceneSummary[]>
+  loadRealWorldScene: (sceneId: string) => Promise<RealWorldScene>
+  clearRealWorldScene: () => void
+  buildRealWorldFromBbox: (bbox: RealWorldBBox, name: string) => Promise<void>
+  cancelRealWorldBuildJob: () => void
+  setRealWorldRenderMode: (mode: RealWorldRenderMode) => void
+  setRealWorldQuality: (quality: RealWorldQuality) => void
+  setTimeOfDayHours: (hours: number) => void
+  toggleCollisionOverlay: () => void
+  toggleRoadLabels: () => void
+  setNavToolActive: (active: boolean) => void
+  setNavSnapToRoads: (snap: boolean) => void
+  setNavWaypointAglM: (agl: number) => void
+  setGoogleAttributions: (attributions: string[]) => void
+  addWaypoint: (wp: [number, number, number]) => Promise<void>
+  moveWaypoint: (index: number, wp: [number, number, number]) => Promise<void>
+  removeWaypoint: (index: number) => Promise<void>
+  clearWaypoints: () => Promise<void>
+  planRoadRoute: () => Promise<{ distanceM: number; roadNames: string[]; snapped: boolean }>
+
   setRobot: (robot: RobotSpec) => void
   saveRobot: (robot: RobotSpec) => Promise<RobotSpec>
   setCatalog: (catalog: RobotSpec[]) => void
@@ -384,9 +489,16 @@ export interface DroneLabState {
   setEnv: (env: EnvironmentSpec) => void
   saveEnv: (env: EnvironmentSpec) => Promise<EnvironmentSpec>
   setPresets: (presets: EnvironmentSpec[]) => void
+  buildCourseEnv: (req: CourseBuildRequest) => Promise<EnvironmentSpec>
+  addObstacle: (patch?: Partial<BuildingSpec>) => Promise<void>
+  updateObstacle: (id: string, patch: Partial<BuildingSpec>, persist?: boolean) => Promise<void>
+  removeObstacle: (id: string) => Promise<void>
+  setSpawnPosition: (pos: [number, number, number], persist?: boolean) => Promise<void>
 
   setRLConfig: (cfg: RLConfig) => void
   saveRLConfig: (cfg: RLConfig) => Promise<RLConfig>
+  setActiveRLJob: (job: JobStatusResponse | null) => void
+  setEvalPolicy: (next: Partial<EvalPolicyState>) => void
 
   ingestSimFrame: (frame: SimFrame) => void
   clearMetricsHistory: () => void
@@ -403,6 +515,8 @@ export interface DroneLabState {
 
   setDatasetSummary: (summary: DatasetSummary | null) => void
   refreshDatasetSummary: () => Promise<void>
+  setDatasetIntegrity: (report: DatasetIntegrityReport | null) => void
+  checkDatasetIntegrity: () => Promise<DatasetIntegrityReport>
 
   triggerIncidentLive: (incident?: IncidentSpec | IncidentType) => Promise<void>
   resetEpisodeLive: () => void
@@ -412,10 +526,27 @@ export interface DroneLabState {
 export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   activeStage: 'device',
   mapPickerOpen: false,
+  pickerInitialQuery: '',
   shaderMode: 'pbr',
   cameraMode: 'orbit',
   showFpvPip: false,
   debugGizmos: { ...DEFAULT_GIZMOS },
+
+  geoCapabilities: null,
+  realWorldScene: null,
+  realWorldTerrain: null,
+  recentRealWorldScenes: [],
+  realWorldRenderMode: 'reconstructed',
+  realWorldQuality: 'high',
+  timeOfDayHours: 14.5,
+  showCollisionOverlay: false,
+  showRoadLabels: false,
+  navToolActive: false,
+  navSnapToRoads: true,
+  navWaypointAglM: 25,
+  plannedRoadRoute: [],
+  googleAttributions: [],
+  realWorldBuildJob: null,
 
   health: null,
   robot: DEFAULT_ROBOT,
@@ -435,12 +566,16 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   aiProgress: { ...DEFAULT_AI_PROGRESS },
 
   datasetSummary: null,
+  datasetIntegrity: null,
+  activeRLJob: null,
+  evalPolicy: { active: false, artifact_path: null, policy_type: null },
   backendError: null,
   leftPanelOpen: true,
   rightPanelOpen: true,
 
-  setActiveStage: (activeStage) => set({ activeStage }),
+  setActiveStage: (activeStage) => set({ activeStage, mapPickerOpen: false }),
   setMapPickerOpen: (mapPickerOpen) => set({ mapPickerOpen }),
+  setPickerInitialQuery: (pickerInitialQuery) => set({ pickerInitialQuery }),
   setShaderMode: (shaderMode) => set({ shaderMode }),
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setShowFpvPip: (showFpvPip) => set({ showFpvPip }),
@@ -449,6 +584,347 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   setDebugGizmos: (gizmos) => set((s) => ({ debugGizmos: { ...s.debugGizmos, ...gizmos } })),
   setLeftPanelOpen: (leftPanelOpen) => set({ leftPanelOpen }),
   setRightPanelOpen: (rightPanelOpen) => set({ rightPanelOpen }),
+
+  loadGeoCapabilities: async () => {
+    const caps = await realworldApi.getCapabilities()
+    set((s) => ({
+      geoCapabilities: caps,
+      realWorldRenderMode:
+        s.realWorldRenderMode === 'photorealistic' && !caps.google_photorealistic_3d
+          ? 'reconstructed'
+          : s.realWorldRenderMode,
+    }))
+    return caps
+  },
+
+  loadRecentRealWorldScenes: async () => {
+    const list = await realworldApi.listScenes()
+    set({ recentRealWorldScenes: list })
+    return list
+  },
+
+  loadRealWorldScene: async (sceneId) => {
+    const scene = await realworldApi.getScene(sceneId)
+    const heights = await realworldApi.fetchTerrainF32(scene.terrain.heights_url)
+    const centerZ = sampleTerrainCenterZ(scene, heights)
+    const spawnZ = Number((centerZ + 30).toFixed(2))
+    const spanX = scene.size_m[0] || 1000
+    const spanY = scene.size_m[1] || 1000
+    const maxBoundZ = Math.max(250, Math.ceil((scene.terrain.max_z || 0) + 180))
+    const wpRadius = Math.min(spanX, spanY) * 0.22
+
+    const defaultWaypoints: [number, number, number][] = [
+      [0, 0, spawnZ],
+      [Number((wpRadius * 0.8).toFixed(1)), Number((wpRadius * 0.5).toFixed(1)), spawnZ + 5],
+      [Number((-wpRadius * 0.6).toFixed(1)), Number((wpRadius * 0.7).toFixed(1)), spawnZ + 8],
+    ]
+
+    const curEnv = get().env
+    const nextEnv: EnvironmentSpec = {
+      ...curEnv,
+      id: scene.id,
+      name: scene.name,
+      source: 'real_world_map',
+      real_world_scene_id: scene.id,
+      description: `Real-world 3D environment (${scene.stats.buildings} buildings, ${scene.stats.roads_km.toFixed(1)} km roads, ${scene.stats.trees} trees).`,
+      bounds_m: [spanX, spanY, maxBoundZ],
+      geo_bbox: {
+        south: scene.bbox.south,
+        west: scene.bbox.west,
+        north: scene.bbox.north,
+        east: scene.bbox.east,
+        center_lat: scene.origin.lat,
+        center_lon: scene.origin.lon,
+        zoom: scene.imagery.zoom || 18,
+        location_name: scene.name,
+      },
+      spawn_position: [0, 0, spawnZ],
+      waypoints: defaultWaypoints,
+      terrain: {
+        grid_size: 2,
+        size_m: Math.max(spanX, spanY),
+        min_height_m: scene.terrain.min_z,
+        max_height_m: scene.terrain.max_z,
+        heights: [scene.terrain.min_z, scene.terrain.min_z, scene.terrain.min_z, scene.terrain.min_z],
+      },
+      buildings: [],
+      trees: [],
+      water_zones: [],
+    }
+
+    set({
+      realWorldScene: scene,
+      realWorldTerrain: heights,
+      plannedRoadRoute: [],
+      googleAttributions: [],
+      env: nextEnv,
+    })
+
+    // Persist to backend so PhysicsEngine loads the exact same RealWorldScene
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // Allow offline / ?rwfixture=1 mode to work cleanly without backend
+    }
+
+    return scene
+  },
+
+  clearRealWorldScene: () =>
+    set({
+      realWorldScene: null,
+      realWorldTerrain: null,
+      plannedRoadRoute: [],
+      googleAttributions: [],
+      navToolActive: false,
+    }),
+
+  buildRealWorldFromBbox: async (bbox, name) => {
+    if (activeBuildUnsub) {
+      activeBuildUnsub()
+      activeBuildUnsub = null
+    }
+    set({
+      realWorldBuildJob: {
+        jobId: null,
+        status: 'queued',
+        stage: 'terrain',
+        progress: 0.03,
+        message: 'Submitting real-world build job...',
+        error: null,
+      },
+    })
+
+    try {
+      const accepted = await realworldApi.startBuild({
+        south: bbox.south,
+        west: bbox.west,
+        north: bbox.north,
+        east: bbox.east,
+        name: name.trim() || 'Real-World Area',
+      })
+
+      set({
+        realWorldBuildJob: {
+          jobId: accepted.job_id,
+          status: 'running',
+          stage: 'terrain',
+          progress: 0.05,
+          message: 'Connected to real-world pipeline...',
+          error: null,
+        },
+      })
+
+      await new Promise<void>((resolve, reject) => {
+        activeBuildUnsub = realworldApi.subscribeJobEvents(
+          accepted.job_id,
+          async (st) => {
+            set({
+              realWorldBuildJob: {
+                jobId: accepted.job_id,
+                status: st.status,
+                stage: st.stage,
+                progress: Number.isFinite(st.progress) ? st.progress : 0,
+                message: st.message || `Stage: ${st.stage}`,
+                error: st.error,
+              },
+            })
+
+            if (st.status === 'done' && st.scene_id) {
+              if (activeBuildUnsub) {
+                activeBuildUnsub()
+                activeBuildUnsub = null
+              }
+              try {
+                await get().loadRealWorldScene(st.scene_id)
+                get().loadRecentRealWorldScenes().catch(() => {})
+                set({
+                  mapPickerOpen: false,
+                  activeStage: 'world',
+                  realWorldBuildJob: null,
+                })
+                resolve()
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err)
+                set({
+                  realWorldBuildJob: {
+                    jobId: accepted.job_id,
+                    status: 'error',
+                    stage: 'finalize',
+                    progress: 0.95,
+                    message: 'Failed to load built scene',
+                    error: msg,
+                  },
+                })
+                reject(err)
+              }
+            } else if (st.status === 'error') {
+              if (activeBuildUnsub) {
+                activeBuildUnsub()
+                activeBuildUnsub = null
+              }
+              reject(new Error(st.error || 'Real-world build failed'))
+            }
+          },
+          (err) => {
+            if (activeBuildUnsub) {
+              activeBuildUnsub()
+              activeBuildUnsub = null
+            }
+            set({
+              realWorldBuildJob: {
+                jobId: accepted.job_id,
+                status: 'error',
+                stage: get().realWorldBuildJob?.stage || 'terrain',
+                progress: get().realWorldBuildJob?.progress || 0,
+                message: 'Build job failed',
+                error: err.message,
+              },
+            })
+            reject(err)
+          },
+        )
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      set((s) => ({
+        realWorldBuildJob: {
+          jobId: s.realWorldBuildJob?.jobId ?? null,
+          status: 'error',
+          stage: s.realWorldBuildJob?.stage ?? 'terrain',
+          progress: s.realWorldBuildJob?.progress ?? 0,
+          message: 'Build failed',
+          error: msg,
+        },
+      }))
+      throw err
+    }
+  },
+
+  cancelRealWorldBuildJob: () => {
+    if (activeBuildUnsub) {
+      activeBuildUnsub()
+      activeBuildUnsub = null
+    }
+    set({ realWorldBuildJob: null })
+  },
+
+  setRealWorldRenderMode: (mode) => {
+    const caps = get().geoCapabilities
+    if (mode === 'photorealistic' && !caps?.google_photorealistic_3d) {
+      return
+    }
+    set({ realWorldRenderMode: mode })
+  },
+
+  setRealWorldQuality: (realWorldQuality) => set({ realWorldQuality }),
+  setTimeOfDayHours: (hours) => set({ timeOfDayHours: Math.max(0, Math.min(24, hours)) }),
+  toggleCollisionOverlay: () => set((s) => ({ showCollisionOverlay: !s.showCollisionOverlay })),
+  toggleRoadLabels: () => set((s) => ({ showRoadLabels: !s.showRoadLabels })),
+  setNavToolActive: (navToolActive) => set({ navToolActive }),
+  setNavSnapToRoads: (navSnapToRoads) => set({ navSnapToRoads }),
+  setNavWaypointAglM: (agl) => set({ navWaypointAglM: Math.max(2, Math.min(300, agl)) }),
+  setGoogleAttributions: (googleAttributions) => set({ googleAttributions }),
+
+  addWaypoint: async (wp) => {
+    const cur = get().env
+    const nextEnv: EnvironmentSpec = {
+      ...cur,
+      waypoints: [...(cur.waypoints ?? []), wp],
+    }
+    set({ env: nextEnv })
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // keep local state if backend offline
+    }
+  },
+
+  moveWaypoint: async (index, wp) => {
+    const cur = get().env
+    const list = [...(cur.waypoints ?? [])]
+    if (index < 0 || index >= list.length) return
+    list[index] = wp
+    const nextEnv: EnvironmentSpec = { ...cur, waypoints: list }
+    set({ env: nextEnv })
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // keep local state
+    }
+  },
+
+  removeWaypoint: async (index) => {
+    const cur = get().env
+    const list = (cur.waypoints ?? []).filter((_, i) => i !== index)
+    const nextEnv: EnvironmentSpec = { ...cur, waypoints: list }
+    set({ env: nextEnv, plannedRoadRoute: list.length < 2 ? [] : get().plannedRoadRoute })
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // keep local state
+    }
+  },
+
+  clearWaypoints: async () => {
+    const cur = get().env
+    const nextEnv: EnvironmentSpec = { ...cur, waypoints: [] }
+    set({ env: nextEnv, plannedRoadRoute: [] })
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // keep local state
+    }
+  },
+
+  planRoadRoute: async () => {
+    const { realWorldScene, env, navWaypointAglM } = get()
+    const wps = env.waypoints ?? []
+    if (!realWorldScene || wps.length === 0) {
+      return { distanceM: 0, roadNames: [], snapped: false }
+    }
+
+    const graph = buildRoadGraph(realWorldScene.roads ?? [])
+    const anchors: [number, number, number][] =
+      wps.length === 1 ? [env.spawn_position ?? [0, 0, navWaypointAglM], wps[0]] : wps
+
+    const combined: [number, number, number][] = []
+    const allNames = new Set<string>()
+    let totalDistance = 0
+    let anySnapped = false
+
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const seg = findRoadRouteAStar(graph, anchors[i], anchors[i + 1], navWaypointAglM)
+      totalDistance += seg.distanceM
+      if (seg.snapped) anySnapped = true
+      seg.roadNames.forEach((n) => allNames.add(n))
+      for (let j = 0; j < seg.points.length; j++) {
+        if (i > 0 && j === 0) continue
+        combined.push(seg.points[j])
+      }
+    }
+
+    // Save planned waypoints to backend (cap at 48 waypoints if huge road polyline)
+    let savedWps = combined
+    if (combined.length > 48) {
+      const step = (combined.length - 1) / 47
+      savedWps = Array.from({ length: 48 }, (_, idx) => combined[Math.round(idx * step)])
+    }
+
+    const nextEnv: EnvironmentSpec = { ...env, waypoints: savedWps }
+    set({ plannedRoadRoute: combined, env: nextEnv })
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // allow offline mode
+    }
+
+    return {
+      distanceM: totalDistance,
+      roadNames: Array.from(allNames),
+      snapped: anySnapped,
+    }
+  },
 
   setRobot: (robot) => set({ robot }),
   saveRobot: async (robot) => {
@@ -468,13 +944,106 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   },
   setPresets: (presets) => set({ presets }),
 
+  buildCourseEnv: async (req) => {
+    const built = await api.buildCourse(req)
+    set({
+      realWorldScene: null,
+      realWorldTerrain: null,
+      plannedRoadRoute: [],
+      googleAttributions: [],
+      navToolActive: false,
+      env: built,
+    })
+    return built
+  },
+
+  addObstacle: async (patch) => {
+    const cur = get().env
+    const idx = (cur.buildings?.length ?? 0) + 1
+    const nextBuilding: BuildingSpec = {
+      id: patch?.id ?? `obs_${Date.now().toString(36)}_${idx}`,
+      position: patch?.position ?? [12 + (idx % 4) * 5, ((idx % 3) - 1) * 6, 0],
+      size: patch?.size ?? [5, 5, 12],
+      rotation_y: patch?.rotation_y ?? 0,
+      color: patch?.color ?? '#475569',
+      kind: patch?.kind ?? 'building',
+    }
+    const nextEnv: EnvironmentSpec = {
+      ...cur,
+      buildings: [...(cur.buildings ?? []), nextBuilding],
+    }
+    set({ env: nextEnv })
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // keep local state if backend offline
+    }
+  },
+
+  updateObstacle: async (id, patch, persist = false) => {
+    const cur = get().env
+    const nextEnv: EnvironmentSpec = {
+      ...cur,
+      buildings: (cur.buildings ?? []).map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    }
+    set({ env: nextEnv })
+    if (persist) {
+      try {
+        await get().saveEnv(nextEnv)
+      } catch {
+        // keep local state
+      }
+    }
+  },
+
+  removeObstacle: async (id) => {
+    const cur = get().env
+    const nextEnv: EnvironmentSpec = {
+      ...cur,
+      buildings: (cur.buildings ?? []).filter((b) => b.id !== id),
+    }
+    set({ env: nextEnv })
+    try {
+      await get().saveEnv(nextEnv)
+    } catch {
+      // keep local state
+    }
+  },
+
+  setSpawnPosition: async (pos, persist = false) => {
+    const cur = get().env
+    const nextEnv: EnvironmentSpec = {
+      ...cur,
+      spawn_position: pos,
+    }
+    set({ env: nextEnv })
+    if (persist) {
+      try {
+        await get().saveEnv(nextEnv)
+      } catch {
+        // keep local state
+      }
+    }
+  },
+
   setRLConfig: (rlConfig) => set({ rlConfig }),
   saveRLConfig: async (rlConfig) => {
     set({ rlConfig })
     const saved = await api.updateRLConfig(rlConfig)
-    set({ rlConfig: saved })
+    set({
+      rlConfig: {
+        ...DEFAULT_RL_CONFIG,
+        ...saved,
+        domain_randomization: {
+          ...DEFAULT_DOMAIN_RANDOMIZATION,
+          ...(saved.domain_randomization ?? {}),
+        },
+      },
+    })
     return saved
   },
+  setActiveRLJob: (activeRLJob) => set({ activeRLJob }),
+  setEvalPolicy: (next) => set((s) => ({ evalPolicy: { ...s.evalPolicy, ...next } })),
 
   ingestSimFrame: (frame) => {
     set((s) => {
@@ -549,6 +1118,12 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       // silent
     }
   },
+  setDatasetIntegrity: (datasetIntegrity) => set({ datasetIntegrity }),
+  checkDatasetIntegrity: async () => {
+    const report = await api.getDatasetIntegrity()
+    set({ datasetIntegrity: report })
+    return report
+  },
 
   triggerIncidentLive: async (incident) => {
     const payload: { incident_id?: string; incident_type?: IncidentType } = {}
@@ -561,9 +1136,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     const sent = get().sendWsMessage({ type: 'trigger_incident', ...payload })
     if (!sent) {
       await api.triggerIncident(payload)
-    } else {
-      // Also hit REST so backend guarantees event logging even if ws lags
-      api.triggerIncident(payload).catch(() => {})
     }
   },
 
@@ -581,6 +1153,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       api.getRLConfig(),
       api.getAIStatus(),
       api.getDatasetSummary(),
+      realworldApi.getCapabilities(),
+      realworldApi.listScenes(),
     ])
     const patch: Partial<DroneLabState> = { backendError: null }
     if (results[0].status === 'fulfilled') patch.health = results[0].value
@@ -588,14 +1162,43 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     if (results[2].status === 'fulfilled') patch.catalog = results[2].value
     if (results[3].status === 'fulfilled' && results[3].value) patch.env = results[3].value
     if (results[4].status === 'fulfilled') patch.presets = results[4].value
-    if (results[5].status === 'fulfilled' && results[5].value) patch.rlConfig = results[5].value
+    if (results[5].status === 'fulfilled' && results[5].value) {
+      const rawCfg = results[5].value
+      patch.rlConfig = {
+        ...DEFAULT_RL_CONFIG,
+        ...rawCfg,
+        domain_randomization: {
+          ...DEFAULT_DOMAIN_RANDOMIZATION,
+          ...(rawCfg.domain_randomization ?? {}),
+        },
+      }
+    }
     if (results[6].status === 'fulfilled' && results[6].value) patch.aiStatus = results[6].value
     if (results[7].status === 'fulfilled' && results[7].value) patch.datasetSummary = results[7].value
+    if (results[8].status === 'fulfilled' && results[8].value) patch.geoCapabilities = results[8].value
+    if (results[9].status === 'fulfilled' && results[9].value) patch.recentRealWorldScenes = results[9].value
 
     const allFailed = results.slice(0, 4).every((r) => r.status === 'rejected')
-    if (allFailed) {
+    if (allFailed && !isFixtureModeEnabled()) {
       patch.backendError = 'Backend server unreachable on :8420 — showing local defaults.'
     }
     set(patch)
+
+    // Auto-load ?rwfixture=1 demo scene on app boot for offline testing
+    if (isFixtureModeEnabled()) {
+      try {
+        await get().loadRealWorldScene(FIXTURE_SCENE_ID)
+        set({ activeStage: 'world' })
+      } catch {
+        // ignore
+      }
+      return
+    }
+
+    // If backend active environment is already a real-world scene, hydrate its 3D data
+    const activeEnv = patch.env ?? get().env
+    if (activeEnv.source === 'real_world_map' && activeEnv.real_world_scene_id) {
+      get().loadRealWorldScene(activeEnv.real_world_scene_id).catch(() => {})
+    }
   },
 }))

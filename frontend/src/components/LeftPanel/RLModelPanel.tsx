@@ -17,15 +17,20 @@ import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { toast } from '@/components/liquid-glass/glass-toast'
 import { api } from '@/lib/api'
 import { formatNum, triggerFileDownload } from '@/lib/utils'
-import { useDroneLabStore } from '@/store/useDroneLabStore'
+import { DEFAULT_DOMAIN_RANDOMIZATION, useDroneLabStore } from '@/store/useDroneLabStore'
 import type {
   DatasetFormat,
+  DomainRandomizationConfig,
   HFDownloadJob,
   HFModelItem,
+  JobStatusResponse,
+  Local1BExperimentReport,
   LocalModelItem,
+  PolicyEvalResponse,
   PolicyType,
   PrecisionType,
   RLAlgorithm,
+  RLTaskType,
   SSHConfig,
 } from '@/types/dronelab'
 
@@ -57,14 +62,62 @@ const PRECISION_OPTIONS = [
   { value: 'int8', label: 'INT8' },
 ]
 
+const TASK_OPTIONS: { value: RLTaskType; label: string }[] = [
+  { value: 'obstacle_avoidance', label: 'Obstacle Avoidance' },
+  { value: 'flight_control', label: 'Local Flight / Motor Control' },
+  { value: 'incident_recovery', label: 'Incident Recovery' },
+  { value: 'waypoint_nav', label: 'Waypoint Navigation' },
+]
+
+const MODEL_1B_PRESETS = [
+  'Qwen/Qwen2.5-1.5B-Instruct',
+  'Qwen/Qwen3-1.7B',
+  'HuggingFaceTB/SmolLM2-1.7B-Instruct',
+  'Qwen/Qwen3-0.6B',
+]
+
+function formatParams(n: number | undefined): string {
+  if (!n || !Number.isFinite(n)) return '—'
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
+  return String(n)
+}
+
 export function RLModelPanel() {
   const rlConfig = useDroneLabStore((s) => s.rlConfig)
   const setRLConfig = useDroneLabStore((s) => s.setRLConfig)
   const saveRLConfig = useDroneLabStore((s) => s.saveRLConfig)
   const health = useDroneLabStore((s) => s.health)
+  const activeRLJob = useDroneLabStore((s) => s.activeRLJob)
+  const setActiveRLJob = useDroneLabStore((s) => s.setActiveRLJob)
+  const evalPolicy = useDroneLabStore((s) => s.evalPolicy)
+  const setEvalPolicy = useDroneLabStore((s) => s.setEvalPolicy)
+  const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
+  const refreshDatasetSummary = useDroneLabStore((s) => s.refreshDatasetSummary)
+  const checkDatasetIntegrity = useDroneLabStore((s) => s.checkDatasetIntegrity)
 
-  const [subTab, setSubTab] = useState<'rl' | 'models' | 'reward' | 'ssh'>('rl')
+  const [subTab, setSubTab] = useState<'rl' | 'parallel' | 'models' | 'reward' | 'ssh'>('rl')
   const [saving, setSaving] = useState(false)
+
+  // Headless parallel RL, collection, evaluation & 1B experiment state
+  const [totalTrainSteps, setTotalTrainSteps] = useState(8192)
+  const [evalEpisodes, setEvalEpisodes] = useState(5)
+  const [headlessPrecision, setHeadlessPrecision] = useState<PrecisionType>('fp32')
+  const [stepsPerEnv, setStepsPerEnv] = useState(250)
+  const [collectSeed, setCollectSeed] = useState(42)
+  const [clearBeforeCollect, setClearBeforeCollect] = useState(false)
+  const [artifactPath, setArtifactPath] = useState('')
+  const [evalResult, setEvalResult] = useState<PolicyEvalResponse | null>(null)
+  const [evalBusy, setEvalBusy] = useState(false)
+  const [loadBusy, setLoadBusy] = useState(false)
+  const [trainResult, setTrainResult] = useState<Record<string, unknown> | null>(null)
+  const [collectResult, setCollectResult] = useState<Record<string, unknown> | null>(null)
+  const [exp1BResult, setExp1BResult] = useState<Local1BExperimentReport | null>(null)
+  const [exp1BModelId, setExp1BModelId] = useState('Qwen/Qwen2.5-1.5B-Instruct')
+  const [exp1BPresetId, setExp1BPresetId] = useState('urban_corridor')
+  const [exp1BMaxSteps, setExp1BMaxSteps] = useState(120)
+  const [exp1BStride, setExp1BStride] = useState(10)
+  const [exp1BBcDistill, setExp1BBcDistill] = useState(true)
 
   // Local models
   const [modelsDir, setModelsDir] = useState('~/DroneLab_Workspace/models')
@@ -111,8 +164,58 @@ export function RLModelPanel() {
   }
 
   useEffect(() => {
-    if (subTab === 'models') loadLocalModels()
+    if (subTab === 'models' || subTab === 'parallel' || subTab === 'rl') loadLocalModels()
   }, [subTab])
+
+  // Poll active headless train / parallel collect / 1B experiment job
+  useEffect(() => {
+    if (
+      !activeRLJob ||
+      activeRLJob.status === 'completed' ||
+      activeRLJob.status === 'failed'
+    ) {
+      return
+    }
+    const jobId = activeRLJob.job_id
+    const timer = window.setInterval(async () => {
+      try {
+        const next: JobStatusResponse = await api.getRLJobStatus(jobId)
+        setActiveRLJob(next)
+        if (next.status === 'completed') {
+          const res = (next.result ?? {}) as Record<string, unknown>
+          if (next.kind === 'headless_train') {
+            setTrainResult(res)
+            const ckpt = typeof res.checkpoint_path === 'string' ? res.checkpoint_path : ''
+            if (ckpt) setArtifactPath(ckpt)
+            toast.success('Headless parallel RL training completed')
+            loadLocalModels()
+          } else if (next.kind === 'parallel_collect') {
+            setCollectResult(res)
+            refreshDatasetSummary()
+            checkDatasetIntegrity().catch(() => {})
+            toast.success('Parallel dataset collection completed', {
+              description: `${res.total_collected ?? 0} transitions @ ${Math.round(Number(res.steps_per_sec ?? 0))} steps/s`,
+            })
+          } else if (next.kind === 'local_1b_experiment') {
+            setExp1BResult(res as unknown as Local1BExperimentReport)
+            refreshDatasetSummary()
+            toast.success('Local ~1B experiment completed', {
+              description: String(res.model_id ?? exp1BModelId),
+            })
+          } else {
+            toast.success('Background RL job completed')
+          }
+        } else if (next.status === 'failed') {
+          toast.error(`${next.kind || 'Job'} failed`, {
+            description: next.error || next.message,
+          })
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 650)
+    return () => window.clearInterval(timer)
+  }, [activeRLJob, setActiveRLJob, refreshDatasetSummary, checkDatasetIntegrity, exp1BModelId])
 
   useEffect(() => {
     if (!dlJob || dlJob.status === 'completed' || dlJob.status === 'failed' || dlJob.status === 'done') {
@@ -134,6 +237,153 @@ export function RLModelPanel() {
     }, 1200)
     return () => window.clearInterval(timer)
   }, [dlJob])
+
+  const drCfg: DomainRandomizationConfig = rlConfig.domain_randomization ?? DEFAULT_DOMAIN_RANDOMIZATION
+  const updateDR = (patch: Partial<DomainRandomizationConfig>) => {
+    setRLConfig({
+      ...rlConfig,
+      domain_randomization: { ...drCfg, ...patch },
+    })
+  }
+
+  const jobRunning = Boolean(
+    activeRLJob && (activeRLJob.status === 'queued' || activeRLJob.status === 'running'),
+  )
+
+  const handleStartHeadlessTrain = async () => {
+    try {
+      const { job_id, status } = await api.startHeadlessTrain({
+        rl_config: rlConfig,
+        total_steps: totalTrainSteps,
+        eval_episodes: evalEpisodes,
+        export_precision: headlessPrecision,
+      })
+      setActiveRLJob({
+        job_id,
+        kind: 'headless_train',
+        status: (status as JobStatusResponse['status']) || 'queued',
+        progress_pct: 0,
+        message: 'Queued headless parallel PPO training...',
+      })
+      toast('Headless parallel training started', {
+        description: `${rlConfig.num_envs ?? 4} envs · ${totalTrainSteps} steps`,
+      })
+    } catch (err) {
+      toast.error('Headless train launch failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  const handleStartParallelCollect = async () => {
+    try {
+      const { job_id, status } = await api.startParallelCollect({
+        num_envs: rlConfig.num_envs ?? 4,
+        steps_per_env: stepsPerEnv,
+        task: rlConfig.task ?? 'obstacle_avoidance',
+        domain_randomization: drCfg,
+        policy_path: artifactPath.trim() || null,
+        seed: collectSeed,
+        export_format: null,
+        clear_existing: clearBeforeCollect,
+      })
+      setActiveRLJob({
+        job_id,
+        kind: 'parallel_collect',
+        status: (status as JobStatusResponse['status']) || 'queued',
+        progress_pct: 0,
+        message: 'Queued parallel data collection...',
+      })
+      toast('Parallel data collection started', {
+        description: `${rlConfig.num_envs ?? 4} envs × ${stepsPerEnv} steps`,
+      })
+    } catch (err) {
+      toast.error('Parallel collection failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  const handleEvaluatePolicy = async (targetPath?: string) => {
+    setEvalBusy(true)
+    try {
+      const p = (targetPath ?? artifactPath).trim() || null
+      const res = await api.evaluatePolicy({
+        artifact_path: p,
+        num_episodes: evalEpisodes,
+        seed: rlConfig.seed ?? 100,
+        deterministic: true,
+      })
+      setEvalResult(res)
+      toast.success('Policy evaluation complete', {
+        description: `Return ${res.mean_return.toFixed(1)} · Success ${(res.success_rate * 100).toFixed(0)}%`,
+      })
+    } catch (err) {
+      toast.error('Policy evaluation failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setEvalBusy(false)
+    }
+  }
+
+  const handleLoadPolicyIn3D = async (targetPath?: string) => {
+    const p = (targetPath ?? artifactPath).trim()
+    if (!p) {
+      toast.error('Select or enter a policy artifact path first')
+      return
+    }
+    setLoadBusy(true)
+    try {
+      const res = await api.loadPolicyForEval({
+        artifact_path: p,
+        start_eval_preview: true,
+      })
+      setArtifactPath(res.artifact_path)
+      setEvalPolicy({
+        active: res.eval_policy_active,
+        artifact_path: res.artifact_path,
+        policy_type: res.policy_type,
+        obs_dim: res.obs_dim,
+        action_dim: res.action_dim,
+      })
+      setActiveStage('train')
+      toast.success('Loaded policy in live 3D preview', {
+        description: `${res.policy_type} (${res.obs_dim}→${res.action_dim})`,
+      })
+    } catch (err) {
+      toast.error('Load policy failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setLoadBusy(false)
+    }
+  }
+
+  const handleStartLocal1B = async () => {
+    try {
+      const { job_id, status } = await api.startLocal1BExperiment({
+        model_id: exp1BModelId.trim() || 'Qwen/Qwen2.5-1.5B-Instruct',
+        preset_id: exp1BPresetId.trim() || 'urban_corridor',
+        max_steps: exp1BMaxSteps,
+        decision_stride: exp1BStride,
+        run_bc_distill: exp1BBcDistill,
+        seed: rlConfig.seed ?? 42,
+      })
+      setActiveRLJob({
+        job_id,
+        kind: 'local_1b_experiment',
+        status: (status as JobStatusResponse['status']) || 'queued',
+        progress_pct: 0,
+        message: `Running ${exp1BModelId} closed-loop sim...`,
+      })
+      toast('Local ~1B experiment started', { description: exp1BModelId })
+    } catch (err) {
+      toast.error('Local ~1B launch failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
 
   const commitRL = async () => {
     setSaving(true)
@@ -276,10 +526,11 @@ export function RLModelPanel() {
       </div>
 
       {/* Sub-navigation */}
-      <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+      <div className="grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
         {(
           [
             ['rl', 'Algo'],
+            ['parallel', 'Parallel'],
             ['models', 'Models'],
             ['reward', 'Reward'],
             ['ssh', 'SSH'],
@@ -289,7 +540,7 @@ export function RLModelPanel() {
             key={id}
             type="button"
             onClick={() => setSubTab(id)}
-            className={`h-7 cursor-pointer rounded-lg text-[12px] font-medium transition-colors ${
+            className={`h-7 cursor-pointer rounded-lg px-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
               subTab === id
                 ? 'bg-[#3291ff] text-white'
                 : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
@@ -321,6 +572,42 @@ export function RLModelPanel() {
             }}
             options={POLICY_OPTIONS}
           />
+          <GlassSelect
+            label="Autonomy Task Profile"
+            className="w-full"
+            value={rlConfig.task ?? 'obstacle_avoidance'}
+            onValueChange={(val) => {
+              if (val) setRLConfig({ ...rlConfig, task: val as RLTaskType })
+            }}
+            options={TASK_OPTIONS}
+          />
+
+          <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">
+            <RangeSlider
+              label={`Parallel Environments (N = ${rlConfig.num_envs ?? 4})`}
+              size="sm"
+              min={1}
+              max={16}
+              step={1}
+              value={rlConfig.num_envs ?? 4}
+              onChange={(v) => setRLConfig({ ...rlConfig, num_envs: Math.round(v) })}
+            />
+            <label className="flex flex-col gap-1 text-[10px] text-neutral-400">
+              Resume Checkpoint (optional)
+              <input
+                type="text"
+                value={rlConfig.resume_checkpoint ?? ''}
+                onChange={(e) =>
+                  setRLConfig({
+                    ...rlConfig,
+                    resume_checkpoint: e.target.value.trim() ? e.target.value : null,
+                  })
+                }
+                placeholder="/path/to/checkpoint.pt or .safetensors"
+                className="studio-input h-8 font-mono text-[10px]"
+              />
+            </label>
+          </div>
 
           <div className="studio-section flex flex-col gap-3 rounded-xl p-3">
             <div className="text-[11px] font-semibold tracking-wider text-neutral-400 uppercase">
@@ -471,6 +758,575 @@ export function RLModelPanel() {
         </div>
       )}
 
+      {/* SUBTAB: HEADLESS PARALLEL RL, DATA COLLECTION, EVAL & LOCAL ~1B */}
+      {subTab === 'parallel' && (
+        <div className="flex flex-col gap-3">
+          {/* Active Background Job Progress Card */}
+          {activeRLJob && (
+            <div
+              className={`rounded-xl border p-3 text-[11px] ${
+                activeRLJob.status === 'failed'
+                  ? 'border-rose-500/40 bg-rose-950/35'
+                  : activeRLJob.status === 'completed'
+                    ? 'border-emerald-500/40 bg-emerald-950/30'
+                    : 'border-cyan-500/40 bg-cyan-950/30'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-semibold text-white uppercase">
+                  {activeRLJob.kind.replace(/_/g, ' ')}
+                </span>
+                <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-cyan-200 uppercase">
+                  {activeRLJob.status} · {Math.round(activeRLJob.progress_pct ?? 0)}%
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-black/50">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
+                  style={{ width: `${Math.max(4, Math.min(100, activeRLJob.progress_pct ?? 0))}%` }}
+                />
+              </div>
+              <div className="mt-1.5 text-[10px] text-neutral-300">{activeRLJob.message}</div>
+              {activeRLJob.error && (
+                <div className="mt-1 font-mono text-[10px] text-rose-300">{activeRLJob.error}</div>
+              )}
+            </div>
+          )}
+
+          {/* Task, Parallelism & Domain Randomization */}
+          <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">
+            <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+              Headless Vectorized Rollout (Fixed dt = 1/30s)
+            </div>
+            <GlassSelect
+              label="Task Profile"
+              className="w-full"
+              value={rlConfig.task ?? 'obstacle_avoidance'}
+              onValueChange={(val) => {
+                if (val) setRLConfig({ ...rlConfig, task: val as RLTaskType })
+              }}
+              options={TASK_OPTIONS}
+            />
+            <RangeSlider
+              label={`Parallel Envs (N = ${rlConfig.num_envs ?? 4})`}
+              size="sm"
+              min={1}
+              max={16}
+              step={1}
+              value={rlConfig.num_envs ?? 4}
+              onChange={(v) => setRLConfig({ ...rlConfig, num_envs: Math.round(v) })}
+            />
+
+            <div className="border-t border-white/10 pt-2">
+              <Switch
+                size="sm"
+                label="Domain Randomization"
+                description="Wind, mass, battery sag, spawn & obstacle jitter"
+                checked={drCfg.enabled}
+                onChange={(checked) => updateDR({ enabled: checked })}
+              />
+            </div>
+
+            {drCfg.enabled && (
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/8 bg-black/30 p-2">
+                <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                  Wind Range (m/s)
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={drCfg.wind_range_mps[0]}
+                      onChange={(e) =>
+                        updateDR({ wind_range_mps: [Number(e.target.value) || 0, drCfg.wind_range_mps[1]] })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={drCfg.wind_range_mps[1]}
+                      onChange={(e) =>
+                        updateDR({ wind_range_mps: [drCfg.wind_range_mps[0], Number(e.target.value) || 0] })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                  </div>
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                  Mass Scale
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      step="0.05"
+                      value={drCfg.mass_scale_range[0]}
+                      onChange={(e) =>
+                        updateDR({
+                          mass_scale_range: [Number(e.target.value) || 0.85, drCfg.mass_scale_range[1]],
+                        })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                    <input
+                      type="number"
+                      step="0.05"
+                      value={drCfg.mass_scale_range[1]}
+                      onChange={(e) =>
+                        updateDR({
+                          mass_scale_range: [drCfg.mass_scale_range[0], Number(e.target.value) || 1.15],
+                        })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                  </div>
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                  Battery Sag Scale
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={drCfg.battery_sag_scale_range[0]}
+                      onChange={(e) =>
+                        updateDR({
+                          battery_sag_scale_range: [
+                            Number(e.target.value) || 0.8,
+                            drCfg.battery_sag_scale_range[1],
+                          ],
+                        })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={drCfg.battery_sag_scale_range[1]}
+                      onChange={(e) =>
+                        updateDR({
+                          battery_sag_scale_range: [
+                            drCfg.battery_sag_scale_range[0],
+                            Number(e.target.value) || 1.4,
+                          ],
+                        })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                  </div>
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                  Initial SoC
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0.1}
+                      max={1}
+                      value={drCfg.initial_soc_range[0]}
+                      onChange={(e) =>
+                        updateDR({
+                          initial_soc_range: [
+                            Number(e.target.value) || 0.65,
+                            drCfg.initial_soc_range[1],
+                          ],
+                        })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0.1}
+                      max={1}
+                      value={drCfg.initial_soc_range[1]}
+                      onChange={(e) =>
+                        updateDR({
+                          initial_soc_range: [
+                            drCfg.initial_soc_range[0],
+                            Number(e.target.value) || 1.0,
+                          ],
+                        })
+                      }
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                  </div>
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                  Spawn Jitter (m)
+                  <input
+                    type="number"
+                    step="0.25"
+                    min={0}
+                    value={drCfg.spawn_jitter_m}
+                    onChange={(e) => updateDR({ spawn_jitter_m: Number(e.target.value) || 0 })}
+                    className="studio-input h-7 px-1.5 text-[10px]"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                  Obstacle Jitter / +Extra
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      value={drCfg.obstacle_jitter_m}
+                      onChange={(e) => updateDR({ obstacle_jitter_m: Number(e.target.value) || 0 })}
+                      className="studio-input h-7 w-full px-1.5 text-[10px]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={20}
+                      value={drCfg.extra_obstacles}
+                      onChange={(e) => updateDR({ extra_obstacles: Number(e.target.value) || 0 })}
+                      className="studio-input h-7 w-14 px-1.5 text-[10px]"
+                    />
+                  </div>
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* Headless Parallel RL Training */}
+          <div className="studio-section flex flex-col gap-2 rounded-xl p-3">
+            <div className="text-[11px] font-semibold tracking-wider text-emerald-300 uppercase">
+              Headless Parallel PPO Training
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Total Steps
+                <input
+                  type="number"
+                  step={512}
+                  min={256}
+                  value={totalTrainSteps}
+                  onChange={(e) => setTotalTrainSteps(Number(e.target.value) || 8192)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Eval Eps
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={evalEpisodes}
+                  onChange={(e) => setEvalEpisodes(Number(e.target.value) || 5)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Export
+                <select
+                  value={headlessPrecision}
+                  onChange={(e) => setHeadlessPrecision(e.target.value as PrecisionType)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                >
+                  <option value="fp32">FP32</option>
+                  <option value="fp16">FP16</option>
+                  <option value="int8">INT8</option>
+                </select>
+              </label>
+            </div>
+            <GlassButton
+              size="md"
+              material="tinted"
+              disabled={jobRunning}
+              onClick={handleStartHeadlessTrain}
+              className="w-full bg-[#047857] text-white"
+            >
+              Run Headless Parallel Train
+            </GlassButton>
+
+            {trainResult && (
+              <div className="rounded-lg border border-emerald-500/30 bg-black/45 p-2 font-mono text-[10px]">
+                <div className="flex justify-between text-emerald-300">
+                  <span>Δ Reward</span>
+                  <span>
+                    {Number(trainResult.delta_reward ?? 0) >= 0 ? '+' : ''}
+                    {formatNum(Number(trainResult.delta_reward ?? 0), 2)}
+                  </span>
+                </div>
+                {Boolean(trainResult.baseline_metrics && trainResult.trained_metrics) && (
+                  <div className="mt-1 grid grid-cols-2 gap-1 text-[9px] text-neutral-300">
+                    <div>
+                      Base Ret:{' '}
+                      {formatNum(
+                        Number((trainResult.baseline_metrics as Record<string, unknown>).mean_return ?? 0),
+                        1,
+                      )}
+                    </div>
+                    <div>
+                      Trained:{' '}
+                      {formatNum(
+                        Number((trainResult.trained_metrics as Record<string, unknown>).mean_return ?? 0),
+                        1,
+                      )}
+                    </div>
+                    <div>
+                      Base Coll:{' '}
+                      {Math.round(
+                        Number((trainResult.baseline_metrics as Record<string, unknown>).collision_rate ?? 0) *
+                          100,
+                      )}
+                      %
+                    </div>
+                    <div>
+                      Trained Coll:{' '}
+                      {Math.round(
+                        Number((trainResult.trained_metrics as Record<string, unknown>).collision_rate ?? 0) *
+                          100,
+                      )}
+                      %
+                    </div>
+                  </div>
+                )}
+                <div className="mt-1 flex justify-between text-[9px] text-neutral-400">
+                  <span>Throughput</span>
+                  <span>{Math.round(Number(trainResult.steps_per_sec ?? 0))} steps/s</span>
+                </div>
+                {typeof trainResult.checkpoint_path === 'string' && (
+                  <div className="mt-1 truncate text-[9px] text-cyan-300" title={trainResult.checkpoint_path}>
+                    Ckpt: {trainResult.checkpoint_path}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Parallel Dataset Collection */}
+          <div className="studio-section flex flex-col gap-2 rounded-xl p-3">
+            <div className="text-[11px] font-semibold tracking-wider text-sky-300 uppercase">
+              Parallel Data Collection
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Steps / Env
+                <input
+                  type="number"
+                  min={20}
+                  step={50}
+                  value={stepsPerEnv}
+                  onChange={(e) => setStepsPerEnv(Number(e.target.value) || 250)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Seed
+                <input
+                  type="number"
+                  value={collectSeed}
+                  onChange={(e) => setCollectSeed(Number(e.target.value) || 42)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+            </div>
+            <Switch
+              size="sm"
+              label="Clear Existing Dataset First"
+              checked={clearBeforeCollect}
+              onChange={setClearBeforeCollect}
+            />
+            <GlassButton
+              size="md"
+              material="tinted"
+              disabled={jobRunning}
+              onClick={handleStartParallelCollect}
+              className="w-full bg-[#0891b2] text-white"
+            >
+              Collect Parallel Dataset
+            </GlassButton>
+
+            {collectResult && (
+              <div className="rounded-lg border border-sky-500/30 bg-black/45 p-2 font-mono text-[10px]">
+                <div className="flex justify-between text-sky-200">
+                  <span>Collected</span>
+                  <span>{String(collectResult.total_collected ?? 0)} rows</span>
+                </div>
+                <div className="mt-0.5 flex justify-between text-neutral-300">
+                  <span>Throughput</span>
+                  <span>{Math.round(Number(collectResult.steps_per_sec ?? 0))} steps/s</span>
+                </div>
+                {Boolean(collectResult.integrity) && (
+                  <div className="mt-0.5 flex justify-between">
+                    <span className="text-neutral-400">Integrity</span>
+                    <span
+                      className={
+                        (collectResult.integrity as Record<string, unknown>).valid
+                          ? 'text-emerald-400'
+                          : 'text-rose-400'
+                      }
+                    >
+                      {(collectResult.integrity as Record<string, unknown>).valid ? 'VALID' : 'ERRORS'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Policy Evaluation & Live 3D Preview */}
+          <div className="studio-section flex flex-col gap-2 rounded-xl p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold tracking-wider text-neutral-300 uppercase">
+                Policy Eval &amp; 3D Preview
+              </span>
+              {evalPolicy.active && (
+                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[9px] text-emerald-300">
+                  ACTIVE IN 3D
+                </span>
+              )}
+            </div>
+            <input
+              type="text"
+              value={artifactPath}
+              onChange={(e) => setArtifactPath(e.target.value)}
+              placeholder="Artifact path (.pt / .safetensors / blank for current)"
+              className="studio-input h-8 font-mono text-[10px]"
+            />
+            {localModels.length > 0 && (
+              <select
+                value={artifactPath}
+                onChange={(e) => setArtifactPath(e.target.value)}
+                className="studio-input h-7 text-[10px]"
+              >
+                <option value="">Pick local artifact…</option>
+                {localModels.map((m) => (
+                  <option key={m.path} value={m.path}>
+                    {m.name} ({m.format || 'model'})
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="grid grid-cols-2 gap-1.5">
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={evalBusy}
+                onClick={() => handleEvaluatePolicy()}
+                className="bg-[#1e2636] text-white"
+              >
+                {evalBusy ? 'Evaluating…' : 'Evaluate Policy'}
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={loadBusy || !artifactPath.trim()}
+                onClick={() => handleLoadPolicyIn3D()}
+                className="bg-[#3291ff] text-white"
+              >
+                {loadBusy ? 'Loading…' : 'Load in 3D'}
+              </GlassButton>
+            </div>
+            {evalResult && (
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-black/45 p-2 font-mono text-[10px] text-neutral-200">
+                <div>Return: {formatNum(evalResult.mean_return, 2)}</div>
+                <div>Success: {Math.round(evalResult.success_rate * 100)}%</div>
+                <div>Collision: {Math.round(evalResult.collision_rate * 100)}%</div>
+                <div>Min LiDAR: {formatNum(evalResult.mean_min_lidar_m, 2)}m</div>
+              </div>
+            )}
+          </div>
+
+          {/* Local ~1B Open-Source Model Experiment */}
+          <div className="studio-section flex flex-col gap-2 rounded-xl border border-amber-500/25 p-3">
+            <div className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
+              Local ~1B Model Experiment
+            </div>
+            <input
+              type="text"
+              value={exp1BModelId}
+              onChange={(e) => setExp1BModelId(e.target.value)}
+              placeholder="Qwen/Qwen2.5-1.5B-Instruct"
+              className="studio-input h-8 font-mono text-[10px]"
+            />
+            <div className="flex flex-wrap gap-1">
+              {MODEL_1B_PRESETS.map((mid) => (
+                <button
+                  key={mid}
+                  type="button"
+                  onClick={() => setExp1BModelId(mid)}
+                  className={`cursor-pointer rounded-full border px-2 py-0.5 font-mono text-[9px] transition ${
+                    exp1BModelId === mid
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                      : 'border-white/10 bg-white/[0.03] text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {mid.split('/')[1]}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Preset
+                <input
+                  type="text"
+                  value={exp1BPresetId}
+                  onChange={(e) => setExp1BPresetId(e.target.value)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Steps
+                <input
+                  type="number"
+                  min={10}
+                  value={exp1BMaxSteps}
+                  onChange={(e) => setExp1BMaxSteps(Number(e.target.value) || 120)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Stride
+                <input
+                  type="number"
+                  min={1}
+                  value={exp1BStride}
+                  onChange={(e) => setExp1BStride(Number(e.target.value) || 10)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+            </div>
+            <Switch
+              size="sm"
+              label="Run 1-Epoch BC Distillation"
+              checked={exp1BBcDistill}
+              onChange={setExp1BBcDistill}
+            />
+            <GlassButton
+              size="md"
+              material="tinted"
+              disabled={jobRunning}
+              onClick={handleStartLocal1B}
+              className="w-full bg-amber-600 text-white"
+            >
+              Run Local ~1B Experiment
+            </GlassButton>
+
+            {exp1BResult && (
+              <div className="rounded-lg border border-amber-500/30 bg-black/50 p-2 font-mono text-[10px] text-neutral-200">
+                <div className="truncate font-semibold text-amber-200">{exp1BResult.model_id}</div>
+                <div className="mt-1 grid grid-cols-2 gap-1 text-[9px]">
+                  <div>Params: {formatParams(exp1BResult.param_count)}</div>
+                  <div>
+                    Dev: {exp1BResult.device} ({exp1BResult.dtype})
+                  </div>
+                  <div>Latency: {formatNum(exp1BResult.mean_latency_ms, 1)} ms</div>
+                  <div>RSS Peak: {formatNum(exp1BResult.rss_peak_mb, 0)} MB</div>
+                  <div>MPS Mem: {formatNum(exp1BResult.mps_allocated_mb, 0)} MB</div>
+                  <div>JSON Valid: {Math.round((exp1BResult.valid_json_rate ?? 0) * 100)}%</div>
+                  <div>Reward: {formatNum(exp1BResult.total_reward, 2)}</div>
+                  <div>Collisions: {exp1BResult.collisions}</div>
+                  {exp1BResult.bc_distill_loss !== undefined && exp1BResult.bc_distill_loss !== null && (
+                    <div className="col-span-2 text-emerald-300">
+                      BC Distill Loss: {formatNum(exp1BResult.bc_distill_loss, 4)}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* SUBTAB: LOCAL FOLDER & HUGGING FACE */}
       {subTab === 'models' && (
         <div className="flex flex-col gap-3">
@@ -517,12 +1373,23 @@ export function RLModelPanel() {
                 {localModels.map((m) => (
                   <div
                     key={m.path}
-                    className="flex items-center justify-between text-[11px] text-neutral-300"
+                    className="flex items-center justify-between gap-2 text-[11px] text-neutral-300"
                   >
-                    <span className="truncate">{m.name}</span>
-                    <span className="shrink-0 font-mono text-[10px] text-neutral-500">
-                      {m.format || 'model'}
+                    <span className="min-w-0 truncate" title={m.path}>
+                      {m.name}
                     </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono text-[10px] text-neutral-500">
+                        {m.format || 'model'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleLoadPolicyIn3D(m.path)}
+                        className="cursor-pointer rounded bg-[#3291ff]/25 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200 hover:bg-[#3291ff]/45"
+                      >
+                        Load 3D
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

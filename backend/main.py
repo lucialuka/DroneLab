@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 import uuid
@@ -12,6 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+import numpy as np
 import torch
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,9 +46,19 @@ from backend.gis import (
     get_preset_by_id,
     list_presets,
 )
+from backend.gis.realworld.builder import load_realworld_scene, scene_to_environment_spec
+from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.control_mixer import compute_derived_metrics
 from backend.physics.engine import PhysicsEngine
-from backend.schemas.models import EnvironmentSpec, RobotSpec
+from backend.schemas.models import (
+    BuildingSpec,
+    CourseBuildRequest,
+    EnvironmentSpec,
+    PhysicsParams,
+    RobotSpec,
+    TerrainData,
+    TreeSpec,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("dronelab.main")
@@ -185,10 +197,12 @@ async def lifespan(app: FastAPI):
     async def fallback_loop() -> None:
         step_counter = 0
         last_t = time.perf_counter()
+        accumulator = 0.0
         while not stop_event.is_set():
-            await asyncio.sleep(1.0 / 30.0)
             if not hub.clients:
                 last_t = time.perf_counter()
+                accumulator = 0.0
+                await asyncio.sleep(FIXED_CONTROL_DT)
                 continue
             mgr = app.state.rl_manager
             # Skip stepping here when RL manager is actively running training/preview loop
@@ -196,38 +210,57 @@ async def lifespan(app: FastAPI):
                 try:
                     st = mgr.get_status()
                     if isinstance(st, dict) and st.get("mode") in ("training", "preview"):
+                        last_t = time.perf_counter()
+                        accumulator = 0.0
+                        await asyncio.sleep(FIXED_CONTROL_DT)
                         continue
                 except Exception:
                     pass
-            now = time.perf_counter()
-            dt = max(0.01, min(0.06, now - last_t))
-            last_t = now
-            fps = 1.0 / max(0.001, dt)
 
-            m = hub.manual_state
-            manual_active = bool(m.get("active") or m.get("sticky"))
-            manual_arg = (
-                {
-                    "throttle": float(m.get("throttle", 0.0)),
-                    "pitch": float(m.get("pitch", 0.0)),
-                    "roll": float(m.get("roll", 0.0)),
-                    "yaw": float(m.get("yaw", 0.0)),
-                }
-                if manual_active
-                else None
-            )
-            eng: PhysicsEngine = app.state.physics_engine
-            eng.step([0.0] * eng.action_dim, dt=dt, manual_override=manual_arg)
-            if eng.crashed:
-                eng.reset()
-            step_counter += 1
-            frame = eng.get_frame(
-                mode="preview",
-                control_source="human_override" if manual_active else "idle",
-                step=step_counter,
-                fps=fps,
-            )
-            await hub.broadcast_json(frame)
+            now = time.perf_counter()
+            frame_dt = min(0.1, max(0.0, now - last_t))
+            last_t = now
+            accumulator += frame_dt
+
+            steps = 0
+            while accumulator >= FIXED_CONTROL_DT and steps < 2:
+                m = hub.manual_state
+                manual_active = bool(m.get("active") or m.get("sticky"))
+                manual_arg = (
+                    {
+                        "throttle": float(m.get("throttle", 0.0)),
+                        "pitch": float(m.get("pitch", 0.0)),
+                        "roll": float(m.get("roll", 0.0)),
+                        "yaw": float(m.get("yaw", 0.0)),
+                    }
+                    if manual_active
+                    else None
+                )
+                eng: PhysicsEngine = app.state.physics_engine
+                eng.step(
+                    [0.0] * eng.action_dim,
+                    dt=FIXED_CONTROL_DT,
+                    manual_override=manual_arg,
+                    fixed_step=True,
+                )
+                if eng.crashed:
+                    eng.reset()
+                step_counter += 1
+                steps += 1
+                accumulator -= FIXED_CONTROL_DT
+                fps = min(120.0, 1.0 / max(1e-3, frame_dt))
+                frame = eng.get_frame(
+                    mode="preview",
+                    control_source="human_override" if manual_active else "idle",
+                    step=step_counter,
+                    fps=fps,
+                )
+                await hub.broadcast_json(frame)
+
+            if accumulator > 2.0 * FIXED_CONTROL_DT:
+                accumulator = 0.0
+
+            await asyncio.sleep(max(0.002, FIXED_CONTROL_DT - accumulator))
 
     bg_task = asyncio.create_task(fallback_loop())
     logger.info("DroneLab backend started on %s:%s", BACKEND_HOST, BACKEND_PORT)
@@ -442,10 +475,24 @@ async def set_active_environment(payload: Dict[str, Any]) -> Dict[str, Any]:
         if not found:
             raise HTTPException(status_code=404, detail=f"Unknown preset_id: {payload['preset_id']}")
         env = found
+    elif "real_world_scene_id" in payload and len(payload) <= 2 and payload["real_world_scene_id"]:
+        scene_id = str(payload["real_world_scene_id"])
+        try:
+            scene = load_realworld_scene(scene_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        env = scene_to_environment_spec(scene)
     else:
         env = EnvironmentSpec(**payload)
+    try:
+        app.state.physics_engine.set_environment(env)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     app.state.active_env = env
-    app.state.physics_engine.set_environment(env)
     _sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
     return env.model_dump()
 
@@ -454,14 +501,19 @@ async def set_active_environment(payload: Dict[str, Any]) -> Dict[str, Any]:
 async def fetch_geo_environment(req: FetchGeoRequest) -> Dict[str, Any]:
     if req.north <= req.south or req.east <= req.west:
         raise HTTPException(status_code=400, detail="Invalid bounding box (north > south and east > west required).")
-    env = await fetch_real_world_environment(
-        south=req.south,
-        west=req.west,
-        north=req.north,
-        east=req.east,
-        location_name=req.location_name,
-        zoom=req.zoom,
-    )
+    try:
+        env = await fetch_real_world_environment(
+            south=req.south,
+            west=req.west,
+            north=req.north,
+            east=req.east,
+            location_name=req.location_name,
+            zoom=req.zoom,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Real-world GIS fetch failed (no synthetic fallback): {exc}")
     app.state.active_env = env
     app.state.physics_engine.set_environment(env)
     _sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
@@ -490,6 +542,299 @@ async def upload_environment_3d(file: UploadFile = File(...)) -> Dict[str, Any]:
     app.state.physics_engine.set_environment(updated)
     _sync_rl_env(app.state.rl_manager, updated, app.state.physics_engine)
     return updated.model_dump()
+
+
+def _sample_course_terrain(terrain: TerrainData, x: float, y: float) -> float:
+    g = int(terrain.grid_size)
+    if g < 2 or len(terrain.heights) != g * g:
+        return 0.0
+    size_m = max(10.0, float(terrain.size_m))
+    half = 0.5 * size_m
+    cell = size_m / float(g - 1)
+    u = float(np.clip((x + half) / cell, 0.0, g - 1.0001))
+    v = float(np.clip((y + half) / cell, 0.0, g - 1.0001))
+    c0, r0 = int(math.floor(u)), int(math.floor(v))
+    c1, r1 = min(g - 1, c0 + 1), min(g - 1, r0 + 1)
+    fu, fv = u - c0, v - r0
+    h00 = float(terrain.heights[r0 * g + c0])
+    h10 = float(terrain.heights[r0 * g + c1])
+    h01 = float(terrain.heights[r1 * g + c0])
+    h11 = float(terrain.heights[r1 * g + c1])
+    h0 = h00 * (1.0 - fu) + h10 * fu
+    h1 = h01 * (1.0 - fu) + h11 * fu
+    return float(h0 * (1.0 - fv) + h1 * fv)
+
+
+def _clears_points_2d(
+    points: List[List[float]],
+    bx: float,
+    by: float,
+    sx: float,
+    sy: float,
+    theta: float,
+    min_clearance: float = 3.0,
+) -> bool:
+    hx = max(0.5, sx) * 0.5
+    hy = max(0.5, sy) * 0.5
+    c = math.cos(theta)
+    s = math.sin(theta)
+    for pt in points:
+        dx = float(pt[0]) - bx
+        dy = float(pt[1]) - by
+        xl = dx * c + dy * s
+        yl = -dx * s + dy * c
+        qx = max(abs(xl) - hx, 0.0)
+        qy = max(abs(yl) - hy, 0.0)
+        if math.hypot(qx, qy) < min_clearance:
+            return False
+    return True
+
+
+def _build_procedural_course(req: CourseBuildRequest, current_env: EnvironmentSpec) -> EnvironmentSpec:
+    rng = np.random.default_rng(int(req.seed))
+    area = max(40.0, min(400.0, float(req.area_size_m)))
+    half = 0.5 * area
+    n_obs = max(0, min(100, int(req.num_obstacles)))
+    h_min = max(2.0, float(req.min_height_m))
+    h_max = max(h_min + 1.0, float(req.max_height_m))
+
+    base_env: Optional[EnvironmentSpec] = None
+    if req.preset_id:
+        base_env = get_preset_by_id(req.preset_id)
+        if base_env is None:
+            raise HTTPException(status_code=404, detail=f"Unknown preset_id: {req.preset_id}")
+
+    if base_env is not None:
+        env = base_env.model_copy(deep=True)
+        terrain = env.terrain
+        physics = env.physics
+    elif req.course_type == "custom":
+        env = current_env.model_copy(deep=True)
+        terrain = env.terrain
+        physics = env.physics
+    else:
+        g = 65
+        terrain = TerrainData(
+            grid_size=g,
+            size_m=area,
+            min_height_m=0.0,
+            max_height_m=0.0,
+            heights=[0.0] * (g * g),
+        )
+        physics = PhysicsParams(
+            wind_mps=[1.2, -0.4, 0.0],
+            turbulence_intensity=0.14,
+            ground_material="asphalt",
+        )
+        env = EnvironmentSpec(
+            id=f"course_{req.course_type}_{req.seed}",
+            name=f"Procedural {req.course_type.replace('_', ' ').title()}",
+            source="preset",
+            description=f"Procedural {req.course_type} obstacle course ({n_obs} obstacles, seed={req.seed}).",
+            bounds_m=[area, area, max(60.0, h_max + 25.0)],
+            physics=physics,
+            terrain=terrain,
+            buildings=[],
+            trees=[],
+            water_zones=[],
+            incidents=[],
+            weather="clear",
+        )
+
+    course = req.course_type
+    palette = ["#334155", "#475569", "#3b4252", "#2d3748", "#64748b"]
+
+    if course in ("slalom", "corridor"):
+        span = min(half - 10.0, area * 0.36)
+        spawn = [-span, 0.0, _sample_course_terrain(terrain, -span, 0.0) + 4.5]
+        if course == "slalom":
+            waypoints = [
+                [round(-span, 2), 0.0, round(spawn[2], 2)],
+                [round(-0.45 * span, 2), 5.5, round(_sample_course_terrain(terrain, -0.45 * span, 5.5) + 6.0, 2)],
+                [0.0, -5.5, round(_sample_course_terrain(terrain, 0.0, -5.5) + 6.5, 2)],
+                [round(0.45 * span, 2), 5.5, round(_sample_course_terrain(terrain, 0.45 * span, 5.5) + 6.0, 2)],
+                [round(span, 2), 0.0, round(_sample_course_terrain(terrain, span, 0.0) + 5.5, 2)],
+            ]
+        else:
+            waypoints = [
+                [round(-span, 2), 0.0, round(spawn[2], 2)],
+                [round(-0.33 * span, 2), 1.8, round(_sample_course_terrain(terrain, -0.33 * span, 1.8) + 6.0, 2)],
+                [round(0.33 * span, 2), -1.8, round(_sample_course_terrain(terrain, 0.33 * span, -1.8) + 6.5, 2)],
+                [round(span, 2), 0.0, round(_sample_course_terrain(terrain, span, 0.0) + 5.5, 2)],
+            ]
+    elif course == "urban_canyon":
+        span = min(half - 12.0, area * 0.35)
+        spawn = [-span, -2.0, _sample_course_terrain(terrain, -span, -2.0) + 5.0]
+        waypoints = [
+            [round(-span, 2), -2.0, round(spawn[2], 2)],
+            [round(-0.25 * span, 2), 0.0, round(_sample_course_terrain(terrain, -0.25 * span, 0.0) + 8.0, 2)],
+            [round(0.25 * span, 2), 0.0, round(_sample_course_terrain(terrain, 0.25 * span, 0.0) + 10.0, 2)],
+            [round(span, 2), 2.0, round(_sample_course_terrain(terrain, span, 2.0) + 8.0, 2)],
+        ]
+    else:
+        spawn = list(env.spawn_position[:3]) if course == "custom" and base_env is not None else [0.0, 0.0, _sample_course_terrain(terrain, 0.0, 0.0) + 4.5]
+        if course == "custom" and len(env.waypoints) >= 2:
+            waypoints = [list(wp) for wp in env.waypoints]
+        else:
+            r_wp = min(half - 12.0, area * 0.28)
+            waypoints = [
+                [round(float(spawn[0]), 2), round(float(spawn[1]), 2), round(float(spawn[2]), 2)],
+                [round(r_wp * 0.7, 2), round(r_wp * 0.5, 2), round(_sample_course_terrain(terrain, r_wp * 0.7, r_wp * 0.5) + 7.5, 2)],
+                [round(r_wp, 2), round(-r_wp * 0.6, 2), round(_sample_course_terrain(terrain, r_wp, -r_wp * 0.6) + 8.5, 2)],
+                [round(-r_wp * 0.6, 2), round(-r_wp * 0.5, 2), round(_sample_course_terrain(terrain, -r_wp * 0.6, -r_wp * 0.5) + 7.0, 2)],
+            ]
+
+    protected_pts: List[List[float]] = [spawn] + waypoints
+    buildings: List[BuildingSpec] = list(env.buildings) if (course == "custom" and req.preset_id is not None) else []
+
+    if course == "slalom":
+        xs = np.linspace(-0.75 * min(half - 8.0, area * 0.36), 0.75 * min(half - 8.0, area * 0.36), max(1, n_obs))
+        for i, bx in enumerate(xs):
+            side = 1.0 if i % 2 == 0 else -1.0
+            by = side * float(rng.uniform(2.5, 5.5))
+            sx = float(rng.uniform(2.2, 3.8))
+            sy = float(rng.uniform(2.2, 3.8))
+            sz = float(rng.uniform(h_min, h_max))
+            theta = float(rng.uniform(-0.35, 0.35))
+            if _clears_points_2d(protected_pts, float(bx), by, sx, sy, theta, min_clearance=2.6):
+                bz = _sample_course_terrain(terrain, float(bx), by)
+                buildings.append(
+                    BuildingSpec(
+                        id=f"slalom_{i}",
+                        position=[round(float(bx), 2), round(by, 2), round(bz, 2)],
+                        size=[round(sx, 2), round(sy, 2), round(sz, 2)],
+                        rotation_y=round(theta, 4),
+                        color=palette[i % len(palette)],
+                        kind="pillar",
+                    )
+                )
+    elif course == "corridor":
+        span = min(half - 10.0, area * 0.36)
+        n_walls = max(2, n_obs)
+        for i in range(n_walls):
+            frac = (i // 2) / max(1, (n_walls - 1) // 2)
+            bx = -0.8 * span + frac * (1.6 * span)
+            side = 1.0 if i % 2 == 0 else -1.0
+            by = side * float(rng.uniform(6.5, 11.5))
+            sx = float(rng.uniform(5.0, 9.5))
+            sy = float(rng.uniform(3.0, 5.5))
+            sz = float(rng.uniform(h_min, h_max))
+            theta = float(rng.uniform(-0.15, 0.15))
+            if _clears_points_2d(protected_pts, float(bx), by, sx, sy, theta, min_clearance=2.8):
+                bz = _sample_course_terrain(terrain, float(bx), by)
+                buildings.append(
+                    BuildingSpec(
+                        id=f"corridor_{i}",
+                        position=[round(float(bx), 2), round(by, 2), round(bz, 2)],
+                        size=[round(sx, 2), round(sy, 2), round(sz, 2)],
+                        rotation_y=round(theta, 4),
+                        color=palette[i % len(palette)],
+                        kind="wall",
+                    )
+                )
+    elif course == "urban_canyon":
+        span = min(half - 12.0, area * 0.36)
+        canyon_h_min = max(h_min, 12.0)
+        canyon_h_max = max(canyon_h_min + 4.0, h_max, 28.0)
+        placed = 0
+        for i in range(max(1, n_obs * 3)):
+            if placed >= n_obs:
+                break
+            bx = float(rng.uniform(-span, span))
+            by = float(rng.choice([-1.0, 1.0]) * rng.uniform(9.5, min(half - 8.0, 32.0)))
+            sx = float(rng.uniform(7.0, 14.0))
+            sy = float(rng.uniform(7.0, 14.0))
+            sz = float(rng.uniform(canyon_h_min, canyon_h_max))
+            theta = float(rng.choice([0.0, 0.25, -0.25, math.pi * 0.5]))
+            if _clears_points_2d(protected_pts, bx, by, sx, sy, theta, min_clearance=3.2):
+                bz = _sample_course_terrain(terrain, bx, by)
+                buildings.append(
+                    BuildingSpec(
+                        id=f"canyon_{placed}",
+                        position=[round(bx, 2), round(by, 2), round(bz, 2)],
+                        size=[round(sx, 2), round(sy, 2), round(sz, 2)],
+                        rotation_y=round(theta, 4),
+                        color=palette[placed % len(palette)],
+                        kind="skyscraper",
+                    )
+                )
+                placed += 1
+    else:
+        lim = max(12.0, half - 10.0)
+        placed = 0
+        for _ in range(max(1, n_obs * 8)):
+            if placed >= n_obs:
+                break
+            bx = float(rng.uniform(-lim * 0.85, lim * 0.85))
+            by = float(rng.uniform(-lim * 0.85, lim * 0.85))
+            sx = float(rng.uniform(2.2, 5.2))
+            sy = float(rng.uniform(2.2, 5.2))
+            sz = float(rng.uniform(h_min, h_max))
+            theta = float(rng.uniform(-math.pi, math.pi))
+            if _clears_points_2d(protected_pts, bx, by, sx, sy, theta, min_clearance=3.0):
+                bz = _sample_course_terrain(terrain, bx, by)
+                buildings.append(
+                    BuildingSpec(
+                        id=f"pillar_{placed}",
+                        position=[round(bx, 2), round(by, 2), round(bz, 2)],
+                        size=[round(sx, 2), round(sy, 2), round(sz, 2)],
+                        rotation_y=round(theta, 4),
+                        color=palette[placed % len(palette)],
+                        kind="pillar",
+                    )
+                )
+                placed += 1
+
+    trees: List[TreeSpec] = list(env.trees) if (course == "custom" and req.preset_id is not None) else []
+    if req.include_trees:
+        n_trees = max(4, n_obs // 2)
+        lim = max(12.0, half - 8.0)
+        t_placed = 0
+        for _ in range(n_trees * 6):
+            if t_placed >= n_trees:
+                break
+            tx = float(rng.uniform(-lim * 0.85, lim * 0.85))
+            ty = float(rng.uniform(-lim * 0.85, lim * 0.85))
+            tr_rad = float(rng.uniform(1.6, 3.0))
+            if all(math.hypot(tx - pt[0], ty - pt[1]) >= tr_rad + 3.0 for pt in protected_pts):
+                tz = _sample_course_terrain(terrain, tx, ty)
+                kind = "pine" if t_placed % 2 == 0 else "oak"
+                trees.append(
+                    TreeSpec(
+                        id=f"course_tree_{t_placed}",
+                        position=[round(tx, 2), round(ty, 2), round(tz, 2)],
+                        height_m=round(float(rng.uniform(6.0, 14.0)), 2),
+                        radius_m=round(tr_rad, 2),
+                        trunk_radius_m=0.35,
+                        kind=kind,
+                    )
+                )
+                t_placed += 1
+
+    env = env.model_copy(
+        update={
+            "id": f"course_{course}_{req.seed}",
+            "name": f"Procedural {course.replace('_', ' ').title()}",
+            "source": "preset",
+            "description": f"Procedural {course} course ({len(buildings)} obstacles, seed={req.seed}).",
+            "bounds_m": [area, area, max(60.0, h_max + 25.0)],
+            "buildings": buildings,
+            "trees": trees,
+            "spawn_position": [round(float(v), 3) for v in spawn],
+            "waypoints": waypoints if req.add_waypoints else env.waypoints,
+        }
+    )
+    return env
+
+
+@app.post("/api/environments/build-course")
+async def build_environment_course(req: CourseBuildRequest) -> Dict[str, Any]:
+    current_env: EnvironmentSpec = app.state.active_env
+    env = _build_procedural_course(req, current_env)
+    app.state.active_env = env
+    app.state.physics_engine.set_environment(env)
+    _sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
+    return env.model_dump()
 
 
 @app.post("/api/environments/incidents/trigger")
@@ -594,3 +939,11 @@ try:
     logger.info("Mounted rl_router (/api/rl/*, /api/models/*, /api/ssh/*, /api/dataset/*)")
 except Exception as exc:
     logger.warning("rl_router not mounted yet: %s", exc)
+
+try:
+    from backend.gis.realworld.router import realworld_router
+
+    app.include_router(realworld_router)
+    logger.info("Mounted realworld_router (/api/geo/*, /api/environments/realworld/*)")
+except Exception as exc:
+    logger.warning("realworld_router not mounted yet: %s", exc)

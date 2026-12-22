@@ -1,813 +1,1330 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { GlassButton } from '@/components/liquid-glass'
-import { api } from '@/lib/api'
-import { useDroneLabStore } from '@/store/useDroneLabStore'
-import type { GeoBBox } from '@/types/dronelab'
+import Globe, { type GlobeInstance } from 'globe.gl'
+import * as maplibregl from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
 
-interface PresetLocation {
-  id: string
-  name: string
-  subtitle: string
-  lat: number
-  lon: number
-  zoom: number
-  spanDeg: number
+if (typeof maplibregl.setWorkerUrl === 'function') {
+  maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs')
 }
+import {
+  TerraDraw,
+  TerraDrawRectangleMode,
+  TerraDrawSelectMode,
+  type GeoJSONStoreFeatures,
+} from 'terra-draw'
+import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter'
+import { GlassButton } from '@/components/liquid-glass'
+import { toast } from '@/components/liquid-glass/glass-toast'
+import { realworldApi } from '@/lib/realworldApi'
+import { FEATURED_PLACES } from '@/realworld/featuredPlaces'
+import { bboxDimensionsM, bboxFromCenterAndMeters } from '@/realworld/geo'
+import { useDroneLabStore } from '@/store/useDroneLabStore'
+import type {
+  FeaturedPlace,
+  GeoSearchResult,
+  RealWorldBBox,
+  RealWorldJobStage,
+} from '@/types/realworld'
 
-const PRESET_LOCATIONS: PresetLocation[] = [
-  { id: 'sf', name: 'San Francisco', subtitle: 'Downtown & Bay', lat: 37.7749, lon: -122.4194, zoom: 15, spanDeg: 0.008 },
-  { id: 'alps', name: 'Swiss Alps', subtitle: 'Lauterbrunnen Valley', lat: 46.5422, lon: 7.9821, zoom: 13, spanDeg: 0.022 },
-  { id: 'tokyo', name: 'Tokyo', subtitle: 'Shinjuku Corridor', lat: 35.6895, lon: 139.6917, zoom: 15, spanDeg: 0.008 },
-  { id: 'shenzhen', name: 'Shenzhen', subtitle: 'Nanshan Tech Bay', lat: 22.5431, lon: 113.9501, zoom: 15, spanDeg: 0.009 },
-  { id: 'canyon', name: 'Grand Canyon', subtitle: 'South Rim Gorge', lat: 36.1069, lon: -112.1129, zoom: 13, spanDeg: 0.025 },
-  { id: 'harbor', name: 'Coastal Harbor', subtitle: 'Elliott Bay Seattle', lat: 47.6062, lon: -122.3321, zoom: 14, spanDeg: 0.012 },
+const RECENT_SEARCH_KEY = 'dronelab_recent_geo_searches_v1'
+const PRESET_SPANS_M = [
+  { label: '250m', meters: 250 },
+  { label: '500m', meters: 500 },
+  { label: '1km', meters: 1000 },
+  { label: '2km', meters: 2000 },
+  { label: '4km', meters: 4000 },
+] as const
+
+const FILTER_CHIPS = ['All', 'Asia', 'Europe', 'Americas', 'Nature', 'Landmarks'] as const
+type FilterChip = (typeof FILTER_CHIPS)[number]
+
+const NATURE_TAGS = new Set(['Mountain', 'Alpine', 'Canyon', 'Fjord', 'Coastal', 'River', 'Island', 'Waterfront'])
+const LANDMARK_TAGS = new Set(['Landmark', 'Historic', 'Skyline', 'Bridge', 'Harbour', 'Canals'])
+
+const BUILD_STAGES: { id: RealWorldJobStage; label: string }[] = [
+  { id: 'terrain', label: 'Terrain DEM' },
+  { id: 'imagery', label: 'Satellite Imagery' },
+  { id: 'buildings', label: '3D Buildings' },
+  { id: 'roads', label: 'Road Network' },
+  { id: 'water', label: 'Water Bodies' },
+  { id: 'vegetation', label: 'Vegetation' },
+  { id: 'collision', label: 'Collision Mesh' },
+  { id: 'finalize', label: 'Finalize' },
 ]
 
-function latLonToVec3(lat: number, lon: number, radius: number): THREE.Vector3 {
-  const phi = ((90 - lat) * Math.PI) / 180
-  const theta = ((lon + 180) * Math.PI) / 180
-  return new THREE.Vector3(
-    -radius * Math.sin(phi) * Math.cos(theta),
-    radius * Math.cos(phi),
-    radius * Math.sin(phi) * Math.sin(theta),
+interface RecentSearchEntry {
+  display_name: string
+  lat: number
+  lon: number
+  bbox?: [number, number, number, number]
+}
+
+function loadRecentSearches(): RecentSearchEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCH_KEY)
+    if (!raw) return []
+    const arr = JSON.parse(raw)
+    return Array.isArray(arr) ? arr.slice(0, 6) : []
+  } catch {
+    return []
+  }
+}
+
+function saveRecentSearch(entry: RecentSearchEntry): RecentSearchEntry[] {
+  const prev = loadRecentSearches().filter(
+    (e) => Math.abs(e.lat - entry.lat) > 1e-4 || Math.abs(e.lon - entry.lon) > 1e-4,
   )
+  const next = [entry, ...prev].slice(0, 6)
+  try {
+    localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next))
+  } catch {
+    // ignore storage quota errors
+  }
+  return next
 }
 
-function latLonToWorldPx(lat: number, lon: number, zoom: number): [number, number] {
-  const scale = 256 * Math.pow(2, zoom)
-  const x = ((lon + 180) / 360) * scale
-  const sinLat = Math.sin((lat * Math.PI) / 180)
-  const clamped = Math.max(-0.9999, Math.min(0.9999, sinLat))
-  const y = (0.5 - Math.log((1 + clamped) / (1 - clamped)) / (4 * Math.PI)) * scale
-  return [x, y]
+function bboxToRectangleFeature(bbox: RealWorldBBox): GeoJSONStoreFeatures {
+  return {
+    type: 'Feature',
+    properties: { mode: 'rectangle' },
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [bbox.west, bbox.north],
+          [bbox.east, bbox.north],
+          [bbox.east, bbox.south],
+          [bbox.west, bbox.south],
+          [bbox.west, bbox.north],
+        ],
+      ],
+    },
+  }
 }
 
-function worldPxToLatLon(px: number, py: number, zoom: number): [number, number] {
-  const scale = 256 * Math.pow(2, zoom)
-  const lon = (px / scale) * 360 - 180
-  const n = Math.PI - (2 * Math.PI * py) / scale
-  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)))
-  return [Math.max(-85, Math.min(85, lat)), Math.max(-180, Math.min(180, lon))]
+function featureToBBox(feature: GeoJSONStoreFeatures): RealWorldBBox | null {
+  if (feature.geometry.type !== 'Polygon') return null
+  const ring = feature.geometry.coordinates[0]
+  if (!ring || ring.length < 4) return null
+  let south = Infinity
+  let north = -Infinity
+  let west = Infinity
+  let east = -Infinity
+  for (const [lon, lat] of ring) {
+    if (lat < south) south = lat
+    if (lat > north) north = lat
+    if (lon < west) west = lon
+    if (lon > east) east = lon
+  }
+  if (!Number.isFinite(south) || north <= south || east <= west) return null
+  return { south, west, north, east }
 }
 
-function buildEarthTexture(): HTMLCanvasElement {
-  const w = 1024
-  const h = 512
-  const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
-  const ctx = canvas.getContext('2d')!
-
-  // Deep obsidian ocean gradient
-  const grad = ctx.createLinearGradient(0, 0, 0, h)
-  grad.addColorStop(0, '#071222')
-  grad.addColorStop(0.5, '#030914')
-  grad.addColorStop(1, '#071222')
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, w, h)
-
-  // Lat/Lon tactical graticule
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)'
-  ctx.lineWidth = 1
-  for (let lon = -180; lon <= 180; lon += 15) {
-    const x = ((lon + 180) / 360) * w
-    ctx.beginPath()
-    ctx.moveTo(x, 0)
-    ctx.lineTo(x, h)
-    ctx.stroke()
-  }
-  for (let lat = -75; lat <= 75; lat += 15) {
-    const y = ((90 - lat) / 180) * h
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    ctx.lineTo(w, y)
-    ctx.stroke()
-  }
-
-  // Stylized dark continent silhouettes (approximate polygon patches for crisp offline digital globe)
-  const plot = (pts: [number, number][]) => {
-    ctx.beginPath()
-    pts.forEach(([lon, lat], i) => {
-      const x = ((lon + 180) / 360) * w
-      const y = ((90 - lat) / 180) * h
-      if (i === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    })
-    ctx.closePath()
-    ctx.fill()
-    ctx.stroke()
-  }
-
-  ctx.fillStyle = '#0e1d30'
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.48)'
-  ctx.lineWidth = 1.6
-
-  // North America
-  plot([[-168, 66], [-140, 70], [-95, 70], [-64, 58], [-55, 48], [-76, 35], [-81, 25], [-97, 26], [-85, 10], [-108, 22], [-125, 38], [-135, 58], [-162, 56]])
-  // Greenland
-  plot([[-52, 60], [-20, 72], [-30, 82], [-66, 78]])
-  // South America
-  plot([[-80, 10], [-60, 8], [-35, -8], [-44, -24], [-60, -40], [-68, -55], [-76, -42], [-72, -16]])
-  // Europe
-  plot([[-10, 36], [2, 52], [12, 60], [28, 70], [42, 68], [46, 52], [30, 44], [22, 37], [6, 42]])
-  // Africa
-  plot([[-17, 16], [10, 36], [33, 32], [50, 12], [40, -18], [28, -34], [14, -32], [10, 4], [-14, 6]])
-  // Asia
-  plot([[30, 44], [46, 52], [50, 68], [98, 73], [142, 70], [170, 65], [142, 50], [128, 35], [122, 22], [105, 12], [90, 22], [72, 10], [58, 25], [38, 32]])
-  // Japan
-  plot([[130, 31], [136, 34], [142, 41], [145, 44], [139, 41], [134, 36]])
-  // Australia
-  plot([[114, -22], [130, -12], [150, -18], [153, -32], [140, -38], [122, -34]])
-
-  // Illuminated city clusters near presets & hubs
-  const hubs: [number, number][] = [
-    [-122.4, 37.8], [-118.2, 34.0], [-74.0, 40.7], [-87.6, 41.8], [-122.3, 47.6],
-    [-0.1, 51.5], [2.3, 48.8], [8.0, 46.5], [13.4, 52.5], [37.6, 55.7],
-    [139.7, 35.7], [114.1, 22.5], [121.5, 31.2], [103.8, 1.3], [77.2, 28.6],
-    [55.3, 25.2], [151.2, -33.9], [-46.6, -23.5], [127.0, 37.6], [-112.1, 36.1],
-  ]
-  for (const [lon, lat] of hubs) {
-    const x = ((lon + 180) / 360) * w
-    const y = ((90 - lat) / 180) * h
-    const g = ctx.createRadialGradient(x, y, 1, x, y, 16)
-    g.addColorStop(0, 'rgba(103, 232, 249, 0.95)')
-    g.addColorStop(0.35, 'rgba(50, 145, 255, 0.42)')
-    g.addColorStop(1, 'rgba(50, 145, 255, 0)')
-    ctx.fillStyle = g
-    ctx.beginPath()
-    ctx.arc(x, y, 16, 0, Math.PI * 2)
-    ctx.fill()
-  }
-
-  return canvas
+interface GlobePointItem {
+  id: string
+  name: string
+  country: string
+  tag: string
+  lat: number
+  lng: number
+  defaultSpanM: number
+  isCustom?: boolean
 }
 
-function GlobeCanvas({
-  selectedId,
-  onSelectPreset,
+function InteractiveGlobeView({
+  places,
+  droppedPin,
+  onSelectPlace,
+  onDropPin,
 }: {
-  selectedId: string
-  onSelectPreset: (loc: PresetLocation) => void
+  places: FeaturedPlace[]
+  droppedPin: { lat: number; lon: number; label: string; loading: boolean } | null
+  onSelectPlace: (lat: number, lon: number, name: string, spanM: number) => void
+  onDropPin: (lat: number, lon: number) => void
 }) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const selectedRef = useRef(selectedId)
-  selectedRef.current = selectedId
-  const onSelectRef = useRef(onSelectPreset)
-  onSelectRef.current = onSelectPreset
+  const hostRef = useRef<HTMLDivElement>(null)
+  const globeRef = useRef<GlobeInstance | null>(null)
+  const onSelectRef = useRef(onSelectPlace)
+  onSelectRef.current = onSelectPlace
+  const onDropRef = useRef(onDropPin)
+  onDropRef.current = onDropPin
+  const transitionTimerRef = useRef<number | null>(null)
+
+  const pointData = useMemo<GlobePointItem[]>(() => {
+    const items: GlobePointItem[] = places.map((p) => ({
+      id: p.id,
+      name: p.name,
+      country: p.country,
+      tag: p.tag,
+      lat: p.lat,
+      lng: p.lon,
+      defaultSpanM: p.defaultSpanM ?? 1200,
+    }))
+    if (droppedPin) {
+      items.push({
+        id: '__dropped_pin__',
+        name: droppedPin.label,
+        country: `${droppedPin.lat.toFixed(4)}°, ${droppedPin.lon.toFixed(4)}°`,
+        tag: 'Selected Pin',
+        lat: droppedPin.lat,
+        lng: droppedPin.lon,
+        defaultSpanM: 1000,
+        isCustom: true,
+      })
+    }
+    return items
+  }, [places, droppedPin])
 
   useEffect(() => {
-    const container = containerRef.current
-    const canvas = canvasRef.current
-    if (!container || !canvas) return
+    const container = hostRef.current
+    if (!container) return
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.setClearColor(0x000000, 0)
+    const globe = new Globe(container, { animateIn: false })
+    globeRef.current = globe
 
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 50)
-    camera.position.set(0, 0.75, 3.25)
+    globe
+      .globeImageUrl('/textures/earth-blue-marble.jpg')
+      .bumpImageUrl('/textures/earth-topology.png')
+      .backgroundImageUrl('/textures/night-sky.png')
+      .showAtmosphere(true)
+      .atmosphereColor('#38bdf8')
+      .atmosphereAltitude(0.18)
+      .pointLat('lat')
+      .pointLng('lng')
+      .pointColor((d: object) => ((d as GlobePointItem).isCustom ? '#10b981' : '#38bdf8'))
+      .pointAltitude((d: object) => ((d as GlobePointItem).isCustom ? 0.045 : 0.018))
+      .pointRadius((d: object) => ((d as GlobePointItem).isCustom ? 0.55 : 0.34))
+      .pointLabel((d: object) => {
+        const p = d as GlobePointItem
+        return `<div style="background:rgba(8,12,20,0.92);border:1px solid rgba(56,189,248,0.45);border-radius:10px;padding:6px 10px;font-family:-apple-system,sans-serif;color:#f8fafc;box-shadow:0 8px 24px rgba(0,0,0,0.65);">
+          <div style="font-size:12px;font-weight:600;">${p.name}</div>
+          <div style="font-size:10px;color:#94a3b8;margin-top:2px;">${p.country} · <span style="color:#38bdf8;">${p.tag}</span></div>
+        </div>`
+      })
+      .ringsData([])
+      .ringLat('lat')
+      .ringLng('lng')
+      .ringColor(() => (t: number) => `rgba(16, 185, 129, ${Math.max(0, 1 - t)})`)
+      .ringMaxRadius(4.2)
+      .ringPropagationSpeed(2.4)
+      .ringRepeatPeriod(1100)
+      .onPointClick((pt: object) => {
+        const p = pt as GlobePointItem
+        globe.pointOfView({ lat: p.lat, lng: p.lng, altitude: 0.45 }, 650)
+        if (transitionTimerRef.current) window.clearTimeout(transitionTimerRef.current)
+        transitionTimerRef.current = window.setTimeout(() => {
+          onSelectRef.current(p.lat, p.lng, p.name, p.defaultSpanM)
+        }, 520)
+      })
+      .onGlobeClick((coords: { lat: number; lng: number }) => {
+        globe.pointOfView({ lat: coords.lat, lng: coords.lng, altitude: 1.35 }, 650)
+        onDropRef.current(coords.lat, coords.lng)
+      })
 
-    const controls = new OrbitControls(camera, canvas)
+    const controls = globe.controls()
     controls.enableDamping = true
-    controls.enablePan = false
-    controls.minDistance = 1.9
-    controls.maxDistance = 5.2
+    controls.dampingFactor = 0.08
     controls.autoRotate = true
-    controls.autoRotateSpeed = 0.45
-
-    const earthTex = new THREE.CanvasTexture(buildEarthTexture())
-    earthTex.colorSpace = THREE.SRGBColorSpace
-    const globeMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 56, 40),
-      new THREE.MeshStandardMaterial({
-        map: earthTex,
-        roughness: 0.7,
-        metalness: 0.18,
-      }),
-    )
-    scene.add(globeMesh)
-
-    // Fresnel atmospheric rim halo
-    const haloMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      vertexShader: /* glsl */ `
-        varying vec3 vNormalW;
-        varying vec3 vPosW;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vPosW = wp.xyz;
-          vNormalW = normalize(mat3(modelMatrix) * normal);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        varying vec3 vNormalW;
-        varying vec3 vPosW;
-        void main() {
-          vec3 V = normalize(cameraPosition - vPosW);
-          float rim = pow(clamp(0.68 - dot(vNormalW, -V), 0.0, 1.0), 3.0);
-          gl_FragColor = vec4(0.2, 0.62, 1.0, rim * 0.72);
-        }
-      `,
-    })
-    scene.add(new THREE.Mesh(new THREE.SphereGeometry(1.13, 40, 28), haloMat))
-
-    scene.add(new THREE.AmbientLight(0xb8d4f5, 1.15))
-    const key = new THREE.DirectionalLight(0xe0f2fe, 1.65)
-    key.position.set(3, 2, 4)
-    scene.add(key)
-
-    // Clickable preset location markers
-    const markers: { id: string; mesh: THREE.Mesh; ring: THREE.Mesh; loc: PresetLocation }[] = []
-    const hitTargets: THREE.Object3D[] = []
-    PRESET_LOCATIONS.forEach((loc) => {
-      const p = latLonToVec3(loc.lat, loc.lon, 1.02)
-      const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.032, 14, 14),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
-      )
-      mesh.position.copy(p)
-      mesh.userData = { loc }
-      scene.add(mesh)
-      hitTargets.push(mesh)
-
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.045, 0.062, 24),
-        new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.8 }),
-      )
-      ring.position.copy(latLonToVec3(loc.lat, loc.lon, 1.018))
-      ring.lookAt(0, 0, 0)
-      scene.add(ring)
-      markers.push({ id: loc.id, mesh, ring, loc })
-    })
-
-    const raycaster = new THREE.Raycaster()
-    const pointer = new THREE.Vector2()
-    let downX = 0
-    let downY = 0
-    const onPointerDown = (e: PointerEvent) => {
-      downX = e.clientX
-      downY = e.clientY
+    controls.autoRotateSpeed = 0.35
+    const stopAutoRotate = () => {
       controls.autoRotate = false
     }
-    const onPointerUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return
-      const rect = canvas.getBoundingClientRect()
-      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
-      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
-      raycaster.setFromCamera(pointer, camera)
-      const hits = raycaster.intersectObjects(hitTargets, false)
-      if (hits.length > 0) {
-        const loc = hits[0].object.userData.loc as PresetLocation
-        onSelectRef.current(loc)
-      }
-    }
-    canvas.addEventListener('pointerdown', onPointerDown)
-    canvas.addEventListener('pointerup', onPointerUp)
+    container.addEventListener('pointerdown', stopAutoRotate, { once: true })
+
+    globe.pointOfView({ lat: 25, lng: 115, altitude: 2.2 }, 0)
 
     const resize = () => {
-      const w = Math.max(120, container.clientWidth)
-      const h = Math.max(120, container.clientHeight)
-      renderer.setSize(w, h, false)
-      camera.aspect = w / h
-      camera.updateProjectionMatrix()
+      const w = Math.max(200, container.clientWidth)
+      const h = Math.max(200, container.clientHeight)
+      globe.width(w).height(h)
     }
     const ro = new ResizeObserver(resize)
     ro.observe(container)
     resize()
 
-    let raf = 0
-    const start = performance.now()
-    const animate = () => {
-      raf = requestAnimationFrame(animate)
-      const t = (performance.now() - start) / 1000
-      markers.forEach((m) => {
-        const active = m.id === selectedRef.current
-        ;(m.mesh.material as THREE.MeshBasicMaterial).color.setHex(active ? 0x10b981 : 0x38bdf8)
-        m.mesh.scale.setScalar(active ? 1.35 : 1.0)
-        m.ring.scale.setScalar(active ? 1.2 + 0.35 * Math.sin(t * 4.5) : 0.85)
-        ;(m.ring.material as THREE.MeshBasicMaterial).opacity = active ? 0.9 : 0.35
-      })
-      controls.update()
-      renderer.render(scene, camera)
-    }
-    animate()
-
     return () => {
-      cancelAnimationFrame(raf)
+      if (transitionTimerRef.current) window.clearTimeout(transitionTimerRef.current)
       ro.disconnect()
-      canvas.removeEventListener('pointerdown', onPointerDown)
-      canvas.removeEventListener('pointerup', onPointerUp)
-      controls.dispose()
-      earthTex.dispose()
-      haloMat.dispose()
-      scene.traverse((obj) => {
-        const m = obj as THREE.Mesh
-        if (m.geometry) m.geometry.dispose()
-        if (m.material && !Array.isArray(m.material)) m.material.dispose()
-      })
-      renderer.dispose()
-      // Explicitly free canvas backing store so Chromium promptly releases the WebGL slot
-      canvas.width = 0
-      canvas.height = 0
+      container.removeEventListener('pointerdown', stopAutoRotate)
+      try {
+        globe._destructor()
+      } catch {
+        // ignore
+      }
+      container.innerHTML = ''
+      globeRef.current = null
     }
   }, [])
 
-  return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden rounded-2xl bg-[#03050a]">
-      <canvas ref={canvasRef} className="block h-full w-full cursor-grab active:cursor-grabbing" />
-    </div>
-  )
-}
-
-function SlippyMapCanvas({
-  centerLat,
-  centerLon,
-  zoom,
-  bbox,
-  mode,
-  onPan,
-  onZoom,
-  onBBoxChange,
-}: {
-  centerLat: number
-  centerLon: number
-  zoom: number
-  bbox: { south: number; west: number; north: number; east: number }
-  mode: 'pan' | 'draw'
-  onPan: (lat: number, lon: number) => void
-  onZoom: (delta: number) => void
-  onBBoxChange: (b: { south: number; west: number; north: number; east: number }) => void
-}) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const tileCacheRef = useRef<Map<string, HTMLImageElement | 'loading' | 'failed'>>(new Map())
-  const dragRef = useRef<{ active: boolean; x0: number; y0: number; x1: number; y1: number; cpx0: number; cpy0: number } | null>(null)
-  const [renderTick, setRenderTick] = useState(0)
-
-  const redraw = useCallback(() => {
-    const canvas = canvasRef.current
-    const container = containerRef.current
-    if (!canvas || !container) return
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const w = Math.max(200, container.clientWidth)
-    const h = Math.max(200, container.clientHeight)
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr)
-      canvas.height = Math.round(h * dpr)
-    }
-    const ctx = canvas.getContext('2d')!
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-
-    // Dark base background + tactical fallback grid (visible if offline or while tiles load)
-    ctx.fillStyle = '#070b12'
-    ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)'
-    ctx.lineWidth = 1
-    const gridStep = 40
-    for (let x = 0; x < w; x += gridStep) {
-      ctx.beginPath()
-      ctx.moveTo(x, 0)
-      ctx.lineTo(x, h)
-      ctx.stroke()
-    }
-    for (let y = 0; y < h; y += gridStep) {
-      ctx.beginPath()
-      ctx.moveTo(0, y)
-      ctx.lineTo(w, y)
-      ctx.stroke()
-    }
-
-    const zInt = Math.max(10, Math.min(18, Math.round(zoom)))
-    const maxTile = Math.pow(2, zInt)
-    const [cx, cy] = latLonToWorldPx(centerLat, centerLon, zInt)
-    const topLeftX = cx - w * 0.5
-    const topLeftY = cy - h * 0.5
-
-    const tx0 = Math.floor(topLeftX / 256)
-    const tx1 = Math.floor((topLeftX + w) / 256)
-    const ty0 = Math.floor(topLeftY / 256)
-    const ty1 = Math.floor((topLeftY + h) / 256)
-
-    // Draw OSM tiles inverted dark for pure-black aesthetic
-    ctx.save()
-    ctx.filter = 'invert(1) hue-rotate(185deg) brightness(0.76) contrast(1.18) saturate(0.65)'
-    for (let ty = ty0; ty <= ty1; ty++) {
-      if (ty < 0 || ty >= maxTile) continue
-      for (let tx = tx0; tx <= tx1; tx++) {
-        const wrappedTx = ((tx % maxTile) + maxTile) % maxTile
-        const key = `${zInt}/${wrappedTx}/${ty}`
-        const cached = tileCacheRef.current.get(key)
-        const drawX = tx * 256 - topLeftX
-        const drawY = ty * 256 - topLeftY
-        if (cached instanceof HTMLImageElement) {
-          ctx.drawImage(cached, drawX, drawY, 256, 256)
-        } else if (!cached) {
-          tileCacheRef.current.set(key, 'loading')
-          const img = new Image()
-          img.crossOrigin = 'anonymous'
-          img.onload = () => {
-            tileCacheRef.current.set(key, img)
-            setRenderTick((n) => n + 1)
-          }
-          img.onerror = () => {
-            tileCacheRef.current.set(key, 'failed')
-          }
-          img.src = `https://tile.openstreetmap.org/${zInt}/${wrappedTx}/${ty}.png`
-        }
-      }
-    }
-    ctx.restore()
-
-    // Draw selected BBox rectangle
-    const [bx0, by0] = latLonToWorldPx(bbox.north, bbox.west, zInt)
-    const [bx1, by1] = latLonToWorldPx(bbox.south, bbox.east, zInt)
-    const rx = Math.min(bx0, bx1) - topLeftX
-    const ry = Math.min(by0, by1) - topLeftY
-    const rw = Math.abs(bx1 - bx0)
-    const rh = Math.abs(by1 - by0)
-
-    ctx.fillStyle = 'rgba(50, 145, 255, 0.18)'
-    ctx.fillRect(rx, ry, rw, rh)
-    ctx.strokeStyle = '#38bdf8'
-    ctx.lineWidth = 2
-    ctx.strokeRect(rx, ry, rw, rh)
-
-    // Corner ticks
-    const tick = 10
-    ctx.strokeStyle = '#10b981'
-    ctx.lineWidth = 3
-    const corners = [
-      [rx, ry, 1, 1],
-      [rx + rw, ry, -1, 1],
-      [rx, ry + rh, 1, -1],
-      [rx + rw, ry + rh, -1, -1],
-    ]
-    corners.forEach(([x, y, sx, sy]) => {
-      ctx.beginPath()
-      ctx.moveTo(x, y + sy * tick)
-      ctx.lineTo(x, y)
-      ctx.lineTo(x + sx * tick, y)
-      ctx.stroke()
-    })
-
-    // Crosshair center
-    const mpx = rx + rw * 0.5
-    const mpy = ry + rh * 0.5
-    ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)'
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.moveTo(mpx - 8, mpy)
-    ctx.lineTo(mpx + 8, mpy)
-    ctx.moveTo(mpx, mpy - 8)
-    ctx.lineTo(mpx, mpy + 8)
-    ctx.stroke()
-  }, [bbox, centerLat, centerLon, zoom])
-
   useEffect(() => {
-    redraw()
-  }, [redraw, renderTick])
-
-  useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
-    const ro = new ResizeObserver(redraw)
-    ro.observe(container)
-    return () => ro.disconnect()
-  }, [redraw])
-
-  const getLocal = (e: React.PointerEvent) => {
-    const rect = canvasRef.current!.getBoundingClientRect()
-    return [e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height] as const
-  }
-
-  const onPointerDown = (e: React.PointerEvent) => {
-    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
-    const [x, y] = getLocal(e)
-    const zInt = Math.max(10, Math.min(18, Math.round(zoom)))
-    const [cpx, cpy] = latLonToWorldPx(centerLat, centerLon, zInt)
-    dragRef.current = { active: true, x0: x, y0: y, x1: x, y1: y, cpx0: cpx, cpy0: cpy }
-  }
-
-  const onPointerMove = (e: React.PointerEvent) => {
-    const d = dragRef.current
-    if (!d?.active) return
-    const [x, y, w, h] = getLocal(e)
-    d.x1 = x
-    d.y1 = y
-    const zInt = Math.max(10, Math.min(18, Math.round(zoom)))
-    if (mode === 'pan') {
-      const ncx = d.cpx0 - (x - d.x0)
-      const ncy = d.cpy0 - (y - d.y0)
-      const [lat, lon] = worldPxToLatLon(ncx, ncy, zInt)
-      onPan(lat, lon)
-    } else {
-      const topLeftX = d.cpx0 - w * 0.5
-      const topLeftY = d.cpy0 - h * 0.5
-      const [lat0, lon0] = worldPxToLatLon(topLeftX + d.x0, topLeftY + d.y0, zInt)
-      const [lat1, lon1] = worldPxToLatLon(topLeftX + x, topLeftY + y, zInt)
-      if (Math.abs(x - d.x0) > 6 && Math.abs(y - d.y0) > 6) {
-        onBBoxChange({
-          north: Math.max(lat0, lat1),
-          south: Math.min(lat0, lat1),
-          west: Math.min(lon0, lon1),
-          east: Math.max(lon0, lon1),
-        })
-      }
-    }
-  }
-
-  const onPointerUp = () => {
-    dragRef.current = null
-  }
-
-  const onWheel = (e: React.WheelEvent) => {
-    e.preventDefault()
-    onZoom(e.deltaY < 0 ? 1 : -1)
-  }
+    const globe = globeRef.current
+    if (!globe) return
+    globe.pointsData(pointData)
+    globe.ringsData(droppedPin ? [{ lat: droppedPin.lat, lng: droppedPin.lon }] : [])
+  }, [pointData, droppedPin])
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden rounded-2xl border border-white/10 bg-[#05080d]">
-      <canvas
-        ref={canvasRef}
-        className={`block h-full w-full ${mode === 'draw' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onWheel={onWheel}
-      />
-      <div className="pointer-events-none absolute right-2.5 bottom-2 text-[10px] text-white/40">
-        © OpenStreetMap contributors · Dark tactical overlay
+    <div className="relative h-full w-full overflow-hidden bg-[#02040a]">
+      <div ref={hostRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-full border border-white/12 bg-black/65 px-3 py-1 text-[11px] font-medium text-cyan-200 backdrop-blur-md">
+        <span className="h-2 w-2 rounded-full bg-cyan-400" />
+        3D Earth · Click anywhere to drop a pin or click a blue beacon
       </div>
     </div>
   )
 }
 
-export function GlobeMapPicker({ open = true, onClose }: { open?: boolean; onClose: () => void }) {
-  const setEnv = useDroneLabStore((s) => s.setEnv)
-  const activeStage = useDroneLabStore((s) => s.activeStage)
-  const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
+function SatelliteMapView({
+  centerLat,
+  centerLon,
+  bbox,
+  showOsmLabels,
+  drawTool,
+  onBBoxChange,
+  onCursorMove,
+  onMapCenterChange,
+}: {
+  centerLat: number
+  centerLon: number
+  bbox: RealWorldBBox
+  showOsmLabels: boolean
+  drawTool: 'select' | 'rectangle'
+  onBBoxChange: (next: RealWorldBBox) => void
+  onCursorMove: (lat: number, lon: number) => void
+  onMapCenterChange: (lat: number, lon: number) => void
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<maplibregl.Map | null>(null)
+  const drawRef = useRef<TerraDraw | null>(null)
+  const syncingFromPropsRef = useRef(false)
+  const onBBoxChangeRef = useRef(onBBoxChange)
+  onBBoxChangeRef.current = onBBoxChange
+  const onCursorMoveRef = useRef(onCursorMove)
+  onCursorMoveRef.current = onCursorMove
+  const onCenterRef = useRef(onMapCenterChange)
+  onCenterRef.current = onMapCenterChange
 
-  const [selectedLoc, setSelectedLoc] = useState<PresetLocation>(PRESET_LOCATIONS[0])
-  const [centerLat, setCenterLat] = useState(PRESET_LOCATIONS[0].lat)
-  const [centerLon, setCenterLon] = useState(PRESET_LOCATIONS[0].lon)
-  const [zoom, setZoom] = useState(PRESET_LOCATIONS[0].zoom)
-  const [locationName, setLocationName] = useState(PRESET_LOCATIONS[0].name)
-  const [mapMode, setMapMode] = useState<'draw' | 'pan'>('draw')
-  const [bbox, setBbox] = useState({
-    south: PRESET_LOCATIONS[0].lat - PRESET_LOCATIONS[0].spanDeg * 0.5,
-    north: PRESET_LOCATIONS[0].lat + PRESET_LOCATIONS[0].spanDeg * 0.5,
-    west: PRESET_LOCATIONS[0].lon - PRESET_LOCATIONS[0].spanDeg * 0.65,
-    east: PRESET_LOCATIONS[0].lon + PRESET_LOCATIONS[0].spanDeg * 0.65,
-  })
-  const [query, setQuery] = useState('')
-  const [searchStatus, setSearchStatus] = useState<string | null>(null)
-  const [fetching, setFetching] = useState(false)
-  const [fetchError, setFetchError] = useState<string | null>(null)
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
 
-  const selectPreset = useCallback((loc: PresetLocation) => {
-    setSelectedLoc(loc)
-    setCenterLat(loc.lat)
-    setCenterLon(loc.lon)
-    setZoom(loc.zoom)
-    setLocationName(loc.name)
-    setBbox({
-      south: loc.lat - loc.spanDeg * 0.5,
-      north: loc.lat + loc.spanDeg * 0.5,
-      west: loc.lon - loc.spanDeg * 0.65,
-      east: loc.lon + loc.spanDeg * 0.65,
+    const map = new maplibregl.Map({
+      container,
+      style: {
+        version: 8,
+        sources: {
+          imagery: {
+            type: 'raster',
+            tiles: ['/api/geo/tiles/imagery/{z}/{x}/{y}'],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: 'Imagery © Esri',
+          },
+          osm: {
+            type: 'raster',
+            tiles: ['/api/geo/tiles/osm/{z}/{x}/{y}'],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: '© OpenStreetMap contributors',
+          },
+        },
+        layers: [
+          {
+            id: 'satellite-base',
+            type: 'raster',
+            source: 'imagery',
+            minzoom: 0,
+            maxzoom: 22,
+          },
+          {
+            id: 'osm-labels-overlay',
+            type: 'raster',
+            source: 'osm',
+            minzoom: 0,
+            maxzoom: 22,
+            paint: {
+              'raster-opacity': showOsmLabels ? 0.42 : 0,
+            },
+          },
+        ],
+      },
+      center: [centerLon, centerLat],
+      zoom: 15,
+      pitch: 0,
+      bearing: 0,
+      maxZoom: 19,
+      minZoom: 2,
     })
-    setSearchStatus(null)
-    setFetchError(null)
+
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
+    map.addControl(new maplibregl.ScaleControl({ maxWidth: 140, unit: 'metric' }), 'bottom-left')
+
+    mapRef.current = map
+
+    map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
+      onCursorMoveRef.current(e.lngLat.lat, e.lngLat.lng)
+    })
+
+    map.on('moveend', () => {
+      const c = map.getCenter()
+      onCenterRef.current(c.lat, c.lng)
+    })
+
+    map.on('load', () => {
+      const draw = new TerraDraw({
+        adapter: new TerraDrawMapLibreGLAdapter({ map }),
+        modes: [
+          new TerraDrawRectangleMode({
+            styles: {
+              fillColor: '#38bdf8',
+              fillOpacity: 0.2,
+              outlineColor: '#38bdf8',
+              outlineWidth: 2.5,
+            },
+          }),
+          new TerraDrawSelectMode({
+            flags: {
+              rectangle: {
+                feature: {
+                  draggable: true,
+                  coordinates: {
+                    midpoints: false,
+                    draggable: true,
+                    deletable: false,
+                  },
+                },
+              },
+            },
+            styles: {
+              selectedPolygonColor: '#10b981',
+              selectedPolygonFillOpacity: 0.22,
+              selectedPolygonOutlineColor: '#10b981',
+              selectedPolygonOutlineWidth: 2.5,
+              selectionPointColor: '#10b981',
+              selectionPointOutlineColor: '#ffffff',
+              selectionPointWidth: 6,
+              selectionPointOutlineWidth: 2,
+            },
+          }),
+        ],
+      })
+
+      draw.start()
+      drawRef.current = draw
+
+      // Seed initial bbox rectangle
+      syncingFromPropsRef.current = true
+      const initialFeature = bboxToRectangleFeature(bbox)
+      draw.addFeatures([initialFeature])
+      draw.setMode(drawTool)
+      const snap = draw.getSnapshot()
+      if (drawTool === 'select' && snap[0]?.id !== undefined) {
+        try {
+          draw.selectFeature(snap[0].id)
+        } catch {
+          // ignore
+        }
+      }
+      syncingFromPropsRef.current = false
+
+      // Fit map cleanly around bbox
+      map.fitBounds(
+        [
+          [bbox.west, bbox.south],
+          [bbox.east, bbox.north],
+        ],
+        { padding: 70, duration: 0, maxZoom: 17 },
+      )
+
+      draw.on('change', () => {
+        if (syncingFromPropsRef.current) return
+        const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
+        if (feats.length === 0) return
+        // Keep only the latest rectangle
+        if (feats.length > 1) {
+          const toRemove = feats.slice(0, -1).map((f) => f.id).filter((id): id is string | number => id !== undefined)
+          if (toRemove.length > 0) {
+            syncingFromPropsRef.current = true
+            draw.removeFeatures(toRemove)
+            syncingFromPropsRef.current = false
+          }
+        }
+        const latest = feats[feats.length - 1]
+        const nextBbox = featureToBBox(latest)
+        if (nextBbox) {
+          onBBoxChangeRef.current(nextBbox)
+        }
+      })
+
+      draw.on('finish', (id) => {
+        const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
+        const stale = feats
+          .filter((f) => f.id !== id)
+          .map((f) => f.id)
+          .filter((fid): fid is string | number => fid !== undefined)
+        if (stale.length > 0) {
+          syncingFromPropsRef.current = true
+          draw.removeFeatures(stale)
+          syncingFromPropsRef.current = false
+        }
+      })
+    })
+
+    const ro = new ResizeObserver(() => {
+      map.resize()
+    })
+    ro.observe(container)
+
+    return () => {
+      ro.disconnect()
+      if (drawRef.current) {
+        try {
+          drawRef.current.stop()
+        } catch {
+          // ignore
+        }
+        drawRef.current = null
+      }
+      map.remove()
+      mapRef.current = null
+    }
+    // Mount once per Satellite Map session; prop updates handled in effects below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const metrics = useMemo(() => {
-    const latMid = (bbox.north + bbox.south) * 0.5
-    const metersLat = Math.abs(bbox.north - bbox.south) * 111320
-    const metersLon = Math.abs(bbox.east - bbox.west) * 111320 * Math.cos((latMid * Math.PI) / 180)
-    const areaKm2 = (metersLat * metersLon) / 1e6
-    return {
-      widthM: Math.round(metersLon),
-      heightM: Math.round(metersLat),
-      areaKm2: areaKm2.toFixed(2),
-      centerLat: latMid,
-      centerLon: (bbox.east + bbox.west) * 0.5,
+  // Toggle street labels overlay opacity
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !map.isStyleLoaded()) return
+    if (map.getLayer('osm-labels-overlay')) {
+      map.setPaintProperty('osm-labels-overlay', 'raster-opacity', showOsmLabels ? 0.42 : 0)
     }
-  }, [bbox])
+  }, [showOsmLabels])
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!query.trim()) return
-    setSearchStatus('Searching…')
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query.trim())}`,
-      )
-      if (!res.ok) throw new Error('Search unavailable')
-      const data = (await res.json()) as { lat: string; lon: string; display_name: string }[]
-      if (!data.length) {
-        setSearchStatus('No matching location found.')
+  // Switch TerraDraw mode between select (drag/resize) and rectangle (draw new)
+  useEffect(() => {
+    const draw = drawRef.current
+    if (!draw) return
+    draw.setMode(drawTool)
+    if (drawTool === 'select') {
+      const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
+      if (feats[0]?.id !== undefined) {
+        try {
+          draw.selectFeature(feats[0].id)
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [drawTool])
+
+  // Sync external bbox changes (preset size buttons, search selection, sidebar click) into TerraDraw & map view
+  const bboxKey = `${bbox.south.toFixed(6)},${bbox.west.toFixed(6)},${bbox.north.toFixed(6)},${bbox.east.toFixed(6)}`
+  const lastSyncedKeyRef = useRef(bboxKey)
+  useEffect(() => {
+    if (lastSyncedKeyRef.current === bboxKey) return
+    lastSyncedKeyRef.current = bboxKey
+    const draw = drawRef.current
+    const map = mapRef.current
+    if (!draw || !map) return
+
+    // Check if TerraDraw already has essentially this exact bbox (from user drag)
+    const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
+    if (feats.length === 1) {
+      const cur = featureToBBox(feats[0])
+      if (
+        cur &&
+        Math.abs(cur.south - bbox.south) < 1e-6 &&
+        Math.abs(cur.north - bbox.north) < 1e-6 &&
+        Math.abs(cur.west - bbox.west) < 1e-6 &&
+        Math.abs(cur.east - bbox.east) < 1e-6
+      ) {
         return
       }
-      const lat = parseFloat(data[0].lat)
-      const lon = parseFloat(data[0].lon)
-      const label = data[0].display_name.split(',')[0] || query.trim()
+    }
+
+    syncingFromPropsRef.current = true
+    draw.clear()
+    draw.addFeatures([bboxToRectangleFeature(bbox)])
+    if (draw.getMode() === 'select') {
+      const nextSnap = draw.getSnapshot()
+      if (nextSnap[0]?.id !== undefined) {
+        try {
+          draw.selectFeature(nextSnap[0].id)
+        } catch {
+          // ignore
+        }
+      }
+    }
+    syncingFromPropsRef.current = false
+
+    map.fitBounds(
+      [
+        [bbox.west, bbox.south],
+        [bbox.east, bbox.north],
+      ],
+      { padding: 70, duration: 420, maxZoom: 17 },
+    )
+  }, [bbox, bboxKey])
+
+  return <div ref={containerRef} className="h-full w-full bg-[#060910]" />
+}
+
+export function GlobeMapPicker({
+  open = true,
+  onClose,
+}: {
+  open?: boolean
+  onClose: () => void
+}) {
+  const geoCapabilities = useDroneLabStore((s) => s.geoCapabilities)
+  const loadGeoCapabilities = useDroneLabStore((s) => s.loadGeoCapabilities)
+  const recentRealWorldScenes = useDroneLabStore((s) => s.recentRealWorldScenes)
+  const loadRecentRealWorldScenes = useDroneLabStore((s) => s.loadRecentRealWorldScenes)
+  const loadRealWorldScene = useDroneLabStore((s) => s.loadRealWorldScene)
+  const buildRealWorldFromBbox = useDroneLabStore((s) => s.buildRealWorldFromBbox)
+  const cancelRealWorldBuildJob = useDroneLabStore((s) => s.cancelRealWorldBuildJob)
+  const realWorldBuildJob = useDroneLabStore((s) => s.realWorldBuildJob)
+  const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
+  const pickerInitialQuery = useDroneLabStore((s) => s.pickerInitialQuery)
+  const setPickerInitialQuery = useDroneLabStore((s) => s.setPickerInitialQuery)
+
+  const [viewMode, setViewMode] = useState<'globe' | 'map'>('globe')
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [regionFilter, setRegionFilter] = useState<FilterChip>('All')
+  const [sidebarFilter, setSidebarFilter] = useState('')
+
+  // Search bar state
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<GeoSearchResult[]>([])
+  const [searching, setSearching] = useState(false)
+  const [dropdownOpen, setDropdownOpen] = useState(false)
+  const [highlightIdx, setHighlightIdx] = useState(-1)
+  const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(() => loadRecentSearches())
+
+  // Selection state
+  const [placeName, setPlaceName] = useState('Shibuya Crossing')
+  const [centerLat, setCenterLat] = useState(35.6595)
+  const [centerLon, setCenterLon] = useState(139.7004)
+  const [bbox, setBbox] = useState<RealWorldBBox>(() => bboxFromCenterAndMeters(35.6595, 139.7004, 1000))
+  const [droppedPin, setDroppedPin] = useState<{
+    lat: number
+    lon: number
+    label: string
+    loading: boolean
+  } | null>(null)
+  const [showOsmLabels, setShowOsmLabels] = useState(true)
+  const [drawTool, setDrawTool] = useState<'select' | 'rectangle'>('select')
+  const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null)
+  const [loadingCachedId, setLoadingCachedId] = useState<string | null>(null)
+
+  const searchAbortRef = useRef<AbortController | null>(null)
+  const reverseAbortRef = useRef<AbortController | null>(null)
+
+  // Ensure capabilities & recent cached scenes are fresh on open
+  useEffect(() => {
+    if (!open) return
+    if (!geoCapabilities) loadGeoCapabilities().catch(() => {})
+    loadRecentRealWorldScenes().catch(() => {})
+  }, [open, geoCapabilities, loadGeoCapabilities, loadRecentRealWorldScenes])
+
+  // Consume initial query passed from EnvironmentPanel inline search
+  useEffect(() => {
+    if (open && pickerInitialQuery.trim()) {
+      setSearchQuery(pickerInitialQuery.trim())
+      setDropdownOpen(true)
+      setPickerInitialQuery('')
+    }
+  }, [open, pickerInitialQuery, setPickerInitialQuery])
+
+  // Debounced autocomplete search against /api/geo/search
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (!q) {
+      setSearchResults([])
+      setSearching(false)
+      return
+    }
+    const timer = window.setTimeout(async () => {
+      searchAbortRef.current?.abort()
+      const ac = new AbortController()
+      searchAbortRef.current = ac
+      setSearching(true)
+      try {
+        const res = await realworldApi.searchGeo(q, 8, ac.signal)
+        if (!ac.signal.aborted) {
+          setSearchResults(res)
+          setHighlightIdx(res.length > 0 ? 0 : -1)
+        }
+      } catch {
+        if (!ac.signal.aborted) setSearchResults([])
+      } finally {
+        if (!ac.signal.aborted) setSearching(false)
+      }
+    }, 260)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [searchQuery])
+
+  // Cleanup aborts on unmount
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort()
+      reverseAbortRef.current?.abort()
+    }
+  }, [])
+
+  const filteredPlaces = useMemo(() => {
+    const q = sidebarFilter.trim().toLowerCase()
+    return FEATURED_PLACES.filter((p) => {
+      if (regionFilter === 'Asia' || regionFilter === 'Europe' || regionFilter === 'Americas') {
+        if (p.region !== regionFilter) return false
+      } else if (regionFilter === 'Nature') {
+        if (!NATURE_TAGS.has(p.tag)) return false
+      } else if (regionFilter === 'Landmarks') {
+        if (!LANDMARK_TAGS.has(p.tag)) return false
+      }
+      if (!q) return true
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.country.toLowerCase().includes(q) ||
+        p.tag.toLowerCase().includes(q) ||
+        p.region.toLowerCase().includes(q)
+      )
+    })
+  }, [regionFilter, sidebarFilter])
+
+  const openAreaOnMap = useCallback(
+    (lat: number, lon: number, name: string, spanM = 1000, explicitBbox?: RealWorldBBox) => {
+      setPlaceName(name)
       setCenterLat(lat)
       setCenterLon(lon)
-      setZoom(14)
-      setLocationName(label)
-      setBbox({ south: lat - 0.005, north: lat + 0.005, west: lon - 0.0065, east: lon + 0.0065 })
-      setSearchStatus(`Centered on ${label}`)
-    } catch {
-      setSearchStatus('Offline or rate-limited — pick a preset or drag on map.')
-    }
-  }
+      setBbox(explicitBbox ?? bboxFromCenterAndMeters(lat, lon, spanM))
+      setViewMode('map')
+      setDropdownOpen(false)
+    },
+    [],
+  )
 
-  const handleFetchTerrain = async () => {
-    setFetching(true)
-    setFetchError(null)
-    const payload: GeoBBox = {
-      south: Number(bbox.south.toFixed(6)),
-      west: Number(bbox.west.toFixed(6)),
-      north: Number(bbox.north.toFixed(6)),
-      east: Number(bbox.east.toFixed(6)),
-      center_lat: Number(metrics.centerLat.toFixed(6)),
-      center_lon: Number(metrics.centerLon.toFixed(6)),
-      zoom: Math.round(zoom),
-      location_name: locationName,
-    }
+  const handleSelectSearchResult = useCallback(
+    (item: GeoSearchResult | RecentSearchEntry) => {
+      const shortName = item.display_name.split(',')[0]?.trim() || item.display_name
+      const nextRecent = saveRecentSearch({
+        display_name: item.display_name,
+        lat: item.lat,
+        lon: item.lon,
+        bbox: item.bbox,
+      })
+      setRecentSearches(nextRecent)
+      setSearchQuery(shortName)
+
+      let targetBbox: RealWorldBBox | undefined
+      if (item.bbox && item.bbox.length === 4) {
+        const candidate: RealWorldBBox = {
+          south: item.bbox[0],
+          west: item.bbox[1],
+          north: item.bbox[2],
+          east: item.bbox[3],
+        }
+        const dims = bboxDimensionsM(candidate)
+        const maxKm2 = geoCapabilities?.max_area_km2 ?? 25
+        if (dims.areaKm2 > 0.02 && dims.areaKm2 <= maxKm2) {
+          targetBbox = candidate
+        }
+      }
+      openAreaOnMap(item.lat, item.lon, shortName, 1200, targetBbox)
+    },
+    [geoCapabilities?.max_area_km2, openAreaOnMap],
+  )
+
+  const handleGlobeDropPin = useCallback(async (lat: number, lon: number) => {
+    setDroppedPin({
+      lat,
+      lon,
+      label: `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`,
+      loading: true,
+    })
+    reverseAbortRef.current?.abort()
+    const ac = new AbortController()
+    reverseAbortRef.current = ac
     try {
-      const env = await api.fetchGeoEnv(payload)
-      setEnv(env)
-      if (activeStage === 'device') setActiveStage('world')
-      onClose()
+      const rev = await realworldApi.reverseGeo(lat, lon, ac.signal)
+      if (!ac.signal.aborted) {
+        const label =
+          rev.display_name?.split(',').slice(0, 2).join(', ').trim() ||
+          `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`
+        setDroppedPin({ lat, lon, label, loading: false })
+      }
+    } catch {
+      if (!ac.signal.aborted) {
+        setDroppedPin({
+          lat,
+          lon,
+          label: `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`,
+          loading: false,
+        })
+      }
+    }
+  }, [])
+
+  const applyPresetSpan = useCallback(
+    (meters: number) => {
+      const next = bboxFromCenterAndMeters(centerLat, centerLon, meters)
+      setBbox(next)
+    },
+    [centerLat, centerLon],
+  )
+
+  const dims = useMemo(() => bboxDimensionsM(bbox), [bbox])
+  const maxAreaKm2 = geoCapabilities?.max_area_km2 ?? 25
+  const areaExceeded = dims.areaKm2 > maxAreaKm2
+  const estBuildMb = Math.max(1.2, Math.min(85, dims.areaKm2 * 6.5 + 1.8))
+
+  const handleStartBuild = useCallback(async () => {
+    if (areaExceeded) return
+    try {
+      await buildRealWorldFromBbox(bbox, placeName)
+      toast.success('Real-world 3D environment loaded', { description: placeName })
     } catch (err) {
-      setFetchError(err instanceof Error ? err.message : 'Failed to fetch terrain from backend.')
-    } finally {
-      setFetching(false)
+      toast.error('Real-world build failed', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }, [areaExceeded, bbox, buildRealWorldFromBbox, placeName])
+
+  const handleReloadCachedScene = useCallback(
+    async (sceneId: string, name: string) => {
+      setLoadingCachedId(sceneId)
+      try {
+        await loadRealWorldScene(sceneId)
+        setActiveStage('world')
+        onClose()
+        toast.success('Loaded cached scene', { description: name })
+      } catch (err) {
+        toast.error('Failed to load cached scene', {
+          description: err instanceof Error ? err.message : String(err),
+        })
+      } finally {
+        setLoadingCachedId(null)
+      }
+    },
+    [loadRealWorldScene, onClose, setActiveStage],
+  )
+
+  const dropdownItems = searchQuery.trim() ? searchResults : recentSearches
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setDropdownOpen(false)
+      return
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setDropdownOpen(true)
+      setHighlightIdx((i) => Math.min(dropdownItems.length - 1, i + 1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setHighlightIdx((i) => Math.max(0, i - 1))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (highlightIdx >= 0 && dropdownItems[highlightIdx]) {
+        handleSelectSearchResult(dropdownItems[highlightIdx])
+      } else if (dropdownItems[0]) {
+        handleSelectSearchResult(dropdownItems[0])
+      }
     }
   }
 
   if (!open) return null
 
+  const isBuilding =
+    realWorldBuildJob !== null &&
+    (realWorldBuildJob.status === 'queued' || realWorldBuildJob.status === 'running')
+  const buildError = realWorldBuildJob?.status === 'error' ? realWorldBuildJob.error : null
+  const activeStageIdx = BUILD_STAGES.findIndex((s) => s.id === realWorldBuildJob?.stage)
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
-      <div className="flex h-[min(780px,92vh)] w-[min(1180px,96vw)] flex-col overflow-hidden rounded-3xl border border-white/12 bg-[#08090c] shadow-2xl">
-        {/* Header */}
-        <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 px-5">
-          <div className="flex items-center gap-3">
-            <div className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.8)]" />
-            <div>
-              <h2 className="text-[15px] font-semibold text-white">Interactive 3D Globe & Real-World Area Picker</h2>
-              <p className="text-[11px] text-white/50">
-                Select any bounding box worldwide — downloads AWS Terrarium DEM + OSM 3D buildings
-              </p>
-            </div>
-            <span className="inline-flex shrink-0 items-center rounded-full border border-cyan-400/45 bg-cyan-500/20 px-2.5 py-0.5 text-[10px] font-semibold tracking-wider whitespace-nowrap text-cyan-200 uppercase">
-              GEO
-            </span>
-          </div>
-          <GlassButton material="tinted" size="sm" className="bg-zinc-800 text-white" onClick={onClose}>
-            Close
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#05070c] text-[#f5f5f7]">
+      {/* Top 48px Header + Autocomplete Search Bar */}
+      <div className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-[#080b12] px-3">
+        <div className="flex shrink-0 items-center gap-2">
+          <GlassButton
+            size="sm"
+            material="tinted"
+            className="bg-[#1e2636] text-white"
+            onClick={() => {
+              if (isBuilding) cancelRealWorldBuildJob()
+              onClose()
+            }}
+          >
+            ← Back
           </GlassButton>
+
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((o) => !o)}
+            className="cursor-pointer rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-neutral-300 transition hover:bg-white/10 hover:text-white"
+            title="Toggle curated places sidebar"
+          >
+            {sidebarOpen ? 'Hide Places' : 'Places (66)'}
+          </button>
+
+          <div className="hidden items-center gap-0.5 rounded-full border border-white/12 bg-black/60 p-0.5 sm:flex">
+            <button
+              type="button"
+              onClick={() => setViewMode('globe')}
+              className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                viewMode === 'globe' ? 'bg-[#0891b2] text-white' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              3D Globe
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('map')}
+              className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                viewMode === 'map' ? 'bg-[#0891b2] text-white' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              Satellite Map
+            </button>
+          </div>
         </div>
 
-        {/* Body: 3D Globe + 2D Slippy BBox Map */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-[360px_1fr]">
-          {/* Left column: 3D Globe + Preset Chips */}
-          <div className="flex min-h-0 flex-col gap-3">
-            <div className="relative min-h-[260px] flex-1 overflow-hidden rounded-2xl border border-white/10">
-              <GlobeCanvas selectedId={selectedLoc.id} onSelectPreset={selectPreset} />
-              <div className="pointer-events-none absolute top-2.5 left-3 text-[11px] font-medium tracking-wide text-cyan-300/85">
-                DIGITAL EARTH · DRAG TO ORBIT
+        {/* Autocomplete Search Input */}
+        <div className="relative min-w-[180px] flex-1 max-w-xl">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value)
+              setDropdownOpen(true)
+            }}
+            onFocus={() => setDropdownOpen(true)}
+            onBlur={() => window.setTimeout(() => setDropdownOpen(false), 160)}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Search any place, address, lat/lon (35.6595, 139.7005), DMS, or Google/OSM URL…"
+            className="studio-input h-8 w-full pr-16 text-[12px]"
+          />
+          {searching && (
+            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] text-cyan-300">
+              Searching…
+            </span>
+          )}
+          {!searching && searchQuery && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                setSearchQuery('')
+                setSearchResults([])
+              }}
+              className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded px-1 text-[11px] text-neutral-400 hover:text-white"
+            >
+              ✕
+            </button>
+          )}
+
+          {dropdownOpen && dropdownItems.length > 0 && (
+            <div className="absolute top-9 right-0 left-0 z-50 max-h-72 overflow-y-auto rounded-xl border border-white/15 bg-[#0b0f18]/98 p-1 shadow-[0_18px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+              {!searchQuery.trim() && (
+                <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-neutral-500 uppercase">
+                  Recent Searches
+                </div>
+              )}
+              {dropdownItems.map((item, idx) => (
+                <button
+                  key={`${item.lat}_${item.lon}_${idx}`}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    handleSelectSearchResult(item)
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                    idx === highlightIdx
+                      ? 'bg-cyan-500/20 text-white'
+                      : 'text-neutral-200 hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <span className="truncate text-[12px]">{item.display_name}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-neutral-400">
+                    {item.lat.toFixed(3)}, {item.lon.toFixed(3)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="hidden shrink-0 items-center gap-1.5 lg:flex">
+          <span className="inline-flex items-center rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-semibold tracking-wider text-cyan-200 uppercase">
+            REAL-WORLD GIS
+          </span>
+        </div>
+      </div>
+
+      {/* Body: Left Curated Sidebar + Main Globe/Satellite Stage */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Curated Sidebar */}
+        {sidebarOpen && (
+          <aside className="flex w-[268px] shrink-0 flex-col border-r border-white/10 bg-[#070a10]">
+            {/* Recent Cached Scenes */}
+            {recentRealWorldScenes.length > 0 && (
+              <div className="border-b border-white/10 p-2.5">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[10px] font-semibold tracking-wider text-emerald-300 uppercase">
+                    Recent Cached Scenes ({recentRealWorldScenes.length})
+                  </span>
+                  <span className="text-[9px] text-neutral-500">1-click</span>
+                </div>
+                <div className="flex max-h-32 flex-col gap-1 overflow-y-auto">
+                  {recentRealWorldScenes.map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      disabled={loadingCachedId !== null}
+                      onClick={() => handleReloadCachedScene(sc.id, sc.name)}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-1.5 text-left transition hover:border-emerald-400/50 hover:bg-emerald-500/15"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-semibold text-white">{sc.name}</div>
+                        <div className="font-mono text-[9px] text-neutral-400">
+                          {sc.stats ? `${sc.stats.buildings} bldgs · ${sc.stats.roads_km.toFixed(1)} km` : sc.id}
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-semibold text-emerald-300">
+                        {loadingCachedId === sc.id ? '…' : 'Load'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            <div className="grid grid-cols-2 gap-2">
-              {PRESET_LOCATIONS.map((loc) => {
-                const active = selectedLoc.id === loc.id
-                return (
-                  <button
-                    key={loc.id}
-                    type="button"
-                    onClick={() => selectPreset(loc)}
-                    className={`rounded-xl border px-3 py-2 text-left transition ${
-                      active
-                        ? 'border-cyan-400/70 bg-cyan-500/15 text-white'
-                        : 'border-white/10 bg-white/[0.03] text-white/75 hover:border-white/25 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">{loc.name}</div>
-                    <div className="text-[10px] text-white/45">{loc.subtitle}</div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Right column: Search + 2D Map + Readouts */}
-          <div className="flex min-h-0 flex-col gap-3">
-            <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
+            {/* Curated 66 Featured Places */}
+            <div className="flex min-h-0 flex-1 flex-col p-2.5">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[10px] font-semibold tracking-wider text-neutral-400 uppercase">
+                  Curated Places ({filteredPlaces.length}/{FEATURED_PLACES.length})
+                </span>
+              </div>
               <input
                 type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search city or landmark (Nominatim)…"
-                className="studio-input min-w-[200px] flex-1"
+                value={sidebarFilter}
+                onChange={(e) => setSidebarFilter(e.target.value)}
+                placeholder="Filter curated places…"
+                className="studio-input mb-2 h-7 text-[11px]"
               />
-              <GlassButton type="submit" material="tinted" size="sm" className="bg-zinc-800 text-white">
-                Search
-              </GlassButton>
-              <GlassButton
-                material="tinted"
-                size="sm"
-                className={mapMode === 'draw' ? 'bg-cyan-600 text-white' : 'bg-zinc-800 text-white'}
-                onClick={() => setMapMode('draw')}
-              >
-                Draw BBox
-              </GlassButton>
-              <GlassButton
-                material="tinted"
-                size="sm"
-                className={mapMode === 'pan' ? 'bg-cyan-600 text-white' : 'bg-zinc-800 text-white'}
-                onClick={() => setMapMode('pan')}
-              >
-                Pan
-              </GlassButton>
-              <GlassButton
-                material="tinted"
-                size="sm"
-                className="bg-zinc-800 text-white"
-                onClick={() => setZoom((z) => Math.max(10, z - 1))}
-              >
-                −
-              </GlassButton>
-              <GlassButton
-                material="tinted"
-                size="sm"
-                className="bg-zinc-800 text-white"
-                onClick={() => setZoom((z) => Math.min(18, z + 1))}
-              >
-                +
-              </GlassButton>
-            </form>
-
-            {searchStatus && <div className="text-[11px] text-cyan-300/80">{searchStatus}</div>}
-
-            <div className="min-h-[280px] flex-1">
-              <SlippyMapCanvas
-                centerLat={centerLat}
-                centerLon={centerLon}
-                zoom={zoom}
-                bbox={bbox}
-                mode={mapMode}
-                onPan={(lat, lon) => {
-                  setCenterLat(lat)
-                  setCenterLon(lon)
-                }}
-                onZoom={(delta) => setZoom((z) => Math.max(10, Math.min(18, z + delta)))}
-                onBBoxChange={setBbox}
-              />
-            </div>
-
-            {/* Live readout strip */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs">
-              <div className="flex flex-wrap gap-4 font-mono text-[11px] text-white/75">
-                <span>
-                  <span className="text-white/40">Center </span>
-                  {metrics.centerLat.toFixed(4)}, {metrics.centerLon.toFixed(4)}
-                </span>
-                <span>
-                  <span className="text-white/40">Span </span>
-                  {metrics.widthM}m × {metrics.heightM}m
-                </span>
-                <span>
-                  <span className="text-white/40">Area </span>
-                  <span className="text-cyan-300">{metrics.areaKm2} km²</span>
-                </span>
-                <span>
-                  <span className="text-white/40">Zoom </span>z{Math.round(zoom)}
-                </span>
+              <div className="mb-2 flex flex-wrap gap-1">
+                {FILTER_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setRegionFilter(chip)}
+                    className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
+                      regionFilter === chip
+                        ? 'bg-[#0891b2] text-white'
+                        : 'border border-white/10 bg-white/[0.03] text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
               </div>
-              <GlassButton
-                material="tinted"
-                size="md"
-                className="bg-cyan-600 text-white"
-                disabled={fetching}
-                onClick={handleFetchTerrain}
-              >
-                {fetching ? 'Fetching Terrain & OSM…' : 'Fetch Real 3D Terrain & Buildings (AWS + OSM)'}
-              </GlassButton>
+              <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
+                {filteredPlaces.map((p) => {
+                  const active = placeName === p.name && viewMode === 'map'
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => openAreaOnMap(p.lat, p.lon, p.name, p.defaultSpanM ?? 1200)}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
+                        active
+                          ? 'border-cyan-400/65 bg-cyan-500/15'
+                          : 'border-white/6 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-medium text-white">{p.name}</div>
+                        <div className="truncate text-[10px] text-neutral-500">
+                          {p.country} · {p.region}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-full border border-white/10 bg-black/40 px-1.5 py-0.5 text-[9px] text-cyan-300">
+                        {p.tag}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-            {fetchError && <div className="text-xs text-rose-400">{fetchError}</div>}
+          </aside>
+        )}
+
+        {/* Main Stage: 3D Globe OR Satellite Area Map */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {viewMode === 'globe' ? (
+            <div className="relative min-h-0 flex-1">
+              <InteractiveGlobeView
+                places={filteredPlaces}
+                droppedPin={droppedPin}
+                onSelectPlace={(lat, lon, name, spanM) => openAreaOnMap(lat, lon, name, spanM)}
+                onDropPin={handleGlobeDropPin}
+              />
+
+              {/* Floating Dropped Pin Action Card */}
+              {droppedPin && (
+                <div className="absolute right-4 bottom-4 left-4 z-20 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/45 bg-[#070b14]/92 px-4 py-3 shadow-[0_16px_48px_rgba(0,0,0,0.75)] backdrop-blur-xl">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                      <span className="truncate text-[13px] font-semibold text-white">
+                        {droppedPin.loading ? 'Resolving location…' : droppedPin.label}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-neutral-400">
+                      {droppedPin.lat.toFixed(5)}°, {droppedPin.lon.toFixed(5)}°
+                    </div>
+                  </div>
+                  <GlassButton
+                    size="sm"
+                    material="tinted"
+                    className="bg-[#047857] text-white"
+                    onClick={() => openAreaOnMap(droppedPin.lat, droppedPin.lon, droppedPin.label, 1000)}
+                  >
+                    Select Area Here →
+                  </GlassButton>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {/* Map Floating Top-Left Toolbar */}
+              <div className="pointer-events-auto absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5">
+                <GlassButton
+                  size="sm"
+                  material="tinted"
+                  className="bg-[#1e2636] text-white"
+                  onClick={() => setViewMode('globe')}
+                >
+                  ← Back to 3D Globe
+                </GlassButton>
+
+                <div className="flex items-center gap-0.5 rounded-full border border-white/15 bg-black/75 p-0.5 backdrop-blur-md">
+                  <button
+                    type="button"
+                    onClick={() => setDrawTool('select')}
+                    className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                      drawTool === 'select' ? 'bg-[#047857] text-white' : 'text-neutral-300 hover:text-white'
+                    }`}
+                  >
+                    Move / Resize
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawTool('rectangle')}
+                    className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                      drawTool === 'rectangle' ? 'bg-[#0891b2] text-white' : 'text-neutral-300 hover:text-white'
+                    }`}
+                  >
+                    Draw Box
+                  </button>
+                </div>
+
+                {/* Instant Preset Size Buttons */}
+                <div className="flex items-center gap-0.5 rounded-full border border-white/15 bg-black/75 p-0.5 backdrop-blur-md">
+                  {PRESET_SPANS_M.map((sp) => (
+                    <button
+                      key={sp.label}
+                      type="button"
+                      onClick={() => applyPresetSpan(sp.meters)}
+                      className="cursor-pointer rounded-full px-2 py-1 text-[10px] font-semibold text-neutral-300 transition hover:bg-white/15 hover:text-white"
+                    >
+                      {sp.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOsmLabels((v) => !v)}
+                  className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md transition ${
+                    showOsmLabels
+                      ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                      : 'border-white/15 bg-black/75 text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  Labels {showOsmLabels ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              {/* Live Cursor Lat/Lon Readout */}
+              {cursorCoords && (
+                <div className="pointer-events-none absolute right-14 bottom-20 z-20 rounded-lg border border-white/12 bg-black/70 px-2.5 py-1 font-mono text-[10px] text-neutral-300 backdrop-blur-md">
+                  {cursorCoords.lat.toFixed(5)}°, {cursorCoords.lon.toFixed(5)}°
+                </div>
+              )}
+
+              {/* MapLibre + TerraDraw Canvas */}
+              <div className="min-h-0 flex-1">
+                <SatelliteMapView
+                  centerLat={centerLat}
+                  centerLon={centerLon}
+                  bbox={bbox}
+                  showOsmLabels={showOsmLabels}
+                  drawTool={drawTool}
+                  onBBoxChange={setBbox}
+                  onCursorMove={(lat, lon) => setCursorCoords({ lat, lon })}
+                  onMapCenterChange={(lat, lon) => {
+                    setCenterLat(lat)
+                    setCenterLon(lon)
+                  }}
+                />
+              </div>
+
+              {/* Bottom Action & Readout Bar */}
+              <div className="z-20 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-[#080b12] px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+                  <div className="font-semibold text-white">{placeName}</div>
+                  <div className="font-mono text-neutral-300">
+                    {Math.round(dims.widthM)}m × {Math.round(dims.heightM)}m
+                  </div>
+                  <div className={`font-mono font-semibold ${areaExceeded ? 'text-rose-400' : 'text-cyan-300'}`}>
+                    {dims.areaKm2.toFixed(2)} km²
+                    {areaExceeded && ` (max ${maxAreaKm2} km²)`}
+                  </div>
+                  <div className="font-mono text-neutral-400">Est. ~{estBuildMb.toFixed(1)} MB</div>
+                </div>
+
+                <GlassButton
+                  size="md"
+                  material="tinted"
+                  disabled={areaExceeded || isBuilding}
+                  onClick={handleStartBuild}
+                  className={areaExceeded ? 'bg-[#3f1d24] text-rose-200' : 'bg-[#047857] text-white'}
+                >
+                  {isBuilding ? 'Building 3D World…' : 'Load Real-World 3D Environment'}
+                </GlassButton>
+              </div>
+            </div>
+          )}
+
+          {/* Attribution Footer */}
+          <div className="flex shrink-0 items-center justify-between border-t border-white/8 bg-[#05070c] px-3 py-1 text-[10px] text-neutral-500">
+            <span>© OpenStreetMap contributors (ODbL) · Imagery © Esri · Terrain: AWS Terrain Tiles</span>
+            <span className="font-mono">Max area: {maxAreaKm2} km²</span>
           </div>
+
+          {/* Live SSE Build Progress / Error Overlay */}
+          {(isBuilding || buildError) && (
+            <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/82 p-6 backdrop-blur-md">
+              <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0a0f1a] p-5 shadow-2xl">
+                {buildError ? (
+                  <>
+                    <div className="flex items-center gap-2 text-rose-400">
+                      <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                      <h3 className="text-[14px] font-semibold">Real-World Build Failed</h3>
+                    </div>
+                    <p className="mt-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 font-mono text-[11px] leading-relaxed text-rose-200">
+                      {buildError}
+                    </p>
+                    <p className="mt-2 text-[11px] text-neutral-400">
+                      Real-world mode never substitutes fake terrain. Check network/Overpass availability or try a smaller bounding box.
+                    </p>
+                    <div className="mt-4 flex items-center justify-end gap-2">
+                      <GlassButton
+                        size="sm"
+                        material="tinted"
+                        className="bg-[#1e2636] text-white"
+                        onClick={cancelRealWorldBuildJob}
+                      >
+                        Dismiss
+                      </GlassButton>
+                      <GlassButton
+                        size="sm"
+                        material="tinted"
+                        className="bg-[#0891b2] text-white"
+                        onClick={handleStartBuild}
+                      >
+                        Retry Build
+                      </GlassButton>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-cyan-400" />
+                        <h3 className="text-[14px] font-semibold text-white">
+                          Building {placeName}
+                        </h3>
+                      </div>
+                      <span className="font-mono text-[12px] font-semibold text-cyan-300">
+                        {Math.round((realWorldBuildJob?.progress ?? 0) * 100)}%
+                      </span>
+                    </div>
+
+                    <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
+                        style={{
+                          width: `${Math.max(4, Math.min(100, (realWorldBuildJob?.progress ?? 0) * 100))}%`,
+                        }}
+                      />
+                    </div>
+
+                    <p className="mt-2.5 text-[11px] text-neutral-300">
+                      {realWorldBuildJob?.message || 'Preparing pipeline…'}
+                    </p>
+
+                    <div className="mt-3 grid grid-cols-2 gap-1.5">
+                      {BUILD_STAGES.map((st, idx) => {
+                        const done = activeStageIdx > idx
+                        const current = activeStageIdx === idx
+                        return (
+                          <div
+                            key={st.id}
+                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] ${
+                              current
+                                ? 'border-cyan-400/55 bg-cyan-500/15 text-cyan-200'
+                                : done
+                                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                                  : 'border-white/8 bg-white/[0.02] text-neutral-500'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                current
+                                  ? 'animate-pulse bg-cyan-400'
+                                  : done
+                                    ? 'bg-emerald-400'
+                                    : 'bg-neutral-600'
+                              }`}
+                            />
+                            <span>{st.label}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    <div className="mt-4 flex justify-end">
+                      <GlassButton
+                        size="sm"
+                        material="tinted"
+                        className="bg-[#1e2636] text-white"
+                        onClick={cancelRealWorldBuildJob}
+                      >
+                        Cancel
+                      </GlassButton>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

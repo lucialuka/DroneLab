@@ -12,15 +12,57 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return false
 }
 
+const FLIGHT_KEYS = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'KeyQ',
+  'KeyE',
+  'Space',
+  'ShiftLeft',
+  'ShiftRight',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+])
+
 export function useKeyboardControl() {
   const heldRef = useRef<Set<string>>(new Set())
-  const stickyRef = useRef(false)
-  const hoverHoldRef = useRef(false)
 
   useEffect(() => {
     const computeAndSend = (force = false) => {
       const held = heldRef.current
       const store = useDroneLabStore.getState()
+      const sticky = store.manualControlState.sticky
+      const hoverHold = store.manualControlState.hoverHold
+
+      // Yield WASD/flight keys to Free-Fly camera whenever cameraMode === 'freefly' and manual drone control is NOT locked on
+      if (store.cameraMode === 'freefly' && !sticky && !hoverHold) {
+        if (held.size > 0) held.clear()
+        if (store.manualControlState.active) {
+          store.setManualControlState({
+            active: false,
+            throttle: 0,
+            pitch: 0,
+            roll: 0,
+            yaw: 0,
+            pressedKeys: [],
+          })
+          store.sendWsMessage({
+            type: 'manual_control',
+            active: false,
+            sticky: false,
+            throttle: 0,
+            pitch: 0,
+            roll: 0,
+            yaw: 0,
+            hover_hold: false,
+          })
+        }
+        return
+      }
 
       let pitch = 0
       let roll = 0
@@ -37,13 +79,13 @@ export function useKeyboardControl() {
       if (held.has('ShiftLeft') || held.has('ShiftRight')) throttle -= 1
 
       const hasInput = pitch !== 0 || roll !== 0 || yaw !== 0 || throttle !== 0
-      const active = stickyRef.current || hoverHoldRef.current || hasInput
+      const active = sticky || hoverHold || hasInput
 
       const pressedKeys = Array.from(held)
       store.setManualControlState({
         active,
-        sticky: stickyRef.current,
-        hoverHold: hoverHoldRef.current,
+        sticky,
+        hoverHold,
         throttle,
         pitch,
         roll,
@@ -55,12 +97,12 @@ export function useKeyboardControl() {
         store.sendWsMessage({
           type: 'manual_control',
           active,
-          sticky: stickyRef.current,
+          sticky,
           throttle,
           pitch,
           roll,
           yaw,
-          hover_hold: hoverHoldRef.current,
+          hover_hold: hoverHold,
         })
       }
     }
@@ -69,7 +111,22 @@ export function useKeyboardControl() {
       if (isTypingTarget(e.target)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
 
+      const store = useDroneLabStore.getState()
+      // Never intercept keyboard shortcuts while the full-center Globe/Map picker is open
+      if (store.mapPickerOpen) return
+
       const code = e.code
+
+      // Yield WASD/Space/Shift/Q/E/Arrows to SceneEngine free-fly camera when freefly active and manual override NOT locked
+      if (
+        store.cameraMode === 'freefly' &&
+        !store.manualControlState.sticky &&
+        !store.manualControlState.hoverHold &&
+        FLIGHT_KEYS.has(code)
+      ) {
+        return
+      }
+
       if (
         code === 'Space' ||
         code === 'ArrowUp' ||
@@ -84,46 +141,40 @@ export function useKeyboardControl() {
 
       // One-shot global hotkeys
       if (code === 'KeyM') {
-        stickyRef.current = !stickyRef.current
-        if (!stickyRef.current) hoverHoldRef.current = false
+        const nextSticky = !store.manualControlState.sticky
+        store.setManualControlState({
+          sticky: nextSticky,
+          active: nextSticky,
+          hoverHold: nextSticky ? store.manualControlState.hoverHold : false,
+        })
         computeAndSend(true)
-        toast(stickyRef.current ? 'Manual override locked ON' : 'Manual override returned to AI')
+        toast(nextSticky ? 'Manual override locked ON' : 'Manual override returned to AI')
         return
       }
       if (code === 'KeyH') {
-        hoverHoldRef.current = !hoverHoldRef.current
-        if (hoverHoldRef.current) stickyRef.current = true
+        const nextHover = !store.manualControlState.hoverHold
+        const nextSticky = nextHover ? true : store.manualControlState.sticky
+        store.setManualControlState({
+          hoverHold: nextHover,
+          sticky: nextSticky,
+          active: nextSticky || nextHover,
+        })
         computeAndSend(true)
-        toast(hoverHoldRef.current ? 'Hover hold engaged' : 'Hover hold released')
+        toast(nextHover ? 'Hover hold engaged' : 'Hover hold released')
         return
       }
       if (code === 'KeyR') {
-        useDroneLabStore.getState().resetEpisodeLive()
+        store.resetEpisodeLive()
         toast('Episode reset')
         return
       }
       if (code === 'KeyB') {
-        useDroneLabStore.getState().triggerIncidentLive()
+        store.triggerIncidentLive()
         toast('Dynamic incident triggered')
         return
       }
 
-      const relevant =
-        code === 'KeyW' ||
-        code === 'KeyA' ||
-        code === 'KeyS' ||
-        code === 'KeyD' ||
-        code === 'KeyQ' ||
-        code === 'KeyE' ||
-        code === 'Space' ||
-        code === 'ShiftLeft' ||
-        code === 'ShiftRight' ||
-        code === 'ArrowUp' ||
-        code === 'ArrowDown' ||
-        code === 'ArrowLeft' ||
-        code === 'ArrowRight'
-
-      if (!relevant) return
+      if (!FLIGHT_KEYS.has(code)) return
       heldRef.current.add(code)
       computeAndSend(true)
     }
@@ -148,7 +199,13 @@ export function useKeyboardControl() {
 
     // Keep streaming manual control heartbeat at 20Hz while sticky or keys held
     const timer = window.setInterval(() => {
-      if (heldRef.current.size > 0 || stickyRef.current || hoverHoldRef.current) {
+      const st = useDroneLabStore.getState()
+      if (st.mapPickerOpen) return
+      if (
+        heldRef.current.size > 0 ||
+        st.manualControlState.sticky ||
+        st.manualControlState.hoverHold
+      ) {
         computeAndSend(false)
       }
     }, 50)

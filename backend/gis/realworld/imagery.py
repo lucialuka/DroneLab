@@ -1,0 +1,131 @@
+"""Esri World Imagery tile stitcher producing an exact-bbox north-up JPEG mosaic."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+from typing import Callable, Optional, Tuple
+
+import httpx
+from PIL import Image
+
+from backend.gis.realworld.geo import latlon_to_tile_float, tile_bounds_for_bbox
+from backend.gis.realworld.tiles import TileFetchError, fetch_tile
+
+MAX_IMAGERY_SIDE_PX = 8192
+MAX_IMAGERY_TILES = 256
+DEFAULT_IMAGERY_ZOOM = 18
+JPEG_QUALITY = 88
+
+
+def choose_imagery_zoom(
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    requested_zoom: Optional[int] = None,
+) -> int:
+    """Pick the highest zoom <= requested_zoom (default 18) whose cropped mosaic fits <= 8192 px."""
+    start_z = int(requested_zoom) if requested_zoom is not None else DEFAULT_IMAGERY_ZOOM
+    start_z = max(10, min(19, start_z))
+    for z in range(start_z, 9, -1):
+        fx0, fy0 = latlon_to_tile_float(north, west, z)
+        fx1, fy1 = latlon_to_tile_float(south, east, z)
+        px_w = abs(fx1 - fx0) * 256.0
+        px_h = abs(fy1 - fy0) * 256.0
+        tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, z)
+        n_tiles = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
+        if max(px_w, px_h) <= MAX_IMAGERY_SIDE_PX and n_tiles <= MAX_IMAGERY_TILES:
+            return z
+    return 10
+
+
+def _stitch_and_crop(
+    tile_items: list[Tuple[int, int, bytes]],
+    tx0: int,
+    ty0: int,
+    nx: int,
+    ny: int,
+    zoom: int,
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+) -> Tuple[bytes, int, int]:
+    """Stitch RGB tiles, crop to exact bbox (north-up), cap long side <= 8192, encode JPEG."""
+    mosaic = Image.new("RGB", (nx * 256, ny * 256))
+    for tx, ty, raw in tile_items:
+        tile_img = Image.open(io.BytesIO(raw)).convert("RGB")
+        if tile_img.size != (256, 256):
+            tile_img = tile_img.resize((256, 256), Image.Resampling.BILINEAR)
+        mosaic.paste(tile_img, ((tx - tx0) * 256, (ty - ty0) * 256))
+
+    fx0, fy0 = latlon_to_tile_float(north, west, zoom)
+    fx1, fy1 = latlon_to_tile_float(south, east, zoom)
+    left = max(0, min(mosaic.width - 2, int(round((fx0 - tx0) * 256.0))))
+    top = max(0, min(mosaic.height - 2, int(round((fy0 - ty0) * 256.0))))
+    right = max(left + 2, min(mosaic.width, int(round((fx1 - tx0) * 256.0))))
+    bottom = max(top + 2, min(mosaic.height, int(round((fy1 - ty0) * 256.0))))
+
+    cropped = mosaic.crop((left, top, right, bottom))
+    w, h = cropped.size
+    if max(w, h) > MAX_IMAGERY_SIDE_PX:
+        scale = MAX_IMAGERY_SIDE_PX / float(max(w, h))
+        new_w = max(2, int(round(w * scale)))
+        new_h = max(2, int(round(h * scale)))
+        cropped = cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        w, h = cropped.size
+
+    buf = io.BytesIO()
+    cropped.save(buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    return buf.getvalue(), w, h
+
+
+async def build_imagery(
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    *,
+    imagery_zoom: Optional[int] = None,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> Tuple[bytes, int, int, int, str]:
+    """Fetch Esri World Imagery tiles for bbox and stitch into one north-up JPEG mosaic.
+
+    Returns (jpeg_bytes, width, height, zoom, source_status).
+    Raises RuntimeError if tiles cannot be fetched (NO synthetic fallback).
+    """
+    zoom = choose_imagery_zoom(south, west, north, east, requested_zoom=imagery_zoom)
+    tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, zoom)
+    nx = tx1 - tx0 + 1
+    ny = ty1 - ty0 + 1
+
+    if progress_cb:
+        progress_cb(0.1, f"Fetching {nx}x{ny} satellite imagery tiles (z{zoom})...")
+
+    coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        async def _get_one(tx: int, ty: int) -> Tuple[int, int, bytes, bool]:
+            raw, _, from_cache = await fetch_tile("imagery", zoom, tx, ty, client=client)
+            return tx, ty, raw, from_cache
+
+        try:
+            results = await asyncio.gather(*(_get_one(tx, ty) for tx, ty in coords))
+        except TileFetchError as exc:
+            raise RuntimeError(f"Failed to fetch Esri World Imagery tiles (z{zoom}): {exc}") from exc
+
+    all_cached = all(r[3] for r in results)
+    source_status = "cache" if all_cached else "live"
+
+    if progress_cb:
+        progress_cb(0.75, f"Stitching {nx}x{ny} satellite mosaic...")
+
+    tile_items = [(tx, ty, raw) for tx, ty, raw, _ in results]
+    jpeg_bytes, w, h = await asyncio.to_thread(
+        _stitch_and_crop, tile_items, tx0, ty0, nx, ny, zoom, south, west, north, east
+    )
+
+    if progress_cb:
+        progress_cb(1.0, f"Satellite imagery ready ({w}x{h} px, z{zoom})")
+    return jpeg_bytes, w, h, zoom, source_status

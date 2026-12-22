@@ -290,6 +290,7 @@ class EnvironmentSpec(BaseModel):
     spawn_position: List[float] = Field(default_factory=lambda: [0.0, 0.0, 2.5])
     incidents: List[IncidentSpec] = Field(default_factory=list)
     world_asset_url: Optional[str] = None
+    real_world_scene_id: Optional[str] = None
     weather: WeatherType = "clear"
     source_metadata: Dict[str, Any] = Field(default_factory=dict)
 
@@ -309,6 +310,21 @@ class RewardConfig(BaseModel):
     human_bc_weight: float = 1.5
     custom_expression: str = ""
     preset_name: str = "balanced_flight"
+
+
+class DomainRandomizationConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = False
+    seed: int = 42
+    wind_range_mps: List[float] = Field(default_factory=lambda: [-4.0, 4.0])
+    turbulence_range: List[float] = Field(default_factory=lambda: [0.05, 0.45])
+    mass_scale_range: List[float] = Field(default_factory=lambda: [0.85, 1.15])
+    battery_sag_scale_range: List[float] = Field(default_factory=lambda: [0.8, 1.4])
+    initial_soc_range: List[float] = Field(default_factory=lambda: [0.65, 1.0])
+    spawn_jitter_m: float = 1.5
+    obstacle_jitter_m: float = 0.0
+    extra_obstacles: int = 0
 
 
 class RLConfig(BaseModel):
@@ -333,6 +349,12 @@ class RLConfig(BaseModel):
     human_override_enabled: bool = True
     seed: int = 42
     reward: RewardConfig = Field(default_factory=RewardConfig)
+    task: Literal["waypoint_nav", "obstacle_avoidance", "flight_control", "incident_recovery"] = "obstacle_avoidance"
+    num_envs: int = 4
+    headless: bool = False
+    render_vision: bool = False
+    domain_randomization: DomainRandomizationConfig = Field(default_factory=DomainRandomizationConfig)
+    resume_checkpoint: Optional[str] = None
 
 
 class ModelHostConfig(BaseModel):
@@ -397,6 +419,11 @@ class SimStateSnapshot(BaseModel):
     grounded: bool = False
     gps_jammed: bool = False
     failed_motors: List[int] = Field(default_factory=list)
+    sensors: Dict[str, Any] = Field(default_factory=dict)
+    contact_count: int = 0
+    contact_impulse_n_s: float = 0.0
+    min_incident_dist_m: float = 999.0
+    jerk: float = 0.0
 
 
 class SimFrame(BaseModel):
@@ -421,3 +448,78 @@ class SimFrame(BaseModel):
     lidar_rays_world: List[List[float]] = Field(default_factory=list)
     trajectory: List[List[float]] = Field(default_factory=list)
     fps: float = 30.0
+
+
+class CourseBuildRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    preset_id: Optional[str] = None
+    course_type: Literal["slalom", "pillars", "corridor", "urban_canyon", "custom"] = "pillars"
+    num_obstacles: int = 12
+    area_size_m: float = 120.0
+    min_height_m: float = 6.0
+    max_height_m: float = 24.0
+    seed: int = 42
+    include_trees: bool = False
+    add_waypoints: bool = True
+
+
+class ParallelCollectRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    num_envs: int = 4
+    steps_per_env: int = 250
+    task: str = "obstacle_avoidance"
+    domain_randomization: DomainRandomizationConfig = Field(default_factory=DomainRandomizationConfig)
+    policy_path: Optional[str] = None
+    seed: int = 42
+    export_format: Optional[Literal["jsonl", "csv", "parquet", "npz", "lerobot_zip"]] = None
+    clear_existing: bool = False
+
+
+class HeadlessTrainRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    rl_config: Optional[RLConfig] = None
+    total_steps: int = 8192
+    eval_episodes: int = 5
+    export_precision: PrecisionType = "fp32"
+
+
+class PolicyEvalRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    artifact_path: Optional[str] = None
+    num_episodes: int = 5
+    seed: int = 100
+    deterministic: bool = True
+
+
+class LoadPolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    artifact_path: str
+    start_eval_preview: bool = True
+
+
+class Local1BExperimentRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    model_id: str = "Qwen/Qwen2.5-1.5B-Instruct"
+    preset_id: str = "urban_corridor"
+    max_steps: int = 120
+    decision_stride: int = 10
+    run_bc_distill: bool = True
+    seed: int = 42
+
+
+class JobStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    job_id: str
+    kind: str
+    status: Literal["queued", "running", "completed", "failed"]
+    progress_pct: float
+    message: str
+    result: Optional[Dict[str, Any]] = None
+    error: Optional[str] = None

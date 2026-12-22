@@ -12,24 +12,41 @@ Coordinate Convention (ENU right-handed):
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from backend.physics.collision_mesh import MeshCollider
+from backend.physics.constants import (
+    DRYDEN_TAU_S,
+    FIXED_CONTROL_DT,
+    G0,
+    MAX_ANG_VEL_RADS,
+    MAX_LIN_VEL_MPS,
+    MIN_MOTOR_TAU_S,
+    RHO_STD,
+)
 from backend.physics.control_mixer import (
     ControlMixer,
     _quat_to_euler,
     _quat_to_rotmat,
     compute_derived_metrics,
 )
+from backend.gis.realworld.builder import load_realworld_sampler_and_collision
+from backend.gis.realworld.collision import RealWorldCollisionWorld
+from backend.gis.realworld.terrain import TerrainSampler
 from backend.physics.incidents import IncidentManager
+from backend.physics.sensors import SensorSuite
 from backend.schemas.models import EnvironmentSpec, RobotSpec, SimFrame, SimStateSnapshot
 
-G0 = 9.80665
+logger = logging.getLogger("dronelab.physics.engine")
 
 
 def _quat_normalize(q: np.ndarray) -> np.ndarray:
+    if not np.all(np.isfinite(q)):
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
     n = float(np.linalg.norm(q))
     if n < 1e-12:
         return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
@@ -101,13 +118,20 @@ class PhysicsEngine:
         self._I_inv = np.eye(3, dtype=np.float64)
         self.mixer = ControlMixer(robot)
         self.incidents = IncidentManager(env.incidents, num_motors=max(1, len(robot.actuators)))
+        self.sensors = SensorSuite(robot.sensors, seed=42)
 
-        # Terrain cache
+        # Terrain & collision caches (synthetic heightfield, real-world GIS, custom 3D mesh)
         self._heights: np.ndarray = np.zeros((2, 2), dtype=np.float64)
         self._grid_size: int = 2
         self._terrain_size: float = 200.0
         self._half_size: float = 100.0
+        self._half_w: float = 100.0
+        self._half_h: float = 100.0
         self._cell_m: float = 200.0
+        self._rw_scene: Optional[Dict[str, Any]] = None
+        self._rw_sampler: Optional[TerrainSampler] = None
+        self._rw_collision: Optional[RealWorldCollisionWorld] = None
+        self._mesh_collider: Optional[MeshCollider] = None
 
         # Dynamic state
         self.t: float = 0.0
@@ -119,6 +143,9 @@ class PhysicsEngine:
         self.actuator_outputs = np.zeros(max(1, len(robot.actuators)), dtype=np.float64)
         self.prev_action = np.zeros(self.action_dim, dtype=np.float64)
         self.last_jerk: float = 0.0
+        self._last_acc_world = np.zeros(3, dtype=np.float64)
+        self.contact_count: int = 0
+        self.contact_impulse_n_s: float = 0.0
 
         # Power / battery
         self.battery_soc: float = 1.0
@@ -146,7 +173,7 @@ class PhysicsEngine:
         # Trajectory ring buffer
         self.trajectory: List[List[float]] = []
         self._last_events: List[Dict[str, Any]] = []
-        self._effective_rho: float = 1.225
+        self._effective_rho: float = RHO_STD
 
         self._rebuild_robot_cache()
         self._rebuild_env_cache()
@@ -194,6 +221,7 @@ class PhysicsEngine:
         )
         self._I_inv = np.linalg.inv(self._I)
         self.mixer = ControlMixer(self.robot)
+        self.sensors = SensorSuite(self.robot.sensors, seed=42)
         n_act = max(1, len(self.robot.actuators))
         self.motor_omegas = np.zeros(n_act, dtype=np.float64)
         self.actuator_outputs = np.zeros(n_act, dtype=np.float64)
@@ -202,26 +230,54 @@ class PhysicsEngine:
         self._build_lidar_directions()
 
     def _rebuild_env_cache(self) -> None:
-        ter = self.env.terrain
-        g = max(2, int(ter.grid_size))
-        self._grid_size = g
-        self._terrain_size = max(10.0, float(ter.size_m))
-        self._half_size = 0.5 * self._terrain_size
-        self._cell_m = self._terrain_size / float(g - 1)
-        if len(ter.heights) == g * g:
-            self._heights = np.array(ter.heights, dtype=np.float64).reshape((g, g))
+        if self.env.real_world_scene_id:
+            scene, sampler, collision = load_realworld_sampler_and_collision(self.env.real_world_scene_id)
+            self._rw_scene = scene
+            self._rw_sampler = sampler
+            self._rw_collision = collision
+            self._grid_size = max(sampler.rows, sampler.cols)
+            self._terrain_size = max(sampler.width_m, sampler.height_m)
+            self._half_w = sampler.half_w
+            self._half_h = sampler.half_h
+            self._half_size = max(sampler.half_w, sampler.half_h)
+            self._cell_m = min(sampler.dx, sampler.dy)
+            self._heights = np.zeros((2, 2), dtype=np.float64)
         else:
-            self._heights = np.zeros((g, g), dtype=np.float64)
+            self._rw_scene = None
+            self._rw_sampler = None
+            self._rw_collision = None
+            ter = self.env.terrain
+            g = max(2, int(ter.grid_size))
+            self._grid_size = g
+            self._terrain_size = max(10.0, float(ter.size_m))
+            self._half_size = 0.5 * self._terrain_size
+            self._half_w = self._half_size
+            self._half_h = self._half_size
+            self._cell_m = self._terrain_size / float(g - 1)
+            if len(ter.heights) == g * g:
+                self._heights = np.array(ter.heights, dtype=np.float64).reshape((g, g))
+            else:
+                self._heights = np.zeros((g, g), dtype=np.float64)
 
         p = self.env.physics
         self._effective_rho = (
             float(p.air_density_kgm3)
-            if abs(p.air_density_kgm3 - 1.225) > 0.02
+            if abs(p.air_density_kgm3 - RHO_STD) > 0.02
             else compute_air_density(p.temperature_c, p.pressure_hpa, p.humidity_pct)
         )
         self.incidents.set_incidents(
             self.env.incidents, num_motors=max(1, len(self.robot.actuators))
         )
+        self._mesh_collider = None
+        if self.env.world_asset_url:
+            try:
+                self._mesh_collider = MeshCollider.from_asset_url(self.env.world_asset_url)
+            except Exception as exc:
+                logger.warning(
+                    "Unable to build MeshCollider for world_asset_url=%r: %s",
+                    self.env.world_asset_url,
+                    exc,
+                )
 
     def _build_lidar_directions(self) -> None:
         n = self._lidar_ray_count()
@@ -256,7 +312,9 @@ class PhysicsEngine:
         self.reset()
 
     def terrain_height(self, x: float, y: float) -> float:
-        """Bilinear heightfield interpolation H(x, y)."""
+        """Bilinear heightfield interpolation H(x, y), or TerrainSampler for real-world scenes."""
+        if self._rw_sampler is not None:
+            return self._rw_sampler.height_at(x, y)
         u = (x + self._half_size) / self._cell_m
         v = (y + self._half_size) / self._cell_m
         g = self._grid_size
@@ -276,8 +334,33 @@ class PhysicsEngine:
         h1 = h01 * (1.0 - fu) + h11 * fu
         return float(h0 * (1.0 - fv) + h1 * fv)
 
+    def heights_at(self, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+        """Vectorized bilinear heightfield interpolation H(xs, ys), or TerrainSampler."""
+        if self._rw_sampler is not None:
+            return self._rw_sampler.heights_at(xs, ys)
+        xs_a = np.asarray(xs, dtype=np.float64)
+        ys_a = np.asarray(ys, dtype=np.float64)
+        g = self._grid_size
+        u = np.clip((xs_a + self._half_size) / self._cell_m, 0.0, float(g - 1.0001))
+        v = np.clip((ys_a + self._half_size) / self._cell_m, 0.0, float(g - 1.0001))
+        c0 = np.floor(u).astype(np.int64)
+        r0 = np.floor(v).astype(np.int64)
+        c1 = np.minimum(g - 1, c0 + 1)
+        r1 = np.minimum(g - 1, r0 + 1)
+        fu = u - c0
+        fv = v - r0
+        h00 = self._heights[r0, c0]
+        h10 = self._heights[r0, c1]
+        h01 = self._heights[r1, c0]
+        h11 = self._heights[r1, c1]
+        h0 = h00 * (1.0 - fu) + h10 * fu
+        h1 = h01 * (1.0 - fu) + h11 * fu
+        return (h0 * (1.0 - fv) + h1 * fv).astype(np.float64)
+
     def terrain_normal(self, x: float, y: float) -> np.ndarray:
-        """Unit surface normal from central finite differences on H(x, y)."""
+        """Unit surface normal from central finite differences on H(x, y), or TerrainSampler."""
+        if self._rw_sampler is not None:
+            return self._rw_sampler.normal_at(x, y)
         eps = max(0.25, self._cell_m * 0.5)
         dhdx = (self.terrain_height(x + eps, y) - self.terrain_height(x - eps, y)) / (2.0 * eps)
         dhdy = (self.terrain_height(x, y + eps) - self.terrain_height(x, y - eps)) / (2.0 * eps)
@@ -287,6 +370,10 @@ class PhysicsEngine:
     def water_level_at(self, x: float, y: float) -> Tuple[bool, float, np.ndarray]:
         """Return (is_over_water, water_level_z, flow_mps) at world (x, y)."""
         p = self.env.physics
+        if self._rw_collision is not None:
+            in_w, w_lvl = self._rw_collision.water_level_at(x, y)
+            if in_w:
+                return True, float(w_lvl), np.array(p.water_current_mps[:3], dtype=np.float64)
         for wz in self.env.water_zones:
             cx, cy = wz.center[0], wz.center[1]
             hx, hy = wz.size[0] * 0.5, wz.size[1] * 0.5
@@ -332,6 +419,9 @@ class PhysicsEngine:
 
         self.prev_action = np.zeros(self.action_dim, dtype=np.float64)
         self.last_jerk = 0.0
+        self._last_acc_world = np.zeros(3, dtype=np.float64)
+        self.contact_count = 0
+        self.contact_impulse_n_s = 0.0
         self.battery_soc = 1.0
         self.battery_voltage_v = float(self.robot.battery.max_voltage_v)
         self.power_w = float(self.robot.battery.avionics_power_w + self.robot.battery.compute_power_w)
@@ -350,7 +440,9 @@ class PhysicsEngine:
         self.trajectory = [[round(float(x), 3) for x in self.pos]]
 
         self.incidents.reset(seed=seed)
+        self.sensors.reset(seed=seed)
         self._update_lidar()
+        self._update_sensors(render_vision=False)
         return self.get_obs()
 
     def current_goal(self) -> np.ndarray:
@@ -383,6 +475,8 @@ class PhysicsEngine:
 
         th = self.terrain_height(float(pos[0]), float(pos[1]))
         agl = max(0.05, float(pos[2]) - th)
+        v_air_world = vel - wind_world
+        v_air_body = R_T @ v_air_world
 
         # Actuator forces / torques
         for i, act in enumerate(self.robot.actuators):
@@ -424,6 +518,20 @@ class PhysicsEngine:
 
                 f_b = thrust * axis
                 F_world += R @ f_b
+                if act.type == "rotor":
+                    # Rotor induced / blade-flapping translational drag
+                    k_flapping = 0.015
+                    f_inflow_b = np.array(
+                        [
+                            -k_flapping * abs(thrust) * float(v_air_body[0]),
+                            -k_flapping * abs(thrust) * float(v_air_body[1]),
+                            0.0,
+                        ],
+                        dtype=np.float64,
+                    )
+                    f_inflow_b = np.clip(f_inflow_b, -50.0, 50.0)
+                    if np.all(np.isfinite(f_inflow_b)):
+                        F_world += R @ f_inflow_b
                 tau_body += np.cross(r_arm, f_b) + float(act.spin_direction) * drag_q * axis
 
                 # Electrical motor power: mechanical + copper loss
@@ -546,13 +654,23 @@ class PhysicsEngine:
         I_inv = self._I_inv
 
         # Update BLDC motors first-order lag tau_m * dw/dt = w_cmd - w
+        # Peak-RPM voltage sag ceiling (strictly <= 1.0 so SoC=1.0 hover calibration is unchanged)
+        sag_ratio = float(
+            np.clip(
+                self.battery_voltage_v / max(1.0, float(self.robot.battery.nominal_voltage_v)),
+                0.65,
+                1.0,
+            )
+        )
         for i, act in enumerate(self.robot.actuators):
             if i in self.failed_motors or self.battery_soc <= 0.005:
                 target_w = 0.0
             else:
                 omega_max = act.max_rpm * (2.0 * math.pi / 60.0)
-                target_w = float(motor_cmds[i]) * omega_max
-            tau_m = max(0.005, float(act.motor_time_constant_s))
+                raw_w = float(motor_cmds[i]) * omega_max
+                cap_w = omega_max * sag_ratio
+                target_w = math.copysign(min(abs(raw_w), cap_w), raw_w)
+            tau_m = max(MIN_MOTOR_TAU_S, float(act.motor_time_constant_s))
             alpha = 1.0 - math.exp(-dt / tau_m)
             self.motor_omegas[i] += alpha * (target_w - self.motor_omegas[i])
 
@@ -589,14 +707,25 @@ class PhysicsEngine:
         self.pos = p0 + (dt / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p)
         self.vel = v0 + (dt / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v)
         self.quat = _quat_normalize(q0 + (dt / 6.0) * (k1q + 2.0 * k2q + 2.0 * k3q + k4q))
-        self.omega = np.clip(w0 + (dt / 6.0) * (k1w + 2.0 * k2w + 2.0 * k3w + k4w), -25.0, 25.0)
+        self.omega = np.clip(
+            w0 + (dt / 6.0) * (k1w + 2.0 * k2w + 2.0 * k3w + k4w),
+            -MAX_ANG_VEL_RADS,
+            MAX_ANG_VEL_RADS,
+        )
         # Safety clamp against numerical blowup on extreme custom CAD specs
-        self.vel = np.clip(self.vel, -80.0, 80.0)
-        if not np.all(np.isfinite(self.pos)) or not np.all(np.isfinite(self.vel)):
+        self.vel = np.clip(self.vel, -MAX_LIN_VEL_MPS, MAX_LIN_VEL_MPS)
+        if (
+            not np.all(np.isfinite(self.pos))
+            or not np.all(np.isfinite(self.vel))
+            or not np.all(np.isfinite(self.quat))
+            or not np.all(np.isfinite(self.omega))
+            or not np.all(np.isfinite(self.motor_omegas))
+        ):
             self.pos = np.array([0.0, 0.0, 2.5], dtype=np.float64)
             self.vel[:] = 0.0
             self.quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
             self.omega[:] = 0.0
+            self.motor_omegas[:] = 0.0
             self.crashed = True
             self.crash_reason = "numerical_instability"
         return pwr
@@ -604,6 +733,20 @@ class PhysicsEngine:
     def _resolve_contacts(self, dt: float) -> None:
         p = self.env.physics
         events = self._last_events
+
+        def _apply_sphere_impulse(n: np.ndarray, vn: float, rest: float) -> None:
+            if vn >= 0.0:
+                return
+            if abs(vn) < 0.08:
+                dv_n = -vn * n
+            else:
+                dv_n = -(1.0 + rest) * vn * n
+            dv_norm = float(np.linalg.norm(dv_n))
+            if dv_norm > 35.0:
+                dv_n = dv_n * (35.0 / dv_norm)
+            self.vel += dv_n
+            self.contact_count += 1
+            self.contact_impulse_n_s += float(np.linalg.norm(dv_n)) * self.total_mass
 
         # 1. Terrain contact with Coulomb static/dynamic friction
         th = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
@@ -620,7 +763,8 @@ class PhysicsEngine:
                     self.crash_reason = f"hard_terrain_impact ({impact_speed:.1f} m/s)"
                     events.append({"kind": "crash", "reason": self.crash_reason})
                 e = float(np.clip(self.robot.restitution, 0.0, 0.6))
-                self.vel = self.vel - (1.0 + e) * vn * n
+                _apply_sphere_impulse(n, vn, e)
+            if vn <= 0.05:
                 # Tangent velocity friction (Coulomb)
                 v_t = self.vel - np.dot(self.vel, n) * n
                 vt_mag = float(np.linalg.norm(v_t))
@@ -645,55 +789,234 @@ class PhysicsEngine:
                 self.crash_reason = "water_impact"
                 events.append({"kind": "crash", "reason": self.crash_reason})
 
-        # 3. Building AABB collision
+        # 3 & 4. Additive evaluation: Real-world GIS collision + synthetic buildings/trees + custom 3D mesh
         rad = self.body_radius
+        if self._rw_collision is not None:
+            prev_vel = self.vel.copy()
+            self.pos, self.vel, rw_crash = self._rw_collision.resolve_sphere_contacts(self.pos, self.vel, rad)
+            dv_rw = float(np.linalg.norm(self.vel - prev_vel))
+            if dv_rw > 1e-6:
+                self.contact_count += 1
+                self.contact_impulse_n_s += dv_rw * self.total_mass
+            if rw_crash and not self.crashed:
+                self.crashed = True
+                self.crash_reason = rw_crash
+                events.append({"kind": "crash", "reason": self.crash_reason})
+
+        # Synthetic OBB buildings (aligned 1:1 with WorldBuilder3D.ts rotation_y around Three.js +Y / ENU +Z)
         for b in self.env.buildings:
-            bx, by, bz = b.position[0], b.position[1], b.position[2]
-            hx, hy, hz = b.size[0] * 0.5, b.size[1] * 0.5, b.size[2]
-            cx = float(np.clip(self.pos[0], bx - hx, bx + hx))
-            cy = float(np.clip(self.pos[1], by - hy, by + hy))
-            cz = float(np.clip(self.pos[2], bz, bz + hz))
-            diff = self.pos - np.array([cx, cy, cz], dtype=np.float64)
-            d = float(np.linalg.norm(diff))
+            bx = float(b.position[0])
+            by = float(b.position[1])
+            bz = float(b.position[2])
+            hx = max(0.5, float(b.size[0])) * 0.5
+            hy = max(0.5, float(b.size[1])) * 0.5
+            hz = max(0.5, float(b.size[2]))
+            theta = float(getattr(b, "rotation_y", 0.0) or 0.0)
+            c_th = math.cos(theta)
+            s_th = math.sin(theta)
+
+            dx = float(self.pos[0]) - bx
+            dy = float(self.pos[1]) - by
+            x_l = dx * c_th + dy * s_th
+            y_l = -dx * s_th + dy * c_th
+            z_w = float(self.pos[2])
+
+            cx_l = float(np.clip(x_l, -hx, hx))
+            cy_l = float(np.clip(y_l, -hy, hy))
+            cz_w = float(np.clip(z_w, bz, bz + hz))
+
+            dl_x = x_l - cx_l
+            dl_y = y_l - cy_l
+            dl_z = z_w - cz_w
+            d = math.sqrt(dl_x * dl_x + dl_y * dl_y + dl_z * dl_z)
             if d < rad:
-                n = diff / d if d > 1e-6 else np.array([0.0, 0.0, 1.0])
-                self.pos = np.array([cx, cy, cz]) + n * rad
+                if d > 1e-6:
+                    nx_l, ny_l, nz_l = dl_x / d, dl_y / d, dl_z / d
+                else:
+                    pen_x = hx - abs(x_l)
+                    pen_y = hy - abs(y_l)
+                    pen_top = (bz + hz) - z_w
+                    pen_bot = z_w - bz
+                    min_pen = min(pen_x, pen_y, pen_top, pen_bot)
+                    if min_pen == pen_top:
+                        nx_l, ny_l, nz_l = 0.0, 0.0, 1.0
+                        cz_w = bz + hz
+                    elif min_pen == pen_bot:
+                        nx_l, ny_l, nz_l = 0.0, 0.0, -1.0
+                        cz_w = bz
+                    elif min_pen == pen_x:
+                        sx_sign = 1.0 if x_l >= 0.0 else -1.0
+                        nx_l, ny_l, nz_l = sx_sign, 0.0, 0.0
+                        cx_l = sx_sign * hx
+                    else:
+                        sy_sign = 1.0 if y_l >= 0.0 else -1.0
+                        nx_l, ny_l, nz_l = 0.0, sy_sign, 0.0
+                        cy_l = sy_sign * hy
+
+                cx_w = bx + cx_l * c_th - cy_l * s_th
+                cy_w = by + cx_l * s_th + cy_l * c_th
+                nx_w = nx_l * c_th - ny_l * s_th
+                ny_w = nx_l * s_th + ny_l * c_th
+                n = np.array([nx_w, ny_w, nz_l], dtype=np.float64)
+
+                self.pos = np.array([cx_w, cy_w, cz_w], dtype=np.float64) + n * rad
                 vn = float(np.dot(self.vel, n))
                 if vn < -2.2 and not self.crashed:
                     self.crashed = True
                     self.crash_reason = f"building_collision ({b.id})"
                     events.append({"kind": "crash", "reason": self.crash_reason})
-                if vn < 0.0:
-                    self.vel -= (1.0 + 0.25) * vn * n
+                _apply_sphere_impulse(n, vn, 0.25)
 
-        # 4. Tree trunk/canopy cylinder collision
+        # Synthetic trees (exact match to WorldBuilder3D.ts clamped dimensions & pine cone / deciduous ellipsoid)
         for tr in self.env.trees:
-            dx = self.pos[0] - tr.position[0]
-            dy = self.pos[1] - tr.position[1]
-            dz = self.pos[2] - tr.position[2]
-            if 0.0 <= dz <= tr.height_m:
-                r_col = tr.trunk_radius_m if dz < tr.height_m * 0.35 else tr.radius_m * 0.65
-                hd = math.sqrt(dx * dx + dy * dy)
-                if hd < (r_col + rad):
-                    nx = dx / max(1e-5, hd)
-                    ny = dy / max(1e-5, hd)
-                    self.pos[0] = tr.position[0] + nx * (r_col + rad)
-                    self.pos[1] = tr.position[1] + ny * (r_col + rad)
-                    vn = self.vel[0] * nx + self.vel[1] * ny
+            tx = float(tr.position[0])
+            ty = float(tr.position[1])
+            tz = float(tr.position[2])
+            h = max(2.0, float(tr.height_m))
+            r = max(0.8, float(tr.radius_m))
+            trunk_r = max(0.14, float(tr.trunk_radius_m))
+            is_dec = str(tr.kind).lower() in ("deciduous", "oak", "broadleaf")
+            trunk_h = h * (0.48 if is_dec else 0.35)
+            max_z_tree = (tz + trunk_h + 1.5 * r) if is_dec else (tz + 1.0094 * h)
+
+            if self.pos[2] + rad < tz or self.pos[2] - rad > max_z_tree:
+                continue
+            dx = float(self.pos[0]) - tx
+            dy = float(self.pos[1]) - ty
+            hd = math.hypot(dx, dy)
+            if hd > max(r, trunk_r) + rad:
+                continue
+            ux, uy = (dx / hd, dy / hd) if hd > 1e-6 else (1.0, 0.0)
+
+            # 3a. Trunk cylinder [tz, tz + trunk_h]
+            cz_tr = float(np.clip(self.pos[2], tz, tz + trunk_h))
+            if hd <= trunk_r and tz <= self.pos[2] <= tz + trunk_h:
+                q_tr = np.array([tx + ux * trunk_r, ty + uy * trunk_r, float(self.pos[2])], dtype=np.float64)
+                n_tr = np.array([ux, uy, 0.0], dtype=np.float64)
+                hit_tr = True
+            else:
+                rho_q = min(hd, trunk_r)
+                q_tr = np.array([tx + ux * rho_q, ty + uy * rho_q, cz_tr], dtype=np.float64)
+                diff_tr = self.pos - q_tr
+                d_tr = float(np.linalg.norm(diff_tr))
+                hit_tr = d_tr < rad
+                n_tr = (diff_tr / d_tr) if d_tr > 1e-6 else np.array([ux, uy, 0.0], dtype=np.float64)
+
+            if hit_tr:
+                self.pos = q_tr + n_tr * rad
+                vn = float(np.dot(self.vel, n_tr))
+                if vn < -2.5 and not self.crashed:
+                    self.crashed = True
+                    self.crash_reason = f"tree_collision ({tr.id})"
+                    events.append({"kind": "crash", "reason": self.crash_reason})
+                _apply_sphere_impulse(n_tr, vn, 0.25)
+                dx = float(self.pos[0]) - tx
+                dy = float(self.pos[1]) - ty
+                hd = math.hypot(dx, dy)
+                ux, uy = (dx / hd, dy / hd) if hd > 1e-6 else (1.0, 0.0)
+
+            # 3b. Crown: tapered pine cone or deciduous ellipsoid
+            pz = float(self.pos[2])
+            if not is_dec:
+                z_base = tz + 0.2294 * h
+                ch = 0.78 * h
+                dz_c = pz - z_base
+                inside_cone = (0.0 <= dz_c <= ch) and (hd <= r * (1.0 - dz_c / ch))
+
+                seg_rho, seg_z = -r, ch
+                t_s = float(np.clip(((hd - r) * seg_rho + (pz - z_base) * seg_z) / max(1e-9, seg_rho * seg_rho + seg_z * seg_z), 0.0, 1.0))
+                q_slant_rho = r * (1.0 - t_s)
+                q_slant_z = z_base + t_s * ch
+                d_slant = math.hypot(hd - q_slant_rho, pz - q_slant_z)
+
+                q_bot_rho = min(hd, r)
+                d_bot = math.hypot(hd - q_bot_rho, pz - z_base)
+
+                if d_slant <= d_bot:
+                    q_rho, q_z, d_2d = q_slant_rho, q_slant_z, d_slant
+                    sn_len = math.hypot(ch, r)
+                    n_cone_2d = (ch / sn_len, r / sn_len)
+                else:
+                    q_rho, q_z, d_2d = q_bot_rho, z_base, d_bot
+                    n_cone_2d = (0.0, -1.0)
+
+                if inside_cone or d_2d < rad:
+                    q_cr = np.array([tx + ux * q_rho, ty + uy * q_rho, q_z], dtype=np.float64)
+                    if inside_cone:
+                        n_cr = np.array([ux * n_cone_2d[0], uy * n_cone_2d[0], n_cone_2d[1]], dtype=np.float64)
+                    else:
+                        diff_cr = self.pos - q_cr
+                        d_cr = float(np.linalg.norm(diff_cr))
+                        n_cr = (diff_cr / d_cr) if d_cr > 1e-6 else np.array([ux * n_cone_2d[0], uy * n_cone_2d[0], n_cone_2d[1]], dtype=np.float64)
+                    self.pos = q_cr + n_cr * rad
+                    vn = float(np.dot(self.vel, n_cr))
                     if vn < -2.5 and not self.crashed:
                         self.crashed = True
                         self.crash_reason = f"tree_collision ({tr.id})"
                         events.append({"kind": "crash", "reason": self.crash_reason})
-                    if vn < 0.0:
-                        self.vel[0] -= 1.25 * vn * nx
-                        self.vel[1] -= 1.25 * vn * ny
+                    _apply_sphere_impulse(n_cr, vn, 0.25)
+            else:
+                cz_el = tz + 0.48 * h + 0.58 * r
+                a_el = r
+                b_el = 0.92 * r
+                dz_el = pz - cz_el
+                inside_el = ((hd / a_el) ** 2 + (dz_el / b_el) ** 2) <= 1.0
+                z_abs = abs(dz_el)
+                th_e = math.atan2(a_el * z_abs, b_el * max(1e-9, hd))
+                e2 = a_el * a_el - b_el * b_el
+                for _ in range(4):
+                    st, ct = math.sin(th_e), math.cos(th_e)
+                    f_val = e2 * st * ct - a_el * hd * st + b_el * z_abs * ct
+                    df_val = e2 * (ct * ct - st * st) - a_el * hd * ct - b_el * z_abs * st
+                    if abs(df_val) < 1e-9:
+                        break
+                    th_e = float(np.clip(th_e - f_val / df_val, 0.0, 0.5 * math.pi))
+                q_rho = a_el * math.cos(th_e)
+                q_z_rel = math.copysign(b_el * math.sin(th_e), dz_el if dz_el != 0.0 else 1.0)
+                q_cr = np.array([tx + ux * q_rho, ty + uy * q_rho, cz_el + q_z_rel], dtype=np.float64)
+                diff_cr = self.pos - q_cr
+                d_cr = float(np.linalg.norm(diff_cr))
+                if inside_el or d_cr < rad:
+                    if inside_el:
+                        nx_r = math.cos(th_e) / a_el
+                        nz_r = math.copysign(math.sin(th_e) / b_el, dz_el if dz_el != 0.0 else 1.0)
+                        n_cr = np.array([ux * nx_r, uy * nx_r, nz_r], dtype=np.float64)
+                        n_cr /= max(1e-9, float(np.linalg.norm(n_cr)))
+                    else:
+                        n_cr = (diff_cr / d_cr) if d_cr > 1e-6 else np.array([ux, uy, 0.0], dtype=np.float64)
+                    self.pos = q_cr + n_cr * rad
+                    vn = float(np.dot(self.vel, n_cr))
+                    if vn < -2.5 and not self.crashed:
+                        self.crashed = True
+                        self.crash_reason = f"tree_collision ({tr.id})"
+                        events.append({"kind": "crash", "reason": self.crash_reason})
+                    _apply_sphere_impulse(n_cr, vn, 0.25)
+
+        # Custom 3D world mesh collider (.glb/.gltf/.obj/.stl)
+        if self._mesh_collider is not None:
+            prev_vel = self.vel.copy()
+            self.pos, self.vel, mesh_crash = self._mesh_collider.resolve_sphere_contact(
+                self.pos,
+                self.vel,
+                rad,
+                restitution=float(np.clip(self.robot.restitution, 0.0, 0.6)),
+            )
+            dv_mesh = float(np.linalg.norm(self.vel - prev_vel))
+            if dv_mesh > 1e-6:
+                self.contact_count += 1
+                self.contact_impulse_n_s += dv_mesh * self.total_mass
+            if mesh_crash and not self.crashed:
+                self.crashed = True
+                self.crash_reason = mesh_crash
+                events.append({"kind": "crash", "reason": self.crash_reason})
 
         # 5. World boundary clamp
-        lim = max(20.0, self._half_size - 2.0)
+        lim_x = max(20.0, self._half_w - 2.0)
+        lim_y = max(20.0, self._half_h - 2.0)
         z_max = max(30.0, float(self.env.bounds_m[2]))
-        if abs(self.pos[0]) > lim or abs(self.pos[1]) > lim or self.pos[2] > z_max:
-            self.pos[0] = float(np.clip(self.pos[0], -lim, lim))
-            self.pos[1] = float(np.clip(self.pos[1], -lim, lim))
+        if abs(self.pos[0]) > lim_x or abs(self.pos[1]) > lim_y or self.pos[2] > z_max:
+            self.pos[0] = float(np.clip(self.pos[0], -lim_x, lim_x))
+            self.pos[1] = float(np.clip(self.pos[1], -lim_y, lim_y))
             self.pos[2] = float(np.clip(self.pos[2], min_z, z_max))
             self.vel *= 0.25
 
@@ -704,84 +1027,267 @@ class PhysicsEngine:
         n_rays = dirs_w.shape[0]
         ranges = np.full(n_rays, max_r, dtype=np.float64)
 
-        # Ray-march terrain coarsely + analytically intersect buildings/trees/incidents
-        step_m = max(1.0, max_r / 20.0)
-        dists = np.arange(step_m, max_r + 0.01, step_m)
-        for idx in range(n_rays):
-            dvec = dirs_w[idx]
-            best = max_r
-            # Terrain march
-            for dist in dists:
-                px = float(self.pos[0] + dvec[0] * dist)
-                py = float(self.pos[1] + dvec[1] * dist)
-                pz = float(self.pos[2] + dvec[2] * dist)
-                if pz <= self.terrain_height(px, py):
-                    best = float(dist)
-                    break
-            # Buildings slab AABB intersection
-            for b in self.env.buildings:
-                bx, by, bz = b.position[0], b.position[1], b.position[2]
-                hx, hy = b.size[0] * 0.5, b.size[1] * 0.5
-                bmin = (bx - hx, by - hy, bz)
-                bmax = (bx + hx, by + hy, bz + b.size[2])
-                tmin, tmax = 0.0, best
-                hit = True
-                for axis in range(3):
-                    inv_d = 1.0 / dvec[axis] if abs(dvec[axis]) > 1e-6 else 1e9
-                    t1 = (bmin[axis] - self.pos[axis]) * inv_d
-                    t2 = (bmax[axis] - self.pos[axis]) * inv_d
-                    if t1 > t2:
-                        t1, t2 = t2, t1
-                    tmin = max(tmin, t1)
-                    tmax = min(tmax, t2)
-                    if tmin > tmax:
-                        hit = False
-                        break
-                if hit and 0.05 < tmin < best:
-                    best = tmin
-            # Tree cylinder check
-            for tr in self.env.trees:
-                ox = self.pos[0] - tr.position[0]
-                oy = self.pos[1] - tr.position[1]
-                r = tr.radius_m * 0.65
-                a = dvec[0] * dvec[0] + dvec[1] * dvec[1]
-                if a < 1e-6:
-                    continue
-                bcoef = 2.0 * (ox * dvec[0] + oy * dvec[1])
-                c = ox * ox + oy * oy - r * r
-                disc = bcoef * bcoef - 4.0 * a * c
-                if disc >= 0.0:
-                    t_hit = (-bcoef - math.sqrt(disc)) / (2.0 * a)
-                    if 0.05 < t_hit < best:
-                        pz = self.pos[2] + dvec[2] * t_hit
-                        if tr.position[2] <= pz <= tr.position[2] + tr.height_m:
-                            best = t_hit
-            # Active incident spheres
-            for inc in self.incidents.active:
-                if inc.spec.type in ("wind_gust", "motor_failure", "gps_jamming"):
-                    continue
-                oc = self.pos - inc.position
-                bcoef = 2.0 * float(np.dot(oc, dvec))
-                r = max(0.25, inc.spec.radius_m)
-                c = float(np.dot(oc, oc)) - r * r
-                disc = bcoef * bcoef - 4.0 * c
-                if disc >= 0.0:
-                    t_hit = (-bcoef - math.sqrt(disc)) * 0.5
-                    if 0.05 < t_hit < best:
-                        best = t_hit
+        # 1. Real-world GIS collision & terrain
+        if self._rw_collision is not None:
+            ranges = np.minimum(ranges, self._rw_collision.cast_lidar_rays(self.pos, dirs_w, max_r))
+        else:
+            # Vectorized terrain ray-march + 5-step bisection refinement (< 0.15 m accuracy)
+            n_coarse = max(25, int(math.ceil(max_r / 0.85)))
+            dists = np.linspace(0.05, max_r, n_coarse, dtype=np.float64)
+            px = self.pos[0] + dirs_w[:, 0:1] * dists[None, :]
+            py = self.pos[1] + dirs_w[:, 1:2] * dists[None, :]
+            pz = self.pos[2] + dirs_w[:, 2:3] * dists[None, :]
+            th = self.heights_at(px.ravel(), py.ravel()).reshape(n_rays, n_coarse)
+            below = pz <= th
+            any_hit = np.any(below, axis=1)
+            if np.any(any_hit):
+                first_idx = np.argmax(below[any_hit], axis=1)
+                hi = dists[first_idx].copy()
+                lo = np.where(first_idx > 0, dists[np.maximum(0, first_idx - 1)], 0.05)
+                d_hit = dirs_w[any_hit]
+                for _ in range(5):
+                    mid = 0.5 * (lo + hi)
+                    mx = self.pos[0] + d_hit[:, 0] * mid
+                    my = self.pos[1] + d_hit[:, 1] * mid
+                    mz = self.pos[2] + d_hit[:, 2] * mid
+                    m_below = mz <= self.heights_at(mx, my)
+                    hi = np.where(m_below, mid, hi)
+                    lo = np.where(m_below, lo, mid)
+                ranges[any_hit] = np.minimum(ranges[any_hit], np.maximum(0.05, hi))
 
-            ranges[idx] = best
+        # 2. Vectorized OBB buildings (additive on both synthetic and real-world scenes)
+        if self.env.buildings:
+            n_b = len(self.env.buildings)
+            bx = np.array([float(b.position[0]) for b in self.env.buildings], dtype=np.float64)
+            by = np.array([float(b.position[1]) for b in self.env.buildings], dtype=np.float64)
+            bz = np.array([float(b.position[2]) for b in self.env.buildings], dtype=np.float64)
+            hx = np.array([max(0.5, float(b.size[0])) * 0.5 for b in self.env.buildings], dtype=np.float64)
+            hy = np.array([max(0.5, float(b.size[1])) * 0.5 for b in self.env.buildings], dtype=np.float64)
+            hz = np.array([max(0.5, float(b.size[2])) for b in self.env.buildings], dtype=np.float64)
+            thetas = np.array([float(getattr(b, "rotation_y", 0.0) or 0.0) for b in self.env.buildings], dtype=np.float64)
+            c_th = np.cos(thetas)
+            s_th = np.sin(thetas)
 
-        self.lidar_ranges = ranges
+            dx_o = self.pos[0] - bx
+            dy_o = self.pos[1] - by
+            ox_l = dx_o * c_th + dy_o * s_th
+            oy_l = -dx_o * s_th + dy_o * c_th
+            oz_l = float(self.pos[2])
+
+            rx_l = dirs_w[:, 0:1] * c_th[None, :] + dirs_w[:, 1:2] * s_th[None, :]
+            ry_l = -dirs_w[:, 0:1] * s_th[None, :] + dirs_w[:, 1:2] * c_th[None, :]
+            rz_l = np.broadcast_to(dirs_w[:, 2:3], (n_rays, n_b))
+
+            inv_rx = np.where(np.abs(rx_l) > 1e-8, 1.0 / np.where(np.abs(rx_l) > 1e-8, rx_l, 1.0), 1e9)
+            inv_ry = np.where(np.abs(ry_l) > 1e-8, 1.0 / np.where(np.abs(ry_l) > 1e-8, ry_l, 1.0), 1e9)
+            inv_rz = np.where(np.abs(rz_l) > 1e-8, 1.0 / np.where(np.abs(rz_l) > 1e-8, rz_l, 1.0), 1e9)
+
+            tx1 = (-hx[None, :] - ox_l[None, :]) * inv_rx
+            tx2 = (hx[None, :] - ox_l[None, :]) * inv_rx
+            ty1 = (-hy[None, :] - oy_l[None, :]) * inv_ry
+            ty2 = (hy[None, :] - oy_l[None, :]) * inv_ry
+            tz1 = (bz[None, :] - oz_l) * inv_rz
+            tz2 = ((bz + hz)[None, :] - oz_l) * inv_rz
+
+            tmin = np.maximum(0.05, np.maximum(np.minimum(tx1, tx2), np.maximum(np.minimum(ty1, ty2), np.minimum(tz1, tz2))))
+            tmax = np.minimum(ranges[:, None], np.minimum(np.maximum(tx1, tx2), np.minimum(np.maximum(ty1, ty2), np.maximum(tz1, tz2))))
+            hit_b = tmin <= tmax
+            if np.any(hit_b):
+                t_best = np.min(np.where(hit_b, tmin, max_r), axis=1)
+                ranges = np.minimum(ranges, t_best)
+
+        # 3. Vectorized trees (trunk cylinders + pine cones + deciduous ellipsoids)
+        if self.env.trees:
+            tx = np.array([float(tr.position[0]) for tr in self.env.trees], dtype=np.float64)
+            ty = np.array([float(tr.position[1]) for tr in self.env.trees], dtype=np.float64)
+            tz = np.array([float(tr.position[2]) for tr in self.env.trees], dtype=np.float64)
+            th_a = np.array([max(2.0, float(tr.height_m)) for tr in self.env.trees], dtype=np.float64)
+            tr_rad = np.array([max(0.8, float(tr.radius_m)) for tr in self.env.trees], dtype=np.float64)
+            trunk_r = np.array([max(0.14, float(tr.trunk_radius_m)) for tr in self.env.trees], dtype=np.float64)
+            is_dec = np.array([str(tr.kind).lower() in ("deciduous", "oak", "broadleaf") for tr in self.env.trees], dtype=bool)
+            trunk_h = np.where(is_dec, 0.48 * th_a, 0.35 * th_a)
+
+            ox_t = self.pos[0] - tx
+            oy_t = self.pos[1] - ty
+            dx_r = dirs_w[:, 0:1]
+            dy_r = dirs_w[:, 1:2]
+            dz_r = dirs_w[:, 2:3]
+
+            # 3a. Trunk cylinders
+            a_tr = dx_r * dx_r + dy_r * dy_r
+            b_tr = 2.0 * (ox_t[None, :] * dx_r + oy_t[None, :] * dy_r)
+            c_tr = (ox_t * ox_t + oy_t * oy_t - trunk_r * trunk_r)[None, :]
+            disc_tr = b_tr * b_tr - 4.0 * a_tr * c_tr
+            valid_tr = (a_tr > 1e-8) & (disc_tr >= 0.0)
+            if np.any(valid_tr):
+                sq_tr = np.sqrt(np.maximum(0.0, disc_tr))
+                denom_tr = np.where(a_tr > 1e-8, 2.0 * a_tr, 1.0)
+                for t_cand in ((-b_tr - sq_tr) / denom_tr, (-b_tr + sq_tr) / denom_tr):
+                    hz_tr = self.pos[2] + dz_r * t_cand
+                    ok_tr = (
+                        valid_tr
+                        & (t_cand > 0.05)
+                        & (t_cand < ranges[:, None])
+                        & (hz_tr >= tz[None, :])
+                        & (hz_tr <= (tz + trunk_h)[None, :])
+                    )
+                    if np.any(ok_tr):
+                        ranges = np.minimum(ranges, np.min(np.where(ok_tr, t_cand, max_r), axis=1))
+
+            # 3b. Pine tapered cones
+            pine_mask = ~is_dec
+            if np.any(pine_mask):
+                p_tx = tx[pine_mask]
+                p_ty = ty[pine_mask]
+                p_tz = tz[pine_mask]
+                p_h = th_a[pine_mask]
+                p_r = tr_rad[pine_mask]
+                z_base = p_tz + 0.2294 * p_h
+                ch = 0.78 * p_h
+                z_top = p_tz + 1.0094 * p_h
+                k2 = (p_r / ch) ** 2
+
+                vx = self.pos[0] - p_tx
+                vy = self.pos[1] - p_ty
+                vz = self.pos[2] - z_top
+
+                a_cn = dx_r * dx_r + dy_r * dy_r - k2[None, :] * dz_r * dz_r
+                b_cn = 2.0 * (vx[None, :] * dx_r + vy[None, :] * dy_r - k2[None, :] * vz[None, :] * dz_r)
+                c_cn = (vx * vx + vy * vy - k2 * vz * vz)[None, :]
+                disc_cn = b_cn * b_cn - 4.0 * a_cn * c_cn
+
+                quad_ok = (np.abs(a_cn) >= 1e-8) & (disc_cn >= 0.0)
+                if np.any(quad_ok):
+                    sq_cn = np.sqrt(np.maximum(0.0, disc_cn))
+                    denom_cn = np.where(np.abs(a_cn) >= 1e-8, 2.0 * a_cn, 1.0)
+                    for t_cand in ((-b_cn - sq_cn) / denom_cn, (-b_cn + sq_cn) / denom_cn):
+                        hz_cn = self.pos[2] + dz_r * t_cand
+                        ok_cn = (
+                            quad_ok
+                            & (t_cand > 0.05)
+                            & (t_cand < ranges[:, None])
+                            & (hz_cn >= z_base[None, :])
+                            & (hz_cn <= z_top[None, :])
+                        )
+                        if np.any(ok_cn):
+                            ranges = np.minimum(ranges, np.min(np.where(ok_cn, t_cand, max_r), axis=1))
+
+                # Linear edge case when ray is parallel to cone generator
+                lin_ok = (np.abs(a_cn) < 1e-8) & (np.abs(b_cn) > 1e-8)
+                if np.any(lin_ok):
+                    t_lin = -c_cn / np.where(np.abs(b_cn) > 1e-8, b_cn, 1.0)
+                    hz_lin = self.pos[2] + dz_r * t_lin
+                    ok_lin = (
+                        lin_ok
+                        & (t_lin > 0.05)
+                        & (t_lin < ranges[:, None])
+                        & (hz_lin >= z_base[None, :])
+                        & (hz_lin <= z_top[None, :])
+                    )
+                    if np.any(ok_lin):
+                        ranges = np.minimum(ranges, np.min(np.where(ok_lin, t_lin, max_r), axis=1))
+
+                # Bottom disk cap at z = z_base
+                cap_dz_ok = np.abs(dz_r) > 1e-6
+                if np.any(cap_dz_ok):
+                    t_cap = (z_base[None, :] - self.pos[2]) / np.where(cap_dz_ok, dz_r, 1.0)
+                    hx_cap = self.pos[0] + dx_r * t_cap - p_tx[None, :]
+                    hy_cap = self.pos[1] + dy_r * t_cap - p_ty[None, :]
+                    ok_cap = (
+                        cap_dz_ok
+                        & (t_cap > 0.05)
+                        & (t_cap < ranges[:, None])
+                        & ((hx_cap * hx_cap + hy_cap * hy_cap) <= (p_r * p_r)[None, :])
+                    )
+                    if np.any(ok_cap):
+                        ranges = np.minimum(ranges, np.min(np.where(ok_cap, t_cap, max_r), axis=1))
+
+            # 3c. Deciduous crown ellipsoids
+            if np.any(is_dec):
+                d_tx = tx[is_dec]
+                d_ty = ty[is_dec]
+                d_tz = tz[is_dec]
+                d_h = th_a[is_dec]
+                d_r = tr_rad[is_dec]
+                d_rz = 0.92 * d_r
+                d_cz = d_tz + 0.48 * d_h + 0.58 * d_r
+
+                vx_s = (self.pos[0] - d_tx) / d_r
+                vy_s = (self.pos[1] - d_ty) / d_r
+                vz_s = (self.pos[2] - d_cz) / d_rz
+                dx_s = dx_r / d_r[None, :]
+                dy_s = dy_r / d_r[None, :]
+                dz_s = dz_r / d_rz[None, :]
+
+                a_el = dx_s * dx_s + dy_s * dy_s + dz_s * dz_s
+                b_el = 2.0 * (vx_s[None, :] * dx_s + vy_s[None, :] * dy_s + vz_s[None, :] * dz_s)
+                c_el = (vx_s * vx_s + vy_s * vy_s + vz_s * vz_s - 1.0)[None, :]
+                disc_el = b_el * b_el - 4.0 * a_el * c_el
+                valid_el = (a_el > 1e-9) & (disc_el >= 0.0)
+                if np.any(valid_el):
+                    sq_el = np.sqrt(np.maximum(0.0, disc_el))
+                    denom_el = np.where(a_el > 1e-9, 2.0 * a_el, 1.0)
+                    t1_el = (-b_el - sq_el) / denom_el
+                    t2_el = (-b_el + sq_el) / denom_el
+                    t_el = np.where(
+                        valid_el & (t1_el > 0.05),
+                        t1_el,
+                        np.where(valid_el & (t2_el > 0.05), t2_el, max_r),
+                    )
+                    t_el = np.where(t_el < ranges[:, None], t_el, max_r)
+                    ranges = np.minimum(ranges, np.min(t_el, axis=1))
+
+        # 4. Custom 3D mesh collider rays
+        if self._mesh_collider is not None:
+            ranges = np.minimum(ranges, self._mesh_collider.cast_rays(self.pos, dirs_w, max_r))
+
+        # 5. Active incident spheres (vectorized)
+        for inc in self.incidents.active:
+            if inc.spec.type in ("wind_gust", "motor_failure", "gps_jamming"):
+                continue
+            oc = self.pos - inc.position
+            r = max(0.25, inc.spec.radius_m)
+            c = float(np.dot(oc, oc)) - r * r
+            bcoef = 2.0 * (dirs_w @ oc)
+            disc = bcoef * bcoef - 4.0 * c
+            hit = disc >= 0.0
+            if np.any(hit):
+                t_hit = np.where(hit, (-bcoef - np.sqrt(np.maximum(0.0, disc))) * 0.5, max_r)
+                ok = hit & (t_hit > 0.05) & (t_hit < ranges)
+                ranges = np.where(ok, t_hit, ranges)
+
+        self.lidar_ranges = np.clip(ranges, 0.05, max_r)
         # Export world-space endpoints for compact 3D laser rendering
+        pts = self.pos[None, :] + dirs_w * self.lidar_ranges[:, None]
         self.lidar_rays_world = [
-            [
-                round(float(self.pos[0] + dirs_w[i, 0] * ranges[i]), 3),
-                round(float(self.pos[1] + dirs_w[i, 1] * ranges[i]), 3),
-                round(float(self.pos[2] + dirs_w[i, 2] * ranges[i]), 3),
-            ]
+            [round(float(pts[i, 0]), 3), round(float(pts[i, 1]), 3), round(float(pts[i, 2]), 3)]
             for i in range(n_rays)
         ]
+
+    def _update_sensors(
+        self,
+        render_vision: bool = False,
+        camera_frame: Optional[np.ndarray] = None,
+    ) -> Dict[str, Any]:
+        th = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
+        agl = max(0.0, float(self.pos[2]) - th)
+        return self.sensors.measure(
+            pos=self.pos,
+            vel=self.vel,
+            acc_world=self._last_acc_world,
+            quat=self.quat,
+            omega=self.omega,
+            agl=agl,
+            lidar_ranges=self.lidar_ranges,
+            max_lidar_range=self._lidar_max_range(),
+            gps_jammed=self.gps_jammed,
+            gravity_mps2=float(self.env.physics.gravity_mps2),
+            render_vision=render_vision,
+            camera_frame=camera_frame,
+        )
+
+    def get_sensor_dict(self) -> Dict[str, Any]:
+        return self.sensors.to_dict()
 
     def trigger_incident(
         self,
@@ -803,15 +1309,25 @@ class PhysicsEngine:
         action: np.ndarray | List[float],
         dt: Optional[float] = None,
         manual_override: Optional[Dict[str, float]] = None,
+        fixed_step: bool = True,
+        render_vision: bool = False,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Advance physics by `dt` seconds using RK4 substeps matching `physics_hz`."""
-        step_dt = float(dt if dt is not None else 1.0 / 30.0)
-        step_dt = float(np.clip(step_dt, 0.005, 0.1))
-        physics_hz = int(np.clip(self.env.physics.physics_hz, 60, 480))
-        substeps = max(2, int(round(step_dt * physics_hz)))
-        sub_dt = step_dt / float(substeps)
+        if fixed_step:
+            step_dt = FIXED_CONTROL_DT if dt is None else float(np.clip(dt, 0.005, 0.1))
+            physics_hz = int(np.clip(self.env.physics.physics_hz, 60, 480))
+            substeps = max(2, int(round(step_dt * physics_hz)))
+            sub_dt = step_dt / float(substeps)
+        else:
+            step_dt = float(dt if dt is not None else FIXED_CONTROL_DT)
+            step_dt = float(np.clip(step_dt, 0.002, 0.1))
+            physics_hz = int(np.clip(self.env.physics.physics_hz, 60, 480))
+            substeps = max(1, int(math.ceil(step_dt * physics_hz)))
+            sub_dt = step_dt / float(substeps)
 
         self._last_events = []
+        self.contact_count = 0
+        self.contact_impulse_n_s = 0.0
 
         if manual_override is not None:
             act_vec = self.mixer.manual_to_action(
@@ -833,11 +1349,11 @@ class PhysicsEngine:
         self.last_jerk = float(np.mean(np.abs(act_vec - self.prev_action)))
         self.prev_action = act_vec.copy()
 
-        # Wind + Dryden turbulence
+        # Wind + Dryden turbulence + boundary-layer wind shear near terrain surface
         base_wind = np.array(self.env.physics.wind_mps[:3], dtype=np.float64)
         ti = float(np.clip(self.env.physics.turbulence_intensity, 0.0, 2.0))
         sigma = ti * (1.2 + 0.3 * float(np.linalg.norm(base_wind)))
-        alpha_t = math.exp(-step_dt / 1.8)
+        alpha_t = math.exp(-step_dt / DRYDEN_TAU_S)
         noise = self._rng.normal(0.0, 1.0, size=3)
         self._turb_state = alpha_t * self._turb_state + math.sqrt(max(0.0, 1.0 - alpha_t * alpha_t)) * sigma * noise
 
@@ -861,8 +1377,12 @@ class PhysicsEngine:
             self.vel += imp_dv
             self.omega += imp_dw
 
-        self.current_wind = base_wind + self._turb_state + gust_add
+        th_now = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
+        agl_now = max(0.0, float(self.pos[2]) - th_now)
+        shear_scale = 0.55 + 0.45 * min(1.0, agl_now / 10.0)
+        self.current_wind = base_wind * shear_scale + self._turb_state + gust_add
 
+        prev_vel_step = self.vel.copy()
         total_power = 0.0
         for _ in range(substeps):
             cmds = self.mixer.mix(act_vec, self.quat, self.omega, sub_dt)
@@ -874,6 +1394,7 @@ class PhysicsEngine:
             total_power += pwr
             self._resolve_contacts(sub_dt)
 
+        self._last_acc_world = (self.vel - prev_vel_step) / max(1e-6, step_dt)
         self.t += step_dt
         self.power_w = total_power / float(substeps)
 
@@ -900,6 +1421,7 @@ class PhysicsEngine:
                 self.trajectory = self.trajectory[-180:]
 
         self._update_lidar()
+        self._update_sensors(render_vision=render_vision)
 
         obs = self.get_obs()
         state_dict = self.get_state_dict()
@@ -955,6 +1477,9 @@ class PhysicsEngine:
             "grounded": self.grounded,
             "gps_jammed": self.gps_jammed,
             "failed_motors": list(self.failed_motors),
+            "sensors": self.sensors.to_dict(),
+            "contact_count": int(self.contact_count),
+            "contact_impulse_n_s": round(float(self.contact_impulse_n_s), 4),
             "min_incident_dist_m": round(self.min_incident_dist, 3),
             "jerk": round(self.last_jerk, 4),
             "events": list(self._last_events),

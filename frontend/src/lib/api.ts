@@ -1,17 +1,27 @@
 import type {
   AIProgressEvent,
   AIStatus,
+  CourseBuildRequest,
+  DatasetIntegrityReport,
   DatasetSummary,
   EnvironmentSpec,
   EpisodeRow,
   ExportConfig,
   GeoBBox,
+  HeadlessTrainRequest,
   HealthResponse,
   HFDownloadJob,
   HFModelItem,
   IncidentType,
+  JobStatusResponse,
+  LoadPolicyRequest,
+  LoadPolicyResponse,
+  Local1BExperimentRequest,
   LocalModelItem,
   ManualExtractionResult,
+  ParallelCollectRequest,
+  PolicyEvalRequest,
+  PolicyEvalResponse,
   RLConfig,
   RobotSpec,
   SSHConfig,
@@ -115,6 +125,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  buildCourse: (req: CourseBuildRequest) =>
+    requestJson<EnvironmentSpec>('/api/environments/build-course', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
   // RL Control
   getRLConfig: () => requestJson<RLConfig>('/api/rl/config'),
   updateRLConfig: (cfg: RLConfig) =>
@@ -132,6 +148,39 @@ export const api = {
   resumeRL: () => requestJson<Record<string, unknown>>('/api/rl/resume', { method: 'POST' }),
   stopRL: () => requestJson<Record<string, unknown>>('/api/rl/stop', { method: 'POST' }),
   previewSim: () => requestJson<Record<string, unknown>>('/api/rl/sim/preview', { method: 'POST' }),
+
+  startParallelCollect: (req: ParallelCollectRequest) =>
+    requestJson<{ job_id: string; status: string }>('/api/rl/collect-parallel', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  startHeadlessTrain: (req: HeadlessTrainRequest) =>
+    requestJson<{ job_id: string; status: string }>('/api/rl/train-headless', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  getRLJobStatus: (jobId: string) =>
+    requestJson<JobStatusResponse>(`/api/rl/jobs/${encodeURIComponent(jobId)}`),
+
+  evaluatePolicy: (req: PolicyEvalRequest) =>
+    requestJson<PolicyEvalResponse>('/api/rl/evaluate', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  loadPolicyForEval: (req: LoadPolicyRequest) =>
+    requestJson<LoadPolicyResponse>('/api/rl/load-policy', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  startLocal1BExperiment: (req: Local1BExperimentRequest) =>
+    requestJson<{ job_id: string; status: string }>('/api/rl/local-1b-experiment', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
 
   // Models & Hugging Face
   getLocalModels: () =>
@@ -203,6 +252,8 @@ export const api = {
 
   // Dataset
   getDatasetSummary: () => requestJson<DatasetSummary>('/api/dataset/summary'),
+
+  getDatasetIntegrity: () => requestJson<DatasetIntegrityReport>('/api/dataset/integrity'),
 
   getDatasetEpisodes: () =>
     requestJson<EpisodeRow[] | { episodes: EpisodeRow[] }>('/api/dataset/episodes').then((res) =>
