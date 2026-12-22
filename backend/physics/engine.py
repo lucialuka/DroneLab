@@ -158,6 +158,11 @@ class PhysicsEngine:
 
         # Navigation & status
         self.goal_index: int = 0
+        self.task_completed: bool = False
+        self.waypoints_completed: int = 0
+        self.total_waypoints: int = 0
+        self._mission_targets: List[int] = []
+        self._mission_cursor: int = 0
         self.crashed: bool = False
         self.crash_reason: str = ""
         self.in_water: bool = False
@@ -428,7 +433,26 @@ class PhysicsEngine:
         self._turb_state[:] = 0.0
         self.current_wind = np.array(self.env.physics.wind_mps[:3], dtype=np.float64)
 
-        self.goal_index = 1 if len(self.env.waypoints) > 1 else 0
+        wps = list(self.env.waypoints or [])
+        if len(wps) == 0:
+            self._mission_targets = []
+            self.goal_index = 0
+        elif len(wps) == 1:
+            self._mission_targets = [0]
+            self.goal_index = 0
+        else:
+            d_xy = math.hypot(float(wps[0][0]) - float(self.pos[0]), float(wps[0][1]) - float(self.pos[1]))
+            d_z = abs(float(wps[0][2]) - float(self.pos[2]))
+            if d_xy <= 2.5 and d_z <= 6.0:
+                self._mission_targets = list(range(1, len(wps)))
+                self.goal_index = 1
+            else:
+                self._mission_targets = list(range(0, len(wps)))
+                self.goal_index = 0
+        self.total_waypoints = len(self._mission_targets)
+        self.waypoints_completed = 0
+        self.task_completed = False
+        self._mission_cursor = 0
         self.crashed = False
         self.crash_reason = ""
         self.in_water = False
@@ -449,7 +473,34 @@ class PhysicsEngine:
         if not self.env.waypoints:
             return np.array([15.0, 10.0, 6.0], dtype=np.float64)
         wp = self.env.waypoints[self.goal_index % len(self.env.waypoints)]
-        return np.array([float(wp[0]), float(wp[1]), float(wp[2])], dtype=np.float64)
+        goal = np.array([float(wp[0]), float(wp[1]), float(wp[2])], dtype=np.float64)
+        if self.robot.category not in ("ugv_rover", "quadruped", "humanoid", "auv_underwater"):
+            th = self.terrain_height(float(goal[0]), float(goal[1]))
+            if goal[2] < th + 0.4:
+                goal[2] = th + max(1.0, self.body_half_height + 0.5)
+        return goal
+
+    def _destination_reached(self, prev_pos: np.ndarray, pos: np.ndarray, goal: np.ndarray) -> bool:
+        """Continuous swept segment-to-gate destination capture aligned with visual 1.45 m torus ring."""
+        capture_xy = max(2.35, 1.45 + self.body_radius + 0.55)
+        capture_z = max(2.35, 1.45 + self.body_half_height + 0.65)
+        if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
+            p0 = prev_pos[:2] - goal[:2]
+            p1 = pos[:2] - goal[:2]
+            dp = p1 - p0
+            denom = float(np.dot(dp, dp))
+            t = float(np.clip(-np.dot(p0, dp) / denom, 0.0, 1.0)) if denom >= 1e-12 else 0.0
+            closest = p0 + t * dp
+            return float(np.dot(closest, closest)) <= capture_xy * capture_xy
+
+        inv_r = np.array([1.0 / capture_xy, 1.0 / capture_xy, 1.0 / capture_z], dtype=np.float64)
+        u0 = (prev_pos - goal) * inv_r
+        u1 = (pos - goal) * inv_r
+        du = u1 - u0
+        denom = float(np.dot(du, du))
+        t = float(np.clip(-np.dot(u0, du) / denom, 0.0, 1.0)) if denom >= 1e-12 else 0.0
+        closest = u0 + t * du
+        return float(np.dot(closest, closest)) <= 1.0
 
     def _compute_forces_and_torques(
         self,
@@ -1241,13 +1292,13 @@ class PhysicsEngine:
         if self._mesh_collider is not None:
             ranges = np.minimum(ranges, self._mesh_collider.cast_rays(self.pos, dirs_w, max_r))
 
-        # 5. Active incident spheres (vectorized)
+        # 5. Active incident spheres (vectorized + ray-gap angular projection)
         for inc in self.incidents.active:
             if inc.spec.type in ("wind_gust", "motor_failure", "gps_jamming"):
                 continue
             oc = self.pos - inc.position
-            r = max(0.25, inc.spec.radius_m)
-            c = float(np.dot(oc, oc)) - r * r
+            r_eff = max(0.25, float(inc.spec.radius_m) * (1.35 if inc.spec.type == "bird_strike" else 1.0))
+            c = float(np.dot(oc, oc)) - r_eff * r_eff
             bcoef = 2.0 * (dirs_w @ oc)
             disc = bcoef * bcoef - 4.0 * c
             hit = disc >= 0.0
@@ -1255,6 +1306,22 @@ class PhysicsEngine:
                 t_hit = np.where(hit, (-bcoef - np.sqrt(np.maximum(0.0, disc))) * 0.5, max_r)
                 ok = hit & (t_hit > 0.05) & (t_hit < ranges)
                 ranges = np.where(ok, t_hit, ranges)
+
+            # Close discrete ray-spacing blind spot by projecting onto covering ray bin(s)
+            center_dist = float(np.linalg.norm(inc.position - self.pos))
+            surf_d = center_dist - r_eff
+            if center_dist > 1e-6 and 0.05 < surf_d < max_r:
+                u_inc = (inc.position - self.pos) / center_dist
+                dots = dirs_w @ u_inc
+                best_idx = int(np.argmax(dots))
+                best_dot = float(dots[best_idx])
+                if best_dot >= 0.78:
+                    clamp_d = max(0.05, surf_d)
+                    ranges[best_idx] = min(ranges[best_idx], clamp_d)
+                    thresh = max(0.92, best_dot - 0.04)
+                    adj = np.where(dots >= thresh)[0]
+                    for j in adj:
+                        ranges[int(j)] = min(ranges[int(j)], clamp_d)
 
         self.lidar_ranges = np.clip(ranges, 0.05, max_r)
         # Export world-space endpoints for compact 3D laser rendering
@@ -1357,31 +1424,23 @@ class PhysicsEngine:
         noise = self._rng.normal(0.0, 1.0, size=3)
         self._turb_state = alpha_t * self._turb_state + math.sqrt(max(0.0, 1.0 - alpha_t * alpha_t)) * sigma * noise
 
-        # Step dynamic incidents
-        imp_dv, imp_dw, gust_add, gps_jam, failed_m, inc_events, min_inc_d = self.incidents.step(
+        # Phase 1: incident triggers & non-physical field disturbances before RK4 substeps
+        gust_add, gps_jam, failed_m, trig_events = self.incidents.step_triggers_and_fields(
             self.t,
             step_dt,
             self.pos,
             self.vel,
-            self.body_radius,
-            self.total_mass,
-            self.terrain_height,
-            self._effective_rho,
         )
-        self._last_events.extend(inc_events)
+        self._last_events.extend(trig_events)
         self.gps_jammed = gps_jam
         self.failed_motors = failed_m
-        self.min_incident_dist = min_inc_d
-
-        if np.any(np.abs(imp_dv) > 1e-6):
-            self.vel += imp_dv
-            self.omega += imp_dw
 
         th_now = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
         agl_now = max(0.0, float(self.pos[2]) - th_now)
         shear_scale = 0.55 + 0.45 * min(1.0, agl_now / 10.0)
         self.current_wind = base_wind * shear_scale + self._turb_state + gust_add
 
+        pos_before = self.pos.copy()
         prev_vel_step = self.vel.copy()
         total_power = 0.0
         for _ in range(substeps):
@@ -1393,6 +1452,30 @@ class PhysicsEngine:
             pwr = self._rk4_substep(sub_dt, self.current_wind, cmds)
             total_power += pwr
             self._resolve_contacts(sub_dt)
+
+        # Phase 2: physical hazards using continuous swept relative motion [pos_before, self.pos]
+        imp_dv, imp_dw, haz_events, min_inc_d = self.incidents.step_physical_hazards(
+            dt=step_dt,
+            prev_drone_pos=pos_before,
+            drone_pos=self.pos,
+            drone_vel=self.vel,
+            drone_radius=self.body_radius,
+            drone_mass=self.total_mass,
+            terrain_height_fn=self.terrain_height,
+            air_density=self._effective_rho,
+        )
+        self._last_events.extend(haz_events)
+        self.min_incident_dist = min_inc_d
+
+        if np.any(np.abs(imp_dv) > 1e-6):
+            self.vel += imp_dv
+            self.omega += imp_dw
+        for ev in haz_events:
+            if ev.get("fatal") is True and not self.crashed:
+                self.crashed = True
+                self.crash_reason = str(ev.get("crash_reason") or "incident_impact")
+                self._last_events.append({"kind": "crash", "reason": self.crash_reason})
+                break
 
         self._last_acc_world = (self.vel - prev_vel_step) / max(1e-6, step_dt)
         self.t += step_dt
@@ -1407,11 +1490,44 @@ class PhysicsEngine:
         current_a = self.power_w / max(1.0, batt.nominal_voltage_v)
         self.battery_voltage_v = float(max(batt.cutoff_voltage_v * 0.85, ocv - current_a * batt.internal_resistance_ohm))
 
-        # Advance waypoint when reached
-        goal = self.current_goal()
-        if float(np.linalg.norm(self.pos - goal)) < 2.2 and len(self.env.waypoints) > 1:
-            self.goal_index = (self.goal_index + 1) % len(self.env.waypoints)
-            self._last_events.append({"kind": "waypoint_reached", "goal_index": self.goal_index})
+        # Advance mission sequentially and complete cleanly without wrapping to origin
+        if not self.crashed and not self.task_completed and self._mission_targets:
+            goal = self.current_goal()
+            if self._destination_reached(pos_before, self.pos, goal):
+                reached_idx = self.goal_index
+                self.waypoints_completed += 1
+                self._mission_cursor += 1
+                if self._mission_cursor < len(self._mission_targets):
+                    self.goal_index = self._mission_targets[self._mission_cursor]
+                    self._last_events.append(
+                        {
+                            "kind": "waypoint_reached",
+                            "reached_index": reached_idx,
+                            "goal_index": self.goal_index,
+                            "waypoints_completed": self.waypoints_completed,
+                            "total_waypoints": self.total_waypoints,
+                        }
+                    )
+                else:
+                    self.task_completed = True
+                    self._last_events.append(
+                        {
+                            "kind": "waypoint_reached",
+                            "reached_index": reached_idx,
+                            "goal_index": reached_idx,
+                            "waypoints_completed": self.waypoints_completed,
+                            "total_waypoints": self.total_waypoints,
+                            "final": True,
+                        }
+                    )
+                    self._last_events.append(
+                        {
+                            "kind": "task_completed",
+                            "waypoints_completed": self.waypoints_completed,
+                            "total_waypoints": self.total_waypoints,
+                            "sim_time_s": round(self.t, 3),
+                        }
+                    )
 
         # Append trajectory point
         pt = [round(float(x), 3) for x in self.pos]
@@ -1472,6 +1588,9 @@ class PhysicsEngine:
             "dist_goal_m": round(dist_goal, 3),
             "goal_index": self.goal_index,
             "goal_position": [round(float(x), 3) for x in goal],
+            "task_completed": self.task_completed,
+            "waypoints_completed": self.waypoints_completed,
+            "total_waypoints": self.total_waypoints,
             "crashed": self.crashed,
             "crash_reason": self.crash_reason,
             "in_water": self.in_water,

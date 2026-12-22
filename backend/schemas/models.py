@@ -351,6 +351,7 @@ class RLConfig(BaseModel):
     rollout_steps: int = 128
     hidden_dims: List[int] = Field(default_factory=lambda: [128, 128])
     max_episode_steps: int = 1500
+    reset_on_timeout: bool = False
     num_episodes: int = 1000
     target_sim_hz: int = 30
     device: str = "auto"
@@ -429,6 +430,9 @@ class SimStateSnapshot(BaseModel):
     dist_goal_m: float = 10.0
     goal_index: int = 0
     goal_position: List[float] = Field(default_factory=lambda: [18.0, 12.0, 8.0])
+    task_completed: bool = False
+    waypoints_completed: int = 0
+    total_waypoints: int = 0
     crashed: bool = False
     crash_reason: str = ""
     in_water: bool = False

@@ -290,6 +290,7 @@ export const DEFAULT_RL_CONFIG: RLConfig = {
   rollout_steps: 128,
   hidden_dims: [128, 128],
   max_episode_steps: 1500,
+  reset_on_timeout: false,
   num_episodes: 1000,
   target_sim_hz: 30,
   device: 'auto',
@@ -964,7 +965,11 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   saveRobot: async (robot) => {
     set({ robot })
     const saved = await api.updateActiveRobot(robot)
-    set({ robot: saved })
+    set({
+      robot: saved,
+      metricsHistory: [],
+      evalPolicy: { active: false, artifact_path: null, policy_type: null },
+    })
     get().refreshControlStatus().catch(() => {})
     return saved
   },
@@ -974,7 +979,11 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   saveEnv: async (env) => {
     set({ env })
     const saved = await api.updateActiveEnv(env)
-    set({ env: saved })
+    set({
+      env: saved,
+      metricsHistory: [],
+      evalPolicy: { active: false, artifact_path: null, policy_type: null },
+    })
     get().refreshControlStatus().catch(() => {})
     return saved
   },
@@ -989,6 +998,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       googleAttributions: [],
       navToolActive: false,
       env: built,
+      metricsHistory: [],
+      evalPolicy: { active: false, artifact_path: null, policy_type: null },
     })
     get().refreshControlStatus().catch(() => {})
     return built
@@ -1111,6 +1122,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       asValidPolicyType(res.decision.model_id) ??
       curCfg.policy_type
     set({
+      metricsHistory: [],
+      evalPolicy: { active: false, artifact_path: null, policy_type: null },
       modelCatalog: curCatalog
         ? {
             ...curCatalog,

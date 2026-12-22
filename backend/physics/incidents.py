@@ -29,6 +29,7 @@ class ActiveIncident:
     flap_phase: float = 0.0
     origin: np.ndarray = field(default_factory=lambda: np.zeros(3, dtype=np.float64))
     alive: bool = True
+    near_miss_logged: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -248,6 +249,27 @@ class IncidentManager:
         self.active.append(inst)
         return inst
 
+    def _swept_relative_closest_approach(
+        self,
+        inc_p0: np.ndarray,
+        inc_p1: np.ndarray,
+        drone_p0: np.ndarray,
+        drone_p1: np.ndarray,
+    ) -> Tuple[float, np.ndarray, np.ndarray, float]:
+        """Exact continuous closest approach between moving incident and moving drone segments."""
+        r0 = inc_p0 - drone_p0
+        r1 = inc_p1 - drone_p1
+        dr = r1 - r0
+        denom = float(np.dot(dr, dr))
+        if denom < 1e-12:
+            t_star = 0.0
+        else:
+            t_star = float(np.clip(-np.dot(r0, dr) / denom, 0.0, 1.0))
+        p_inc_star = inc_p0 + t_star * (inc_p1 - inc_p0)
+        p_drone_star = drone_p0 + t_star * (drone_p1 - drone_p0)
+        d_min = float(np.linalg.norm(p_inc_star - p_drone_star))
+        return d_min, p_inc_star, p_drone_star, t_star
+
     def _segment_sphere_hit(
         self,
         p0: np.ndarray,
@@ -255,36 +277,17 @@ class IncidentManager:
         center: np.ndarray,
         radius: float,
     ) -> bool:
-        d = p1 - p0
-        denom = float(np.dot(d, d))
-        if denom < 1e-9:
-            return float(np.linalg.norm(center - p0)) <= radius
-        t = float(np.clip(np.dot(center - p0, d) / denom, 0.0, 1.0))
-        closest = p0 + t * d
-        return float(np.linalg.norm(center - closest)) <= radius
+        d_min, _, _, _ = self._swept_relative_closest_approach(p0, p1, center, center)
+        return d_min <= radius
 
-    def step(
+    def step_triggers_and_fields(
         self,
         t_sim: float,
         dt: float,
         drone_pos: np.ndarray,
         drone_vel: np.ndarray,
-        drone_radius: float,
-        drone_mass: float,
-        terrain_height_fn: Callable[[float, float], float],
-        air_density: float = 1.225,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, List[int], List[Dict[str, Any]], float]:
-        """Advance incidents.
-
-        Returns:
-            impulse_vel_delta: linear velocity kick (m/s)
-            impulse_omega_delta: angular velocity kick (rad/s)
-            gust_wind_add: extra wind vector (m/s)
-            gps_jammed: whether GNSS jamming is active
-            failed_motors: list of disabled actuator indices
-            events: list of step events
-            min_incident_dist: nearest active physical hazard distance (m)
-        """
+    ) -> Tuple[np.ndarray, bool, List[int], List[Dict[str, Any]]]:
+        """Process auto-triggers and advance non-physical field incidents before RK4 substeps."""
         events: List[Dict[str, Any]] = []
 
         # Auto triggers
@@ -332,36 +335,78 @@ class IncidentManager:
                             }
                         )
 
-        impulse_dv = np.zeros(3, dtype=np.float64)
-        impulse_dw = np.zeros(3, dtype=np.float64)
         gust_add = np.zeros(3, dtype=np.float64)
         gps_jammed = False
         failed_motors: List[int] = []
-        min_inc_dist = 999.0
 
         for inst in self.active:
-            inst.age_s += dt
-            inst.prev_position = inst.position.copy()
             s = inst.spec
+            if s.type not in ("wind_gust", "motor_failure", "gps_jamming"):
+                continue
+            inst.age_s += dt
             t_frac = inst.age_s / max(0.01, inst.duration_s)
 
             if inst.age_s > inst.duration_s:
                 inst.alive = False
+                events.append(
+                    {
+                        "kind": "incident_cleared",
+                        "id": inst.instance_id,
+                        "type": s.type,
+                        "name": s.name,
+                    }
+                )
                 continue
 
             if s.type == "wind_gust":
                 # Smooth bell envelope over duration
                 env = math.sin(math.pi * min(1.0, max(0.0, t_frac)))
                 gust_add += inst.gust_vec * env
-                continue
-
-            if s.type == "motor_failure":
+            elif s.type == "motor_failure":
                 if inst.motor_index is not None and inst.motor_index not in failed_motors:
                     failed_motors.append(inst.motor_index)
+            elif s.type == "gps_jamming":
+                gps_jammed = True
+
+        self.active = [i for i in self.active if i.alive]
+        return gust_add, gps_jammed, failed_motors, events
+
+    def step_physical_hazards(
+        self,
+        dt: float,
+        prev_drone_pos: np.ndarray,
+        drone_pos: np.ndarray,
+        drone_vel: np.ndarray,
+        drone_radius: float,
+        drone_mass: float,
+        terrain_height_fn: Callable[[float, float], float],
+        air_density: float = 1.225,
+    ) -> Tuple[np.ndarray, np.ndarray, List[Dict[str, Any]], float]:
+        """Advance physical hazards and resolve swept relative-motion collision boundaries."""
+        events: List[Dict[str, Any]] = []
+        impulse_dv = np.zeros(3, dtype=np.float64)
+        impulse_dw = np.zeros(3, dtype=np.float64)
+        min_inc_dist = 999.0
+
+        for inst in self.active:
+            s = inst.spec
+            if s.type in ("wind_gust", "motor_failure", "gps_jamming"):
                 continue
 
-            if s.type == "gps_jamming":
-                gps_jammed = True
+            inst.age_s += dt
+            inst.prev_position = inst.position.copy()
+
+            if inst.age_s > inst.duration_s:
+                inst.alive = False
+                if not inst.collided:
+                    events.append(
+                        {
+                            "kind": "incident_cleared",
+                            "id": inst.instance_id,
+                            "type": s.type,
+                            "name": s.name,
+                        }
+                    )
                 continue
 
             if s.type == "dropped_object":
@@ -379,13 +424,17 @@ class IncidentManager:
 
             elif s.type == "bird_strike":
                 inst.flap_phase += dt * 16.0
-                if s.target_drone and not inst.collided and inst.age_s < inst.duration_s * 0.7:
+                if (
+                    s.target_drone
+                    and not inst.collided
+                    and inst.age_s < inst.duration_s * 0.45
+                ):
                     to_drone = drone_pos - inst.position
                     d = float(np.linalg.norm(to_drone))
-                    if d > 0.2:
+                    if d > 4.5:
                         speed = max(6.0, float(np.linalg.norm(inst.velocity)))
                         desired_v = (to_drone / d) * speed
-                        inst.velocity += (desired_v - inst.velocity) * min(1.0, dt * 1.8)
+                        inst.velocity += (desired_v - inst.velocity) * min(1.0, dt * 0.95)
                 inst.position += inst.velocity * dt
 
             elif s.type == "projectile_bullet":
@@ -408,37 +457,160 @@ class IncidentManager:
             if len(inst.trail) > 16:
                 inst.trail = inst.trail[-16:]
 
-            dist = float(np.linalg.norm(inst.position - drone_pos))
-            min_inc_dist = min(min_inc_dist, max(0.0, dist - s.radius_m - drone_radius))
+            r_haz = max(0.15, float(s.radius_m))
+            if s.type == "bird_strike":
+                r_core = drone_radius + 0.90 * r_haz
+                r_outer = drone_radius + 1.35 * r_haz
+                r_near_miss = r_outer + 1.0
+            else:
+                r_core = drone_radius + 0.75 * r_haz
+                r_outer = drone_radius + r_haz
+                r_near_miss = r_outer + 0.85
 
-            if not inst.collided and self._segment_sphere_hit(
+            d_min, p_inc_star, p_drone_star, _t_star = self._swept_relative_closest_approach(
                 inst.prev_position,
                 inst.position,
+                prev_drone_pos,
                 drone_pos,
-                drone_radius + s.radius_m,
-            ):
+            )
+            min_inc_dist = min(min_inc_dist, max(0.0, d_min - r_outer))
+
+            if not inst.collided and d_min <= r_outer:
                 inst.collided = True
                 rel_v = inst.velocity - drone_vel
+                rel_speed = float(np.linalg.norm(rel_v))
+                c_vec = p_inc_star - p_drone_star
+                c_norm = float(np.linalg.norm(c_vec))
+                if c_norm > 1e-6:
+                    n_c = c_vec / c_norm
+                elif rel_speed > 1e-6:
+                    n_c = -rel_v / rel_speed
+                else:
+                    n_c = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+
+                if d_min <= 0.5 * r_core:
+                    closing_speed = rel_speed
+                else:
+                    closing_speed = max(0.0, float(-np.dot(rel_v, n_c)))
+
+                if d_min <= r_core:
+                    severity = "core_strike"
+                    hit_factor = 1.0
+                else:
+                    severity = "glancing_hit"
+                    hit_factor = 0.35 + 0.50 * (r_outer - d_min) / max(1e-6, r_outer - r_core)
+
                 m_obj = max(0.02, float(s.mass_kg))
                 m_d = max(0.05, drone_mass)
-                # Inelastic-ish impulse transfer (restitution e=0.35)
-                gain = (1.35 * m_obj) / (m_obj + m_d)
+                # Inelastic-ish impulse transfer (restitution e=0.35) scaled by hit tier
+                gain = (1.35 * m_obj) / (m_obj + m_d) * hit_factor
                 dv = rel_v * gain
+                dv_mag = float(np.linalg.norm(dv))
                 impulse_dv += np.clip(dv, -18.0, 18.0)
-                # Off-center hit produces tumbling angular impulse
-                torque_arm = self._rng.uniform(-0.35, 0.35, size=3)
+
+                # Deterministic contact-geometry torque arm (no random tumbling)
+                arm_len = min(max(0.08, drone_radius), max(0.05, d_min * 0.5))
+                torque_arm = n_c * arm_len
                 impulse_dw += np.clip(np.cross(torque_arm, dv) * 4.5, -14.0, 14.0)
+
+                # Momentum recoil on bird / dropped object so it deflects instead of ghosting
+                if s.type in ("bird_strike", "dropped_object"):
+                    inst.velocity = inst.velocity - rel_v * (0.65 * m_d / (m_obj + m_d))
+                    inst.velocity[2] -= 1.2 * hit_factor
+
+                ke_j = 0.5 * (m_obj * m_d / (m_obj + m_d)) * (closing_speed ** 2) * hit_factor
+                fatal = False
+                crash_reason = ""
+                if s.type == "bird_strike":
+                    if severity == "core_strike" and (
+                        dv_mag >= 3.0 or (closing_speed >= 9.0 and m_obj >= 0.35)
+                    ):
+                        fatal = True
+                        crash_reason = f"bird_strike ({s.name})"
+                elif s.type == "moving_obstacle":
+                    if severity == "core_strike" and closing_speed >= 2.2:
+                        fatal = True
+                        crash_reason = f"moving_obstacle_collision ({s.name})"
+                elif s.type == "dropped_object":
+                    if severity == "core_strike" and (dv_mag >= 3.2 or ke_j >= 12.0):
+                        fatal = True
+                        crash_reason = f"dropped_object_impact ({s.name})"
+                elif s.type == "projectile_bullet":
+                    if closing_speed >= 15.0:
+                        fatal = True
+                        crash_reason = f"projectile_impact ({s.name})"
+
+                ev: Dict[str, Any] = {
+                    "kind": "incident_impact",
+                    "id": inst.instance_id,
+                    "type": s.type,
+                    "name": s.name,
+                    "delta_v_mps": round(dv_mag, 2),
+                    "severity": severity,
+                    "fatal": fatal,
+                    "contact_dist_m": round(d_min, 3),
+                    "closing_speed_mps": round(closing_speed, 2),
+                }
+                if fatal and crash_reason:
+                    ev["crash_reason"] = crash_reason
+                events.append(ev)
+
+                if s.type == "projectile_bullet":
+                    inst.alive = False
+            elif not inst.collided and not inst.near_miss_logged and d_min <= r_near_miss:
+                inst.near_miss_logged = True
                 events.append(
                     {
-                        "kind": "incident_impact",
+                        "kind": "incident_near_miss",
                         "id": inst.instance_id,
                         "type": s.type,
                         "name": s.name,
-                        "delta_v_mps": round(float(np.linalg.norm(dv)), 2),
+                        "clearance_m": round(float(d_min - r_outer), 3),
                     }
                 )
-                if s.type == "projectile_bullet":
-                    inst.alive = False
 
         self.active = [i for i in self.active if i.alive]
-        return impulse_dv, impulse_dw, gust_add, gps_jammed, failed_motors, events, min_inc_dist
+        return impulse_dv, impulse_dw, events, min_inc_dist
+
+    def step(
+        self,
+        t_sim: float,
+        dt: float,
+        drone_pos: np.ndarray,
+        drone_vel: np.ndarray,
+        drone_radius: float,
+        drone_mass: float,
+        terrain_height_fn: Callable[[float, float], float],
+        air_density: float = 1.225,
+        prev_drone_pos: Optional[np.ndarray] = None,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, List[int], List[Dict[str, Any]], float]:
+        """Advance incidents (backward-compatible combined trigger + physical hazard step).
+
+        Returns:
+            impulse_vel_delta: linear velocity kick (m/s)
+            impulse_omega_delta: angular velocity kick (rad/s)
+            gust_wind_add: extra wind vector (m/s)
+            gps_jammed: whether GNSS jamming is active
+            failed_motors: list of disabled actuator indices
+            events: list of step events
+            min_incident_dist: nearest active physical hazard distance (m)
+        """
+        gust_add, gps_jammed, failed_motors, field_events = self.step_triggers_and_fields(
+            t_sim, dt, drone_pos, drone_vel
+        )
+        p0_drone = (
+            np.asarray(prev_drone_pos, dtype=np.float64)
+            if prev_drone_pos is not None
+            else (np.asarray(drone_pos, dtype=np.float64) - np.asarray(drone_vel, dtype=np.float64) * dt)
+        )
+        impulse_dv, impulse_dw, haz_events, min_inc_dist = self.step_physical_hazards(
+            dt=dt,
+            prev_drone_pos=p0_drone,
+            drone_pos=drone_pos,
+            drone_vel=drone_vel,
+            drone_radius=drone_radius,
+            drone_mass=drone_mass,
+            terrain_height_fn=terrain_height_fn,
+            air_density=air_density,
+        )
+        return impulse_dv, impulse_dw, gust_add, gps_jammed, failed_motors, field_events + haz_events, min_inc_dist

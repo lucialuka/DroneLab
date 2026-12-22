@@ -251,7 +251,7 @@ class _EnvSlot:
         self.prev_dist_goal = float(state_dict.get("dist_goal_m", 0.0))
         self.episode_step += 1
 
-        terminated = bool(state_dict.get("crashed", False))
+        terminated = bool(state_dict.get("crashed", False) or state_dict.get("task_completed", False))
         truncated = (not terminated) and (self.episode_step >= self.max_episode_steps)
         done = terminated or truncated
 

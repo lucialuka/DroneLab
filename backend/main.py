@@ -245,8 +245,6 @@ async def lifespan(app: FastAPI):
                     manual_override=manual_arg,
                     fixed_step=True,
                 )
-                if eng.crashed:
-                    eng.reset()
                 step_counter += 1
                 steps += 1
                 accumulator -= FIXED_CONTROL_DT
@@ -258,6 +256,8 @@ async def lifespan(app: FastAPI):
                     fps=fps,
                 )
                 await hub.broadcast_json(frame)
+                if eng.crashed or eng.task_completed:
+                    eng.reset()
 
             if accumulator > 2.0 * FIXED_CONTROL_DT:
                 accumulator = 0.0

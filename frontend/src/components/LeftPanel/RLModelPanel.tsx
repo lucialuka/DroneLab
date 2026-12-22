@@ -1320,6 +1320,14 @@ export function RLModelPanel() {
             />
             <Switch
               size="sm"
+              label="Reset on Max Steps (optional)"
+              checked={rlConfig.reset_on_timeout ?? false}
+              onChange={(checked) =>
+                setRLConfig({ ...rlConfig, reset_on_timeout: checked })
+              }
+            />
+            <Switch
+              size="sm"
               label="Live Human Override Learning"
               checked={rlConfig.human_override_enabled}
               onChange={(checked) =>

@@ -171,6 +171,7 @@ class OnlineRLManager:
         self._obs_rms_tracker: Optional[RunningMeanStd] = None
         self.control_prior_active: bool = False
         self._loaded_lidar_fov_deg: Optional[float] = None
+        self._weight_generation: int = 0
         self.active_model_decision: Optional[ModelSelectionDecision] = None
         self.adaptive_ctrl: AdaptiveControlSettingsManager = AdaptiveControlSettingsManager(
             robot=engine.robot if engine is not None else None,
@@ -209,6 +210,26 @@ class OnlineRLManager:
     def attach_engine(self, engine: PhysicsEngine) -> None:
         self.bind_engine(engine)
 
+    def _reset_training_state(self, *, reset_engine: bool = True, clear_human_bc: bool = True) -> None:
+        self._clear_ppo_rollout()
+        self.replay = ReplayBuffer(20000)
+        if clear_human_bc:
+            self.human_bc = HumanBCBuffer(10000)
+        self.step_count = 0
+        self.episode = 0
+        self.episode_step = 0
+        self.last_reward = 0.0
+        self.episode_reward = 0.0
+        self.human_transitions = 0
+        self.total_transitions = 0
+        self.policy_loss = 0.0
+        self.value_loss = 0.0
+        self.bc_loss = 0.0
+        self._td3_step_counter = 0
+        if reset_engine and self.engine is not None:
+            self._last_obs = self.engine.reset()
+            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+
     def on_robot_changed(self, robot: RobotSpec) -> None:
         if self.engine is None:
             return
@@ -217,11 +238,11 @@ class OnlineRLManager:
                 robot=robot,
                 env=self.engine.env,
                 task=self.config.task,
+                policy=None,
             )
             self._apply_config_control_overrides(self.config)
             self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
-            self._last_obs = self.engine.get_obs()
-            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+            self._reset_training_state(reset_engine=True, clear_human_bc=True)
 
     def on_env_changed(self, env: EnvironmentSpec) -> None:
         if self.engine is None:
@@ -231,14 +252,11 @@ class OnlineRLManager:
                 robot=self.engine.robot,
                 env=env,
                 task=self.config.task,
-                policy=self.policy if bool(self.config.adaptive_control_enabled) else None,
+                policy=None,
             )
-            if self.config.control_config:
-                self._apply_config_control_overrides(self.config)
-                if self.policy is not None and bool(self.config.adaptive_control_enabled):
-                    self.adaptive_ctrl._apply_to_policy(self.policy, self.adaptive_ctrl.current_config)
-            self._last_obs = self.engine.get_obs()
-            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+            self._apply_config_control_overrides(self.config)
+            self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+            self._reset_training_state(reset_engine=True, clear_human_bc=True)
 
     def register_ws_callback(self, cb: Callable[[Dict[str, Any]], Any]) -> None:
         if cb not in self._ws_callbacks:
@@ -346,6 +364,7 @@ class OnlineRLManager:
         self.eval_policy_active = False
         self.loaded_policy_path = None
         self._loaded_lidar_fov_deg = None
+        self._weight_generation += 1
 
     def _clear_ppo_rollout(self) -> None:
         self._ppo_obs.clear()
@@ -400,6 +419,7 @@ class OnlineRLManager:
 
             if arch_changed and self.engine is not None:
                 self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+                self._reset_training_state(reset_engine=True, clear_human_bc=True)
             elif self.actor_opt is not None:
                 for pg in self.actor_opt.param_groups:
                     pg["lr"] = max(1e-6, float(new_cfg.learning_rate))
@@ -779,8 +799,13 @@ class OnlineRLManager:
             )
             self._prev_dist_goal = float(state_dict.get("dist_goal_m", 0.0))
             crashed = bool(state_dict.get("crashed", False))
-            timeout = bool(train_enabled and (self.episode_step + 1 >= int(self.config.max_episode_steps)))
-            done = crashed or timeout
+            task_completed = bool(state_dict.get("task_completed", False))
+            timeout = bool(
+                train_enabled
+                and bool(self.config.reset_on_timeout)
+                and (self.episode_step + 1 >= int(self.config.max_episode_steps))
+            )
+            done = crashed or task_completed or timeout
 
             self.step_count += 1
             self.episode_step += 1
@@ -840,7 +865,7 @@ class OnlineRLManager:
             self._last_obs = next_obs
             is_training = self.mode == "training"
             show_reward = train_enabled or manual_active or (self.mode == "preview" and self.eval_policy_active)
-            if timeout and not crashed:
+            if timeout and not crashed and not task_completed:
                 self.engine._last_events.append(
                     {
                         "kind": "episode_timeout",
@@ -974,7 +999,18 @@ class OnlineRLManager:
                     self.adaptive_ctrl._apply_to_policy(self.policy, self.adaptive_ctrl.current_config)
             elif self.control_prior_active and hasattr(self.policy, "to_control_config"):
                 self.adaptive_ctrl.current_config = clamp_control_config(self.policy.to_control_config())
-            self._clear_ppo_rollout()
+            # Rebuild critic/alpha optimizers cleanly while preserving loaded policy weights & control_config
+            self.critic = TwinQCritic(
+                self.obs_dim if self.engine is None else self.engine.obs_dim,
+                self.action_dim if self.engine is None else self.engine.action_dim,
+                hidden_dims=list(self.config.hidden_dims or [128, 128]),
+            ).to(self.device)
+            self.target_critic = copy.deepcopy(self.critic).to(self.device).eval()
+            self.critic_opt = torch.optim.Adam(self.critic.parameters(), lr=lr)
+            self.log_alpha = torch.zeros(1, device=self.device, requires_grad=True)
+            self.alpha_opt = torch.optim.Adam([self.log_alpha], lr=lr)
+            self._weight_generation += 1
+            self._reset_training_state(reset_engine=True, clear_human_bc=True)
         return {
             "ok": True,
             "artifact_path": self.loaded_policy_path,
@@ -1172,8 +1208,19 @@ class OnlineRLManager:
                     self.config.device = device
                 if decision.family in ("neural_policy", "decision_model"):
                     self.config.policy_type = decision.model_id  # type: ignore[assignment]
-                    if self.engine is not None:
-                        self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+                if self.engine is not None:
+                    self.adaptive_ctrl.set_context(
+                        robot=self.engine.robot,
+                        env=self.engine.env,
+                        task=self.config.task,
+                        policy=None,
+                    )
+                    self._apply_config_control_overrides(self.config)
+                    self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+                    self._reset_training_state(reset_engine=True, clear_human_bc=True)
+                else:
+                    self._rebuild_networks(self.obs_dim, self.action_dim)
+                    self._reset_training_state(reset_engine=False, clear_human_bc=True)
             return {
                 "ok": True,
                 "selection_mode": decision.selection_mode,
@@ -1220,6 +1267,7 @@ class OnlineRLManager:
             "model_selection_mode": self.config.model_selection_mode,
             "selected_model_id": self.config.selected_model_id,
             "adaptive_control_enabled": bool(self.config.adaptive_control_enabled),
+            "weight_generation": int(self._weight_generation),
             "edge_profile": profile,
         }
 

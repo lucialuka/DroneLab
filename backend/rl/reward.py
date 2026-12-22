@@ -188,11 +188,14 @@ def compute_reward(
 
     ev_list = events if events is not None else state_dict.get("events", [])
     goal_reached = any(e.get("kind") == "waypoint_reached" for e in ev_list if isinstance(e, dict))
+    task_done = any(e.get("kind") == "task_completed" for e in ev_list if isinstance(e, dict))
     survived_inc = any(e.get("kind") == "incident_cleared" for e in ev_list if isinstance(e, dict))
 
     # Progress reward
     r_progress = reward_cfg.goal_progress_weight * progress
-    r_goal = reward_cfg.goal_reached_bonus if goal_reached else 0.0
+    r_goal = (reward_cfg.goal_reached_bonus if goal_reached else 0.0) + (
+        0.5 * reward_cfg.goal_reached_bonus if task_done else 0.0
+    )
 
     preset = str(getattr(reward_cfg, "preset_name", "balanced_flight") or "balanced_flight").lower().strip()
     r_survival = 0.0

@@ -110,7 +110,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const [planningRoute, setPlanningRoute] = useState(false)
   const [navStatus, setNavStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
   const [hudEvent, setHudEvent] = useState<{
-    kind: 'episode_timeout' | 'waypoint_reached'
+    kind: 'episode_timeout' | 'waypoint_reached' | 'task_completed' | 'crash' | 'incident_impact'
     label: string
     seq: number
   } | null>(null)
@@ -142,11 +142,46 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
       ...(Array.isArray(simFrame?.events) ? simFrame.events : []),
       ...(Array.isArray(simFrame?.state?.events) ? simFrame.state.events : []),
     ]
-    const match = events.find(
-      (ev) => ev?.kind === 'episode_timeout' || ev?.kind === 'waypoint_reached',
-    )
+    const priority: Array<'task_completed' | 'crash' | 'incident_impact' | 'episode_timeout' | 'waypoint_reached'> = [
+      'task_completed',
+      'crash',
+      'incident_impact',
+      'episode_timeout',
+      'waypoint_reached',
+    ]
+    const match = priority
+      .map((kind) => events.find((ev) => ev?.kind === kind))
+      .find(Boolean)
     if (!match) return
-    if (match.kind === 'episode_timeout') {
+    if (match.kind === 'task_completed') {
+      const doneCount =
+        typeof match.waypoints_completed === 'number' ? match.waypoints_completed : null
+      const totalCount =
+        typeof match.total_waypoints === 'number' ? match.total_waypoints : null
+      setHudEvent({
+        kind: 'task_completed',
+        label:
+          doneCount !== null && totalCount !== null
+            ? `TASK COMPLETED · ${doneCount}/${totalCount}`
+            : 'TASK COMPLETED',
+        seq: Date.now(),
+      })
+    } else if (match.kind === 'crash') {
+      const reason = typeof match.reason === 'string' && match.reason ? match.reason : 'collision'
+      setHudEvent({
+        kind: 'crash',
+        label: `CRASH · ${reason}`,
+        seq: Date.now(),
+      })
+    } else if (match.kind === 'incident_impact') {
+      const sev = typeof match.severity === 'string' ? match.severity.replace('_', ' ') : 'impact'
+      const incName = typeof match.name === 'string' ? match.name : 'incident'
+      setHudEvent({
+        kind: 'incident_impact',
+        label: `IMPACT · ${incName} (${sev})`,
+        seq: Date.now(),
+      })
+    } else if (match.kind === 'episode_timeout') {
       const maxSteps =
         typeof match.max_episode_steps === 'number' ? match.max_episode_steps : null
       setHudEvent({
@@ -156,9 +191,18 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
       })
     } else if (match.kind === 'waypoint_reached') {
       const idx = typeof match.goal_index === 'number' ? match.goal_index : null
+      const doneCount =
+        typeof match.waypoints_completed === 'number' ? match.waypoints_completed : null
+      const totalCount =
+        typeof match.total_waypoints === 'number' ? match.total_waypoints : null
       setHudEvent({
         kind: 'waypoint_reached',
-        label: idx !== null ? `WAYPOINT REACHED · WP ${idx}` : 'WAYPOINT REACHED',
+        label:
+          doneCount !== null && totalCount !== null
+            ? `WAYPOINT ${doneCount}/${totalCount} REACHED`
+            : idx !== null
+              ? `WAYPOINT REACHED · WP ${idx}`
+              : 'WAYPOINT REACHED',
         seq: Date.now(),
       })
     }
@@ -303,9 +347,13 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               <StatusPill
                 label={hudEvent.label}
                 className={
-                  hudEvent.kind === 'episode_timeout'
-                    ? 'border-amber-400/55 bg-amber-950/90 text-amber-200'
-                    : 'border-emerald-400/55 bg-emerald-950/90 text-emerald-200'
+                  hudEvent.kind === 'crash'
+                    ? 'border-rose-400/60 bg-rose-950/90 text-rose-200'
+                    : hudEvent.kind === 'incident_impact' || hudEvent.kind === 'episode_timeout'
+                      ? 'border-amber-400/55 bg-amber-950/90 text-amber-200'
+                      : hudEvent.kind === 'task_completed'
+                        ? 'border-cyan-400/60 bg-cyan-950/90 text-cyan-200'
+                        : 'border-emerald-400/55 bg-emerald-950/90 text-emerald-200'
                 }
               />
             )}

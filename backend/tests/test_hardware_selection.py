@@ -283,6 +283,7 @@ def test_online_rl_manager_adaptive_nudge_sync_load_and_preview_vs_timeout(tmp_p
             batch_size=8,
             hidden_dims=[32, 32],
             max_episode_steps=20,
+            reset_on_timeout=True,
             device="cpu",
             seed=42,
         ),
@@ -320,6 +321,7 @@ def test_online_rl_manager_adaptive_nudge_sync_load_and_preview_vs_timeout(tmp_p
             batch_size=8,
             hidden_dims=[32, 32],
             max_episode_steps=20,
+            reset_on_timeout=True,
             device="cpu",
             seed=42,
         )

@@ -310,6 +310,7 @@ export interface RLConfig {
   rollout_steps: number
   hidden_dims: number[]
   max_episode_steps: number
+  reset_on_timeout?: boolean
   num_episodes: number
   target_sim_hz: number
   device: string
@@ -404,6 +405,9 @@ export interface SimStateSnapshot {
   dist_goal_m: number
   goal_index: number
   goal_position: [number, number, number]
+  task_completed?: boolean
+  waypoints_completed?: number
+  total_waypoints?: number
   crashed: boolean
   crash_reason: string
   in_water: boolean
