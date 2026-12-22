@@ -337,7 +337,9 @@ export function AIConnectionPanel() {
             </span>
           </div>
           <p className="mt-0.5 truncate text-[11px] text-neutral-400">
-            Free Collaborative Triad · BYOK · OAuth
+            {aiStatus.public_mode
+              ? 'Free Hosted Triad · Rate-limited'
+              : 'Free Collaborative Triad · BYOK · OAuth'}
           </p>
         </div>
         <GlassButton
@@ -406,28 +408,34 @@ export function AIConnectionPanel() {
       {/* Expandable Connection Drawer (Triad / BYOK / OAuth PKCE) */}
       {connOpen && (
         <div className="max-h-[45%] shrink-0 overflow-y-auto border-b border-white/10 bg-[#0c0e14] p-3">
-          <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-black/40 p-1">
-            {(
-              [
-                ['triad', 'Free Triad'],
-                ['byok', 'BYOK'],
-                ['oauth', 'OAuth'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setConnTab(id)}
-                className={`h-7 cursor-pointer rounded-lg text-[11px] font-medium ${
-                  connTab === id ? 'bg-[#3291ff] text-white' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          {!aiStatus.public_mode ? (
+            <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-black/40 p-1">
+              {(
+                [
+                  ['triad', 'Free Triad'],
+                  ['byok', 'BYOK'],
+                  ['oauth', 'OAuth'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setConnTab(id)}
+                  className={`h-7 cursor-pointer rounded-lg text-[11px] font-medium ${
+                    connTab === id ? 'bg-[#3291ff] text-white' : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="mb-2.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2 text-[11px] leading-snug text-neutral-300">
+              Free hosted access to the collaborative triad (Nemotron Ultra, Meta Muse Ember 1.1, DeepSeek-V4.1-Flash). Server keys are managed securely by DroneLab and never exposed to browsers.
+            </div>
+          )}
 
-          {connTab === 'triad' && (
+          {(aiStatus.public_mode || connTab === 'triad') && (
             <div className="flex flex-col gap-2 text-[11px]">
               <p className="text-neutral-400">
                 Uses <span className="font-mono text-neutral-200">NVIDIA_API_KEY</span> and{' '}
@@ -466,7 +474,7 @@ export function AIConnectionPanel() {
             </div>
           )}
 
-          {connTab === 'byok' && (
+          {!aiStatus.public_mode && connTab === 'byok' && (
             <div className="flex flex-col gap-2.5">
               <GlassSelect
                 label="Provider"
@@ -528,7 +536,7 @@ export function AIConnectionPanel() {
             </div>
           )}
 
-          {connTab === 'oauth' && (
+          {!aiStatus.public_mode && connTab === 'oauth' && (
             <div className="flex flex-col gap-3">
               {(
                 [

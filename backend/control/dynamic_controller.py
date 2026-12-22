@@ -24,7 +24,7 @@ import json
 import math
 import re
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -33,8 +33,10 @@ import torch.nn.functional as F
 
 from backend.physics.constants import FIXED_CONTROL_DT, G0
 from backend.physics.control_mixer import _quat_to_euler, _quat_to_rotmat, _wrap_angle
-from backend.rl.policies import BaseActorCritic
 from backend.schemas.models import RobotSpec
+
+if TYPE_CHECKING:
+    from backend.rl.policies import BaseActorCritic
 
 CommandMode = Literal["hover", "track_velocity", "track_accel", "avoid_obstacle", "goto_waypoint"]
 _VALID_MODES = ("hover", "track_velocity", "track_accel", "avoid_obstacle", "goto_waypoint")
@@ -100,15 +102,26 @@ def _inv_softplus(value: float) -> float:
     return math.log(math.expm1(v))
 
 
+def _inv_sigmoid_bounded(value: float, lo: float, hi: float, eps: float = 1e-5) -> float:
+    span = max(1e-6, float(hi) - float(lo))
+    frac = (float(value) - float(lo)) / span
+    p = min(1.0 - eps, max(eps, frac))
+    return math.log(p / (1.0 - p))
+
+
+def _eval_sigmoid_bounded(raw: torch.Tensor, lo: float, hi: float) -> torch.Tensor:
+    return float(lo) + (float(hi) - float(lo)) * torch.sigmoid(raw)
+
+
 @dataclass
 class ControlEngineeringConfig:
     """Gains and safety limits for cascaded dynamic control and embedded priors."""
 
     kp_pos: float = 0.65
-    kp_vel: float = 1.6
+    kp_vel: float = 1.25
     kd_acc: float = 0.08
-    kp_z: float = 1.1
-    kd_z: float = 1.6
+    kp_z: float = 0.85
+    kd_z: float = 1.40
     kp_att: float = 4.5
     kd_att: float = 0.45
     kp_yaw: float = 1.4
@@ -122,8 +135,9 @@ class ControlEngineeringConfig:
     cbf_gain: float = 2.4
     max_yaw_rate_radps: float = 1.5
     residual_scale: float = 0.65
-    prior_kp_pos: float = 0.20
-    prior_max_speed_mps: float = 2.5
+    prior_kp_pos: float = 0.25
+    prior_max_speed_mps: float = 2.6
+    k_wind: float = 0.35
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -380,11 +394,16 @@ class CascadedDynamicController:
         dist_xy = math.hypot(float(rel[0]), float(rel[1]))
         dist_3d = float(np.linalg.norm(rel))
 
-        # Horizontal goal attraction
+        # Horizontal goal attraction with CBF obstacle-proximity speed braking
         v_xy_des = np.array([cfg.kp_pos * float(rel[0]), cfg.kp_pos * float(rel[1])], dtype=np.float64)
         v_xy_mag = float(np.linalg.norm(v_xy_des))
         if v_xy_mag > cfg.max_speed_mps and v_xy_mag > 1e-6:
             v_xy_des *= cfg.max_speed_mps / v_xy_mag
+        if state.min_lidar_m < cfg.cbf_safety_dist_m:
+            clr_scale = float(
+                np.clip((state.min_lidar_m - 0.8) / max(1.0, cfg.cbf_safety_dist_m - 0.8), 0.20, 1.0)
+            )
+            v_xy_des *= clr_scale
 
         # Vertical tracking with smooth ceiling and ground-floor protection
         vz_des = float(np.clip(cfg.kp_z * float(rel[2]), -cfg.max_vz_mps, cfg.max_vz_mps))
@@ -473,10 +492,21 @@ class CascadedDynamicController:
         if state.min_lidar_m < cfg.cbf_safety_dist_m * 0.7:
             v_des = v_des + 0.65 * rep
 
-        # Cascaded velocity + acceleration damping loop in ENU world frame
+        # Cascaded velocity + acceleration damping + wind feedforward in ENU world frame
         v_err = v_des - state.velocity_mps
-        ax_w = float(cfg.kp_vel * v_err[0] + a_ff[0] - cfg.kd_acc * state.acceleration_mps2[0])
-        ay_w = float(cfg.kp_vel * v_err[1] + a_ff[1] - cfg.kd_acc * state.acceleration_mps2[1])
+        wind_ff_gain = 0.40 * float(cfg.k_wind)
+        ax_w = float(
+            cfg.kp_vel * v_err[0]
+            + a_ff[0]
+            - cfg.kd_acc * state.acceleration_mps2[0]
+            - wind_ff_gain * float(state.wind_mps[0])
+        )
+        ay_w = float(
+            cfg.kp_vel * v_err[1]
+            + a_ff[1]
+            - cfg.kd_acc * state.acceleration_mps2[1]
+            - wind_ff_gain * float(state.wind_mps[1])
+        )
         az_w = float(cfg.kd_z * v_err[2] + a_ff[2] - cfg.kd_acc * state.acceleration_mps2[2])
 
         ax_w = float(np.clip(ax_w, -cfg.max_accel_mps2, cfg.max_accel_mps2))
@@ -523,7 +553,7 @@ class DifferentiableControlPrior(nn.Module):
     """Differentiable dynamic-system control law embedded directly in PyTorch weights.
 
     Pure tensor ops only so exports remain TorchScript/ONNX traceable with learnable
-    positive gains stored directly inside state_dict().
+    positive gains and bounded authority/safety limits stored inside state_dict().
     """
 
     def __init__(
@@ -540,9 +570,10 @@ class DifferentiableControlPrior(nn.Module):
         self.action_dim = int(action_dim)
         self.control_mode = str(control_mode or "ctbr").lower()
         self.is_attitude_mode = self.control_mode == "attitude"
-        self.cfg = config or ControlEngineeringConfig()
+        self.cfg = ControlEngineeringConfig(**config.to_dict()) if config is not None else ControlEngineeringConfig()
         self.lidar_dim = max(0, self.obs_dim - 18)
         self.lidar_max_range_m = float(max(1.0, lidar_max_range_m))
+        self.lidar_fov_deg = float(lidar_fov_deg)
 
         # Buffers to un-normalize RunningMeanStd-scaled observations cleanly
         self.register_buffer("obs_mean", torch.zeros(self.obs_dim, dtype=torch.float32))
@@ -551,14 +582,59 @@ class DifferentiableControlPrior(nn.Module):
         lidar_dirs = build_lidar_dirs_body(self.lidar_dim, fov_deg=lidar_fov_deg)
         self.register_buffer("lidar_dirs_body", torch.as_tensor(lidar_dirs, dtype=torch.float32))
 
-        # Learnable control-engineering gains (constrained positive via softplus in forward)
-        self.raw_kp_pos = nn.Parameter(torch.tensor(_inv_softplus(self.cfg.prior_kp_pos), dtype=torch.float32))
-        self.raw_kp_vel = nn.Parameter(torch.tensor(_inv_softplus(1.15), dtype=torch.float32))
-        self.raw_kp_z = nn.Parameter(torch.tensor(_inv_softplus(0.75), dtype=torch.float32))
-        self.raw_kd_z = nn.Parameter(torch.tensor(_inv_softplus(1.35), dtype=torch.float32))
-        self.raw_kp_att = nn.Parameter(torch.tensor(_inv_softplus(self.cfg.kp_att), dtype=torch.float32))
-        self.raw_kd_att = nn.Parameter(torch.tensor(_inv_softplus(self.cfg.kd_att), dtype=torch.float32))
+        # Existing 7 learnable control-engineering gains (constrained positive via softplus in forward)
+        self.raw_kp_pos = nn.Parameter(
+            torch.tensor(_inv_softplus(float(np.clip(self.cfg.prior_kp_pos, 0.05, 1.5))), dtype=torch.float32)
+        )
+        self.raw_kp_vel = nn.Parameter(
+            torch.tensor(_inv_softplus(float(np.clip(self.cfg.kp_vel, 0.40, 4.0))), dtype=torch.float32)
+        )
+        self.raw_kp_z = nn.Parameter(
+            torch.tensor(_inv_softplus(float(np.clip(self.cfg.kp_z, 0.30, 3.0))), dtype=torch.float32)
+        )
+        self.raw_kd_z = nn.Parameter(
+            torch.tensor(_inv_softplus(float(np.clip(self.cfg.kd_z, 0.40, 4.0))), dtype=torch.float32)
+        )
+        self.raw_kp_att = nn.Parameter(
+            torch.tensor(_inv_softplus(float(np.clip(self.cfg.kp_att, 1.50, 10.0))), dtype=torch.float32)
+        )
+        self.raw_kd_att = nn.Parameter(
+            torch.tensor(_inv_softplus(float(np.clip(self.cfg.kd_att, 0.10, 2.0))), dtype=torch.float32)
+        )
         self.raw_k_obs = nn.Parameter(torch.tensor(_inv_softplus(1.25), dtype=torch.float32))
+
+        # 5 bounded learnable authority/safety limit parameters (sigmoid-bounded)
+        self.raw_max_speed = nn.Parameter(
+            torch.tensor(_inv_sigmoid_bounded(self.cfg.prior_max_speed_mps, 1.0, 8.0), dtype=torch.float32)
+        )
+        self.raw_max_vz = nn.Parameter(
+            torch.tensor(_inv_sigmoid_bounded(self.cfg.max_vz_mps, 0.8, 6.0), dtype=torch.float32)
+        )
+        self.raw_max_tilt = nn.Parameter(
+            torch.tensor(_inv_sigmoid_bounded(self.cfg.max_tilt_rad, 0.18, 0.70), dtype=torch.float32)
+        )
+        self.raw_cbf_dist = nn.Parameter(
+            torch.tensor(_inv_sigmoid_bounded(self.cfg.cbf_safety_dist_m, 1.5, 8.0), dtype=torch.float32)
+        )
+        self.raw_agl_gain = nn.Parameter(
+            torch.tensor(_inv_sigmoid_bounded(self.cfg.agl_floor_gain, 1.0, 5.0), dtype=torch.float32)
+        )
+        self.raw_k_wind = nn.Parameter(
+            torch.tensor(_inv_sigmoid_bounded(self.cfg.k_wind, 0.0, 1.5), dtype=torch.float32)
+        )
+
+        # State-conditioned gain modulation head (zero-init final layer -> exact 1.0 multiplier at step 0)
+        self.gain_modulator = nn.Sequential(
+            nn.Linear(8, 16),
+            nn.Tanh(),
+            nn.Linear(16, 6),
+        )
+        with torch.no_grad():
+            final_mod = self.gain_modulator[-1]
+            assert isinstance(final_mod, nn.Linear)
+            final_mod.weight.zero_()
+            if final_mod.bias is not None:
+                final_mod.bias.zero_()
 
     def set_obs_normalization(
         self,
@@ -576,14 +652,58 @@ class DifferentiableControlPrior(nn.Module):
 
     def effective_gains(self) -> Dict[str, float]:
         return {
-            "kp_pos": float(torch.clamp(F.softplus(self.raw_kp_pos), 0.02, 2.0).item()),
-            "kp_vel": float(torch.clamp(F.softplus(self.raw_kp_vel), 0.1, 4.0).item()),
-            "kp_z": float(torch.clamp(F.softplus(self.raw_kp_z), 0.1, 3.0).item()),
-            "kd_z": float(torch.clamp(F.softplus(self.raw_kd_z), 0.2, 4.0).item()),
-            "kp_att": float(torch.clamp(F.softplus(self.raw_kp_att), 1.0, 10.0).item()),
-            "kd_att": float(torch.clamp(F.softplus(self.raw_kd_att), 0.05, 2.5).item()),
+            "kp_pos": float(torch.clamp(F.softplus(self.raw_kp_pos), 0.05, 1.5).item()),
+            "kp_vel": float(torch.clamp(F.softplus(self.raw_kp_vel), 0.40, 4.0).item()),
+            "kp_z": float(torch.clamp(F.softplus(self.raw_kp_z), 0.30, 3.0).item()),
+            "kd_z": float(torch.clamp(F.softplus(self.raw_kd_z), 0.40, 4.0).item()),
+            "kp_att": float(torch.clamp(F.softplus(self.raw_kp_att), 1.50, 10.0).item()),
+            "kd_att": float(torch.clamp(F.softplus(self.raw_kd_att), 0.10, 2.0).item()),
             "k_obs": float(torch.clamp(F.softplus(self.raw_k_obs), 0.0, 5.0).item()),
+            "prior_max_speed_mps": float(_eval_sigmoid_bounded(self.raw_max_speed, 1.0, 8.0).item()),
+            "max_vz_mps": float(_eval_sigmoid_bounded(self.raw_max_vz, 0.8, 6.0).item()),
+            "max_tilt_rad": float(_eval_sigmoid_bounded(self.raw_max_tilt, 0.18, 0.70).item()),
+            "cbf_safety_dist_m": float(_eval_sigmoid_bounded(self.raw_cbf_dist, 1.5, 8.0).item()),
+            "agl_floor_gain": float(_eval_sigmoid_bounded(self.raw_agl_gain, 1.0, 5.0).item()),
+            "k_wind": float(_eval_sigmoid_bounded(self.raw_k_wind, 0.0, 1.5).item()),
         }
+
+    def to_control_config(self) -> ControlEngineeringConfig:
+        from backend.control.adaptive_control import clamp_control_config
+
+        gains = self.effective_gains()
+        data = self.cfg.to_dict()
+        data["prior_kp_pos"] = gains["kp_pos"]
+        data["kp_vel"] = gains["kp_vel"]
+        data["kp_z"] = gains["kp_z"]
+        data["kd_z"] = gains["kd_z"]
+        data["kp_att"] = gains["kp_att"]
+        data["kd_att"] = gains["kd_att"]
+        data["prior_max_speed_mps"] = gains["prior_max_speed_mps"]
+        data["max_vz_mps"] = gains["max_vz_mps"]
+        data["max_tilt_rad"] = gains["max_tilt_rad"]
+        data["cbf_safety_dist_m"] = gains["cbf_safety_dist_m"]
+        data["agl_floor_gain"] = gains["agl_floor_gain"]
+        data["k_wind"] = gains["k_wind"]
+        return clamp_control_config(ControlEngineeringConfig.from_dict(data))
+
+    def apply_config_values(self, cfg: ControlEngineeringConfig) -> None:
+        from backend.control.adaptive_control import clamp_control_config
+
+        clamped = clamp_control_config(cfg)
+        self.cfg = ControlEngineeringConfig(**clamped.to_dict())
+        with torch.no_grad():
+            self.raw_kp_pos.fill_(_inv_softplus(clamped.prior_kp_pos))
+            self.raw_kp_vel.fill_(_inv_softplus(clamped.kp_vel))
+            self.raw_kp_z.fill_(_inv_softplus(clamped.kp_z))
+            self.raw_kd_z.fill_(_inv_softplus(clamped.kd_z))
+            self.raw_kp_att.fill_(_inv_softplus(clamped.kp_att))
+            self.raw_kd_att.fill_(_inv_softplus(clamped.kd_att))
+            self.raw_max_speed.fill_(_inv_sigmoid_bounded(clamped.prior_max_speed_mps, 1.0, 8.0))
+            self.raw_max_vz.fill_(_inv_sigmoid_bounded(clamped.max_vz_mps, 0.8, 6.0))
+            self.raw_max_tilt.fill_(_inv_sigmoid_bounded(clamped.max_tilt_rad, 0.18, 0.70))
+            self.raw_cbf_dist.fill_(_inv_sigmoid_bounded(clamped.cbf_safety_dist_m, 1.5, 8.0))
+            self.raw_agl_gain.fill_(_inv_sigmoid_bounded(clamped.agl_floor_gain, 1.0, 5.0))
+            self.raw_k_wind.fill_(_inv_sigmoid_bounded(clamped.k_wind, 0.0, 1.5))
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         # Handle 2D (B, obs_dim) cleanly; reshape if 3D sequence passed for GRU
@@ -602,32 +722,76 @@ class DifferentiableControlPrior(nn.Module):
         yaw = raw[:, 8] * math.pi
         omega_x = raw[:, 9] * 6.0
         omega_y = raw[:, 10] * 6.0
+        omega = raw[:, 9:12] * 6.0
+        wind = raw[:, 12:15] * 15.0
         agl = raw[:, 16] * 20.0
 
-        kp_pos = torch.clamp(F.softplus(self.raw_kp_pos), 0.02, 2.0)
-        kp_vel = torch.clamp(F.softplus(self.raw_kp_vel), 0.1, 4.0)
-        kp_z = torch.clamp(F.softplus(self.raw_kp_z), 0.1, 3.0)
-        kd_z = torch.clamp(F.softplus(self.raw_kd_z), 0.2, 4.0)
-        kp_att = torch.clamp(F.softplus(self.raw_kp_att), 1.0, 10.0)
-        kd_att = torch.clamp(F.softplus(self.raw_kd_att), 0.05, 2.5)
+        kp_pos = torch.clamp(F.softplus(self.raw_kp_pos), 0.05, 1.5)
+        kp_vel = torch.clamp(F.softplus(self.raw_kp_vel), 0.40, 4.0)
+        kp_z = torch.clamp(F.softplus(self.raw_kp_z), 0.30, 3.0)
+        kd_z = torch.clamp(F.softplus(self.raw_kd_z), 0.40, 4.0)
+        kp_att = torch.clamp(F.softplus(self.raw_kp_att), 1.50, 10.0)
+        kd_att = torch.clamp(F.softplus(self.raw_kd_att), 0.10, 2.0)
         k_obs = torch.clamp(F.softplus(self.raw_k_obs), 0.0, 5.0)
 
+        max_speed = _eval_sigmoid_bounded(self.raw_max_speed, 1.0, 8.0)
+        max_vz = _eval_sigmoid_bounded(self.raw_max_vz, 0.8, 6.0)
+        max_tilt = _eval_sigmoid_bounded(self.raw_max_tilt, 0.18, 0.70)
+        cbf_dist = _eval_sigmoid_bounded(self.raw_cbf_dist, 1.5, 8.0)
+        agl_gain = _eval_sigmoid_bounded(self.raw_agl_gain, 1.0, 5.0)
+        k_wind = _eval_sigmoid_bounded(self.raw_k_wind, 0.0, 1.5)
+
+        # Normalized context features [dist_goal, speed, tilt, wind_mag, agl, min_lidar, battery_soc, omega_mag]
+        dist_goal_feat = torch.clamp(torch.sqrt(torch.sum(rel_goal * rel_goal, dim=1) + 1e-6) / 25.0, 0.0, 4.0)
+        speed_feat = torch.clamp(torch.sqrt(torch.sum(vel * vel, dim=1) + 1e-6) / 15.0, 0.0, 4.0)
+        tilt_feat = torch.clamp(torch.sqrt(roll * roll + pitch * pitch + 1e-6) / 0.70, 0.0, 4.0)
+        wind_feat = torch.clamp(torch.sqrt(torch.sum(wind * wind, dim=1) + 1e-6) / 15.0, 0.0, 4.0)
+        agl_feat = torch.clamp(raw[:, 16], -1.0, 4.0)
+        if self.lidar_dim > 0 and raw.shape[1] >= 18 + self.lidar_dim:
+            lidar_norm = torch.clamp(raw[:, 18 : 18 + self.lidar_dim], 0.02, 1.0)
+            min_lidar_feat = torch.min(lidar_norm, dim=1)[0]
+        else:
+            lidar_norm = torch.ones((raw.shape[0], 1), dtype=raw.dtype, device=raw.device)
+            min_lidar_feat = torch.ones_like(roll)
+        soc_feat = torch.clamp(raw[:, 15], 0.0, 1.0)
+        omega_feat = torch.clamp(torch.sqrt(torch.sum(omega * omega, dim=1) + 1e-6) / 6.0, 0.0, 4.0)
+
+        ctx_feats = torch.stack(
+            [dist_goal_feat, speed_feat, tilt_feat, wind_feat, agl_feat, min_lidar_feat, soc_feat, omega_feat],
+            dim=-1,
+        )
+        mod = torch.exp(0.35 * torch.tanh(self.gain_modulator(ctx_feats)))
+
+        kp_pos_eff = torch.clamp(kp_pos * mod[:, 0], 0.05, 1.5)
+        kp_vel_eff = torch.clamp(kp_vel * mod[:, 1], 0.40, 4.0)
+        kp_att_eff = torch.clamp(kp_att * mod[:, 2], 1.50, 10.0)
+        k_obs_eff = torch.clamp(k_obs * mod[:, 3], 0.0, 5.0)
+        max_speed_eff = torch.clamp(max_speed * mod[:, 4], 1.0, 8.0)
+        cbf_dist_eff = torch.clamp(cbf_dist * mod[:, 5], 1.5, 8.0)
+
         # Gentle goal velocity setpoint
-        v_xy_des = torch.clamp(kp_pos * rel_goal[:, 0:2], -self.cfg.prior_max_speed_mps, self.cfg.prior_max_speed_mps)
-        vz_goal = torch.clamp(kp_z * rel_goal[:, 2], -1.8, 1.8)
+        max_sp_col = max_speed_eff.unsqueeze(1)
+        v_xy_des = torch.maximum(torch.minimum(kp_pos_eff.unsqueeze(1) * rel_goal[:, 0:2], max_sp_col), -max_sp_col)
+        vz_goal = torch.maximum(torch.minimum(kp_z * rel_goal[:, 2], max_vz), -max_vz)
         # Differentiable AGL ground-protection floor
-        floor_vz = self.cfg.agl_floor_gain * F.relu(self.cfg.min_agl_m - agl)
+        floor_vz = agl_gain * F.relu(self.cfg.min_agl_m - agl)
         vz_des = torch.maximum(vz_goal, floor_vz)
 
-        # Differentiable LiDAR obstacle repulsion in ENU world frame
+        # Differentiable LiDAR obstacle repulsion + lateral clearance-guided tangential bypass
+        dist_xy = torch.sqrt(rel_goal[:, 0] * rel_goal[:, 0] + rel_goal[:, 1] * rel_goal[:, 1] + 1e-4)
+        g_dir = rel_goal[:, 0:2] / dist_xy.unsqueeze(1)
+        cy = torch.cos(yaw)
+        sy = torch.sin(yaw)
+
         rep_x = torch.zeros_like(roll)
         rep_y = torch.zeros_like(roll)
         rep_z = torch.zeros_like(roll)
+        clear_diff = torch.zeros_like(roll)
         if self.lidar_dim > 0 and raw.shape[1] >= 18 + self.lidar_dim:
-            lidar_m = torch.clamp(raw[:, 18 : 18 + self.lidar_dim], 0.02, 1.0) * self.lidar_max_range_m
-            safety_d = self.cfg.cbf_safety_dist_m
+            lidar_m = lidar_norm * self.lidar_max_range_m
+            safety_d = cbf_dist_eff.unsqueeze(1)
             # Soft proximity weight: 0 when >= safety_d, grows smoothly as obstacle closes in
-            prox = F.relu(safety_d - lidar_m) / torch.clamp(lidar_m, min=0.8)
+            prox = F.relu(safety_d - lidar_m) / torch.clamp(lidar_m, min=0.6)
             # Suppress downward rays hitting flat ground when safely above AGL floor
             elev_mask = (self.lidar_dirs_body[:, 2] >= -0.20).to(obs.dtype).unsqueeze(0)
             low_alt_mask = (agl < self.cfg.min_agl_m).to(obs.dtype).unsqueeze(1)
@@ -638,33 +802,67 @@ class DifferentiableControlPrior(nn.Module):
             rep_bx = -torch.sum(w * self.lidar_dirs_body[:, 0].unsqueeze(0), dim=1)
             rep_by = -torch.sum(w * self.lidar_dirs_body[:, 1].unsqueeze(0), dim=1)
             rep_bz = -torch.sum(w * self.lidar_dirs_body[:, 2].unsqueeze(0), dim=1)
-            cy_l = torch.cos(yaw)
-            sy_l = torch.sin(yaw)
-            rep_x = torch.clamp(k_obs * (cy_l * rep_bx - sy_l * rep_by), -3.0, 3.0)
-            rep_y = torch.clamp(k_obs * (sy_l * rep_bx + cy_l * rep_by), -3.0, 3.0)
-            rep_z = torch.clamp(0.4 * k_obs * F.relu(rep_bz), 0.0, 1.5)
+            rep_x = torch.clamp(k_obs_eff * (cy * rep_bx - sy * rep_by), -4.5, 4.5)
+            rep_y = torch.clamp(k_obs_eff * (sy * rep_bx + cy * rep_by), -4.5, 4.5)
+            rep_z = torch.clamp(0.4 * k_obs_eff * F.relu(rep_bz), 0.0, 1.5)
 
-        vx_des = v_xy_des[:, 0] + rep_x
-        vy_des = v_xy_des[:, 1] + rep_y
+            # Left vs right LiDAR clearance relative to goal direction (body frame)
+            g_bx = cy * g_dir[:, 0] + sy * g_dir[:, 1]
+            g_by = -sy * g_dir[:, 0] + cy * g_dir[:, 1]
+            t_bx = -g_by
+            t_by = g_bx
+            side_proj = (
+                self.lidar_dirs_body[:, 0].unsqueeze(0) * t_bx.unsqueeze(1)
+                + self.lidar_dirs_body[:, 1].unsqueeze(0) * t_by.unsqueeze(1)
+            )
+            w_left = F.relu(side_proj) * elev_mask
+            w_right = F.relu(-side_proj) * elev_mask
+            left_clr = torch.sum(lidar_m * w_left, dim=1) / (torch.sum(w_left, dim=1) + 1e-4)
+            right_clr = torch.sum(lidar_m * w_right, dim=1) / (torch.sum(w_right, dim=1) + 1e-4)
+            clear_diff = left_clr - right_clr
+
+        # Pure-tensor obstacle-proximity braking on goal pull + tangential obstacle bypass
+        min_lidar_m = min_lidar_feat * self.lidar_max_range_m
+        brake_dist = torch.minimum(cbf_dist_eff, torch.full_like(cbf_dist_eff, 4.2))
+        obs_speed_scale = torch.clamp(
+            (min_lidar_m - 0.8) / torch.clamp(brake_dist - 0.8, min=1.0),
+            0.18,
+            1.0,
+        )
+        v_xy_goal = v_xy_des * obs_speed_scale.unsqueeze(1)
+        rep_xy = torch.stack([rep_x, rep_y], dim=1)
+        v_comb_xy = v_xy_goal + rep_xy
+        prog_along_goal = torch.sum(v_comb_xy * g_dir, dim=1)
+        rep_mag_xy = torch.sqrt(rep_x * rep_x + rep_y * rep_y + 1e-6)
+        stall_gate = (
+            torch.sigmoid(2.5 * (1.5 - prog_along_goal))
+            * torch.clamp((dist_xy - 1.5) / 1.5, 0.0, 1.0)
+            * torch.clamp(rep_mag_xy / 0.25, 0.0, 1.0)
+        )
+        tan_vec = torch.stack([-g_dir[:, 1], g_dir[:, 0]], dim=1)
+        tan_dot = torch.sum(rep_xy * tan_vec, dim=1)
+        tan_sign = torch.tanh(0.8 * clear_diff + 1.5 * tan_dot - 0.15)
+        v_tan = tan_vec * (2.2 * stall_gate * tan_sign).unsqueeze(1)
+
+        vx_des = v_comb_xy[:, 0] + v_tan[:, 0]
+        vy_des = v_comb_xy[:, 1] + v_tan[:, 1]
         vz_des = vz_des + rep_z
 
-        # World ENU desired acceleration
-        ax_w = torch.clamp(kp_vel * (vx_des - vel[:, 0]), -4.0, 4.0)
-        ay_w = torch.clamp(kp_vel * (vy_des - vel[:, 1]), -4.0, 4.0)
+        # World ENU desired acceleration + wind-drag feedforward compensation
+        wind_xy = raw[:, 12:14] * 15.0
+        wind_ff_gain = 0.40 * k_wind
+        ax_w = torch.clamp(kp_vel_eff * (vx_des - vel[:, 0]) - wind_ff_gain * wind_xy[:, 0], -5.0, 5.0)
+        ay_w = torch.clamp(kp_vel_eff * (vy_des - vel[:, 1]) - wind_ff_gain * wind_xy[:, 1], -5.0, 5.0)
         az_w = torch.clamp(kd_z * (vz_des - vel[:, 2]), -5.0, 6.0)
 
-        cy = torch.cos(yaw)
-        sy = torch.sin(yaw)
         ax_b = cy * ax_w + sy * ay_w
         ay_b = -sy * ax_w + cy * ay_w
         az_tot = torch.clamp(G0 + az_w, min=2.5)
 
-        max_tilt = self.cfg.max_tilt_rad
-        des_pitch = torch.clamp(torch.atan2(ax_b, az_tot), -max_tilt, max_tilt)
-        des_roll = torch.clamp(torch.atan2(-ay_b, az_tot), -max_tilt, max_tilt)
+        des_pitch = torch.maximum(torch.minimum(torch.atan2(ax_b, az_tot), max_tilt), -max_tilt)
+        des_roll = torch.maximum(torch.minimum(torch.atan2(-ay_b, az_tot), max_tilt), -max_tilt)
 
         # Gentle heading alignment toward goal XY when far enough away
-        dist_xy = torch.sqrt(rel_goal[:, 0] * rel_goal[:, 0] + rel_goal[:, 1] * rel_goal[:, 1] + 1e-4)
         des_yaw = torch.atan2(rel_goal[:, 1], rel_goal[:, 0])
         yaw_err = torch.atan2(torch.sin(des_yaw - yaw), torch.cos(des_yaw - yaw))
         yaw_gate = torch.clamp((dist_xy - 1.5) / 2.5, 0.0, 1.0)
@@ -678,8 +876,8 @@ class DifferentiableControlPrior(nn.Module):
         else:
             roll_err = torch.atan2(torch.sin(des_roll - roll), torch.cos(des_roll - roll))
             pitch_err = torch.atan2(torch.sin(des_pitch - pitch), torch.cos(des_pitch - pitch))
-            roll_rate = kp_att * roll_err - kd_att * omega_x
-            pitch_rate = kp_att * pitch_err - kd_att * omega_y
+            roll_rate = kp_att_eff * roll_err - kd_att * omega_x
+            pitch_rate = kp_att_eff * pitch_err - kd_att * omega_y
             throttle = torch.clamp(az_w / (G0 * 0.85), -1.0, 1.0)
             roll_cmd = torch.clamp(roll_rate / 3.5, -1.0, 1.0)
             pitch_cmd = torch.clamp(pitch_rate / 3.5, -1.0, 1.0)
@@ -694,19 +892,23 @@ class DifferentiableControlPrior(nn.Module):
         return torch.cat([u4, pad], dim=-1)
 
 
-def _zero_init_backbone_actor_head(backbone: BaseActorCritic) -> None:
+def _zero_init_backbone_actor_head(backbone: "BaseActorCritic") -> None:
     """Zero-initialize ONLY the backbone's final actor Linear layer.
 
     Ensures u_neural == 0 identically at step 0 (pure control prior flight)
     while keeping non-zero gradients directly into backbone weights on step 0.
     """
     target_linear: Optional[nn.Linear] = None
-    if hasattr(backbone, "actor_net") and isinstance(backbone.actor_net, nn.Sequential):
-        for mod in reversed(list(backbone.actor_net.modules())):
-            if isinstance(mod, nn.Linear):
-                target_linear = mod
-                break
-    elif hasattr(backbone, "actor_head"):
+    if hasattr(backbone, "actor_net"):
+        net = getattr(backbone, "actor_net")
+        if isinstance(net, nn.Linear):
+            target_linear = net
+        elif isinstance(net, nn.Sequential):
+            for mod in reversed(list(net.modules())):
+                if isinstance(mod, nn.Linear):
+                    target_linear = mod
+                    break
+    if target_linear is None and hasattr(backbone, "actor_head"):
         head = getattr(backbone, "actor_head")
         if isinstance(head, nn.Linear):
             target_linear = head
@@ -723,63 +925,126 @@ def _zero_init_backbone_actor_head(backbone: BaseActorCritic) -> None:
                 target_linear.bias.zero_()
 
 
-class ControlAugmentedActorCritic(BaseActorCritic):
-    """Wraps any BaseActorCritic backbone with an embedded DifferentiableControlPrior.
+def _build_control_augmented_actor_critic_cls():
+    from backend.rl.policies import BaseActorCritic
 
-    action = clamp(control_prior(obs) + clamp(residual_scale, 0.05, 1.0) * backbone(obs), -1, 1)
-    At step 0 before any RL updates, backbone outputs 0 so the drone flies stably on
-    the embedded dynamic-system controller with 0 ground-drop crashes.
-    """
+    class ControlAugmentedActorCritic(BaseActorCritic):
+        """Wraps any BaseActorCritic backbone with an embedded DifferentiableControlPrior.
 
-    def __init__(
-        self,
-        backbone: BaseActorCritic,
-        *,
-        control_mode: str = "ctbr",
-        backbone_type: str = "edge_mlp",
-        residual_scale: float = 0.65,
-        config: Optional[ControlEngineeringConfig] = None,
-        lidar_max_range_m: float = 25.0,
-        lidar_fov_deg: float = 360.0,
-    ) -> None:
-        hidden_dims = list(getattr(backbone, "hidden_dims", [128, 128]))
-        super().__init__(backbone.obs_dim, backbone.action_dim, hidden_dims=hidden_dims)
-        self.backbone = backbone
-        self.backbone_type = str(backbone_type or "edge_mlp").lower()
-        self.control_mode = str(control_mode or "ctbr").lower()
-        self.control_prior = DifferentiableControlPrior(
-            obs_dim=self.obs_dim,
-            action_dim=self.action_dim,
-            control_mode=self.control_mode,
-            config=config,
-            lidar_max_range_m=lidar_max_range_m,
-            lidar_fov_deg=lidar_fov_deg,
-        )
-        self.residual_scale = nn.Parameter(torch.tensor(float(np.clip(residual_scale, 0.05, 1.0)), dtype=torch.float32))
-        _zero_init_backbone_actor_head(self.backbone)
-        with torch.no_grad():
-            self.log_std.fill_(-1.6)
-            if hasattr(self.backbone, "log_std"):
-                self.backbone.log_std.fill_(-1.6)
+        action = clamp(control_prior(obs) + clamp(residual_scale, 0.05, 1.0) * backbone(obs), -1, 1)
+        At step 0 before any RL updates, backbone outputs 0 so the drone flies stably on
+        the embedded dynamic-system controller with 0 ground-drop crashes.
+        """
 
-    def set_obs_normalization(self, mean: Optional[Any], std: Optional[Any]) -> None:
-        self.control_prior.set_obs_normalization(mean, std)
+        def __init__(
+            self,
+            backbone: BaseActorCritic,
+            *,
+            control_mode: str = "ctbr",
+            backbone_type: str = "edge_mlp",
+            residual_scale: Optional[float] = None,
+            config: Optional[ControlEngineeringConfig] = None,
+            lidar_max_range_m: float = 25.0,
+            lidar_fov_deg: float = 360.0,
+        ) -> None:
+            hidden_dims = list(getattr(backbone, "hidden_dims", [128, 128]))
+            super().__init__(backbone.obs_dim, backbone.action_dim, hidden_dims=hidden_dims)
+            self.backbone = backbone
+            self.backbone_type = str(backbone_type or "edge_mlp").lower()
+            self.control_mode = str(control_mode or "ctbr").lower()
+            self.control_prior = DifferentiableControlPrior(
+                obs_dim=self.obs_dim,
+                action_dim=self.action_dim,
+                control_mode=self.control_mode,
+                config=config,
+                lidar_max_range_m=lidar_max_range_m,
+                lidar_fov_deg=lidar_fov_deg,
+            )
+            if residual_scale is not None:
+                res_val = float(residual_scale)
+            elif config is not None:
+                res_val = float(config.residual_scale)
+            else:
+                res_val = 0.65
+            res_val = float(np.clip(res_val, 0.05, 1.0))
+            self.control_prior.cfg.residual_scale = res_val
+            self.residual_scale = nn.Parameter(torch.tensor(res_val, dtype=torch.float32))
+            _zero_init_backbone_actor_head(self.backbone)
+            with torch.no_grad():
+                self.log_std.fill_(-1.6)
+                if hasattr(self.backbone, "log_std"):
+                    self.backbone.log_std.fill_(-1.6)
 
-    def encode(self, obs: torch.Tensor) -> torch.Tensor:
-        return self.backbone.encode(obs)
+        def set_obs_normalization(self, mean: Optional[Any], std: Optional[Any]) -> None:
+            self.control_prior.set_obs_normalization(mean, std)
 
-    def forward(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        u_prior = self.control_prior(obs)
-        u_neural, value = self.backbone(obs)
-        scale = torch.clamp(self.residual_scale, 0.05, 1.0)
-        mean = torch.clamp(u_prior + scale * u_neural, -1.0, 1.0)
-        return mean, value
+        def to_control_config(self) -> ControlEngineeringConfig:
+            from backend.control.adaptive_control import clamp_control_config
 
-    def actor_only(self, obs: torch.Tensor) -> torch.Tensor:
-        u_prior = self.control_prior(obs)
-        u_neural = self.backbone.actor_only(obs)
-        scale = torch.clamp(self.residual_scale, 0.05, 1.0)
-        return torch.clamp(u_prior + scale * u_neural, -1.0, 1.0)
+            cfg = self.control_prior.to_control_config()
+            cfg.residual_scale = float(torch.clamp(self.residual_scale, 0.05, 1.0).item())
+            return clamp_control_config(cfg)
+
+        def apply_config_values(self, cfg: ControlEngineeringConfig) -> None:
+            from backend.control.adaptive_control import clamp_control_config
+
+            clamped = clamp_control_config(cfg)
+            self.control_prior.apply_config_values(clamped)
+            with torch.no_grad():
+                self.residual_scale.fill_(float(clamped.residual_scale))
+
+        def encode(self, obs: torch.Tensor) -> torch.Tensor:
+            return self.backbone.encode(obs)
+
+        def forward(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+            u_prior = self.control_prior(obs)
+            u_neural, value = self.backbone(obs)
+            scale = torch.clamp(self.residual_scale, 0.05, 1.0)
+            mean = torch.clamp(u_prior + scale * u_neural, -1.0, 1.0)
+            return mean, value
+
+        def actor_only(self, obs: torch.Tensor) -> torch.Tensor:
+            u_prior = self.control_prior(obs)
+            u_neural = self.backbone.actor_only(obs)
+            scale = torch.clamp(self.residual_scale, 0.05, 1.0)
+            return torch.clamp(u_prior + scale * u_neural, -1.0, 1.0)
+
+    ControlAugmentedActorCritic.__qualname__ = "ControlAugmentedActorCritic"
+    return ControlAugmentedActorCritic
+
+
+if TYPE_CHECKING:
+    from backend.rl.policies import BaseActorCritic as _BaseAC
+
+    class ControlAugmentedActorCritic(_BaseAC):
+        backbone: _BaseAC
+        backbone_type: str
+        control_mode: str
+        control_prior: DifferentiableControlPrior
+        residual_scale: nn.Parameter
+
+        def __init__(
+            self,
+            backbone: _BaseAC,
+            *,
+            control_mode: str = "ctbr",
+            backbone_type: str = "edge_mlp",
+            residual_scale: Optional[float] = None,
+            config: Optional[ControlEngineeringConfig] = None,
+            lidar_max_range_m: float = 25.0,
+            lidar_fov_deg: float = 360.0,
+        ) -> None: ...
+        def set_obs_normalization(self, mean: Optional[Any], std: Optional[Any]) -> None: ...
+        def to_control_config(self) -> ControlEngineeringConfig: ...
+        def apply_config_values(self, cfg: ControlEngineeringConfig) -> None: ...
+
+
+def __getattr__(name: str) -> Any:
+    if name == "ControlAugmentedActorCritic":
+        cls = _build_control_augmented_actor_critic_cls()
+        globals()["ControlAugmentedActorCritic"] = cls
+        return cls
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _iter_json_candidates(text: str) -> List[str]:

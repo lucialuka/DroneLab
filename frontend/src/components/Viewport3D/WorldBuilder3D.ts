@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
+import { resolveAssetUrl } from '@/lib/runtimeConfig'
 import type {
   ActiveIncidentRuntime,
   ControlSource,
@@ -663,7 +664,7 @@ export function buildWorldRig(
   let customWorldObj: THREE.Object3D | null = null
   let disposed = false
   if (env.world_asset_url) {
-    const url = env.world_asset_url
+    const url = resolveAssetUrl(env.world_asset_url)
     const ext = (url.split('.').pop() || '').toLowerCase()
     const attach = (obj: THREE.Object3D) => {
       if (disposed) {

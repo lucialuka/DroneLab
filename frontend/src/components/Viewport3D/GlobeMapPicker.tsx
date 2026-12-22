@@ -15,6 +15,7 @@ import {
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter'
 import { GlassButton } from '@/components/liquid-glass'
 import { realworldApi } from '@/lib/realworldApi'
+import { apiUrl } from '@/lib/runtimeConfig'
 import { FEATURED_PLACES } from '@/realworld/featuredPlaces'
 import { bboxDimensionsM, bboxFromCenterAndMeters } from '@/realworld/geo'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -314,14 +315,14 @@ function SatelliteMapView({
         sources: {
           imagery: {
             type: 'raster',
-            tiles: ['/api/geo/tiles/imagery/{z}/{x}/{y}'],
+            tiles: [apiUrl('/api/geo/tiles/imagery/{z}/{x}/{y}')],
             tileSize: 256,
             maxzoom: 19,
             attribution: 'Imagery © Esri',
           },
           osm: {
             type: 'raster',
-            tiles: ['/api/geo/tiles/osm/{z}/{x}/{y}'],
+            tiles: [apiUrl('/api/geo/tiles/osm/{z}/{x}/{y}')],
             tileSize: 256,
             maxzoom: 19,
             attribution: '© OpenStreetMap contributors',

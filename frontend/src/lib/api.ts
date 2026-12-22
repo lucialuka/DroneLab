@@ -1,11 +1,15 @@
 import type {
   AIProgressEvent,
   AIStatus,
+  ControlNudgeRequest,
+  ControlNudgeResponse,
+  ControlStatusResponse,
   CourseBuildRequest,
   DatasetIntegrityReport,
   DatasetSummary,
   EnvironmentSpec,
   EpisodeRow,
+  EvalReportsResponse,
   ExportConfig,
   GeoBBox,
   HeadlessTrainRequest,
@@ -19,6 +23,10 @@ import type {
   Local1BExperimentRequest,
   LocalModelItem,
   ManualExtractionResult,
+  ModelSelectRequest,
+  ModelSelectResponse,
+  ModelsCatalogResponse,
+  MultiModelEvalRequest,
   ParallelCollectRequest,
   PolicyEvalRequest,
   PolicyEvalResponse,
@@ -28,10 +36,10 @@ import type {
   TransitionRow,
 } from '@/types/dronelab'
 
-const API_BASE = ''
+import { apiUrl } from '@/lib/runtimeConfig'
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${url}`, {
+  const res = await fetch(apiUrl(url), {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -88,7 +96,7 @@ export const api = {
     )
   },
 
-  exportRobotUrdfUrl: () => `${API_BASE}/api/robots/export-urdf`,
+  exportRobotUrdfUrl: () => apiUrl('/api/robots/export-urdf'),
 
   // Environments
   getEnvPresets: () =>
@@ -182,7 +190,31 @@ export const api = {
       body: JSON.stringify(req),
     }),
 
+  getControlStatus: () => requestJson<ControlStatusResponse>('/api/rl/control-status'),
+
+  nudgeControlSettings: (req: ControlNudgeRequest) =>
+    requestJson<ControlNudgeResponse>('/api/rl/control-nudge', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  startMultiModelEval: (req: MultiModelEvalRequest) =>
+    requestJson<{ job_id: string; status: string }>('/api/rl/evaluate-suite', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  getEvalReports: () => requestJson<EvalReportsResponse>('/api/rl/eval-reports'),
+
   // Models & Hugging Face
+  getModelCatalog: () => requestJson<ModelsCatalogResponse>('/api/models/catalog'),
+
+  selectModel: (req: ModelSelectRequest) =>
+    requestJson<ModelSelectResponse>('/api/models/select', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
   getLocalModels: () =>
     requestJson<{
       models_dir?: string
@@ -231,7 +263,7 @@ export const api = {
     }),
 
   downloadModelUrl: (filename: string) =>
-    `${API_BASE}/api/models/download/${encodeURIComponent(filename)}`,
+    apiUrl(`/api/models/download/${encodeURIComponent(filename)}`),
 
   // Remote SSH Compute
   sshTest: (cfg: SSHConfig) =>
@@ -294,7 +326,7 @@ export const api = {
     }),
 
   downloadDatasetUrl: (filename: string) =>
-    `${API_BASE}/api/dataset/download/${encodeURIComponent(filename)}`,
+    apiUrl(`/api/dataset/download/${encodeURIComponent(filename)}`),
 
   clearDataset: () =>
     requestJson<Record<string, unknown>>('/api/dataset/clear', { method: 'DELETE' }),
@@ -358,7 +390,7 @@ export const api = {
     onEvent: (evt: Partial<AIProgressEvent> & Record<string, unknown>) => void,
     signal?: AbortSignal,
   ) => {
-    const res = await fetch(`${API_BASE}/api/ai/assist`, {
+    const res = await fetch(apiUrl('/api/ai/assist'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

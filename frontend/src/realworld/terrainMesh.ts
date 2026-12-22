@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { resolveAssetUrl } from '@/lib/runtimeConfig'
 import type { ShaderMode } from '@/types/dronelab'
 import type { RealWorldQuality, RealWorldScene } from '@/types/realworld'
 import { generateFixtureImageryDataUrl } from './fixtures/demoScene'
@@ -128,7 +129,7 @@ export function buildRealWorldTerrain(
   const loader = new THREE.TextureLoader()
   const imgUrl = sceneData.imagery.url.startsWith('__fixture__')
     ? generateFixtureImageryDataUrl()
-    : sceneData.imagery.url
+    : resolveAssetUrl(sceneData.imagery.url)
 
   let imageryTex: THREE.Texture | null = null
   const uniforms = {

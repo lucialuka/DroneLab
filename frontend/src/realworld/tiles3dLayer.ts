@@ -14,6 +14,7 @@ import {
   TilesFadePlugin,
   UpdateOnChangePlugin,
 } from '3d-tiles-renderer/plugins'
+import { apiUrl } from '@/lib/runtimeConfig'
 import type { RealWorldOrigin, RealWorldQuality } from '@/types/realworld'
 
 const DEG2RAD = Math.PI / 180
@@ -51,7 +52,7 @@ export function createPhotorealisticTilesLayer(
   const group = new THREE.Group()
   group.name = 'GooglePhotorealistic3DTiles'
 
-  const tilesRenderer = new TilesRenderer('/api/geo/google3d/v1/3dtiles/root.json')
+  const tilesRenderer = new TilesRenderer(apiUrl('/api/geo/google3d/v1/3dtiles/root.json'))
   tilesRenderer.errorTarget = qualityErrorTarget(quality)
 
   // DRACO decoder served from local /draco/ (copied from three/examples/jsm/libs/draco/gltf/)

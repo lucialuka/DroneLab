@@ -6,6 +6,7 @@ import { AIConnectionPanel } from '@/components/RightPanel'
 import { DatasetExplorer } from '@/components/DatasetView'
 import { GlobeMapPicker, Viewport3D } from '@/components/Viewport3D'
 import { useKeyboardControl } from '@/hooks/useKeyboardControl'
+import { wsUrl } from '@/lib/runtimeConfig'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { SimFrame } from '@/types/dronelab'
 
@@ -52,8 +53,7 @@ function useSimWebSocket() {
 
     const connect = () => {
       if (!alive) return
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-      const url = `${protocol}//${window.location.host}/ws/sim`
+      const url = wsUrl('/ws/sim')
       try {
         ws = new WebSocket(url)
       } catch {

@@ -46,7 +46,16 @@ EnvSource = Literal["preset", "real_world_map", "imported_3d", "ai_generated"]
 WeatherType = Literal["clear", "overcast", "fog", "rain", "night"]
 PrecisionType = Literal["fp32", "fp16", "int8"]
 RLAlgorithm = Literal["ppo", "sac", "td3", "bc_dagger"]
-PolicyType = Literal["edge_mlp", "edge_gru", "lidar_cnn", "hf_backbone_adapter"]
+PolicyType = Literal[
+    "edge_mlp",
+    "edge_gru",
+    "lidar_cnn",
+    "hf_backbone_adapter",
+    "decision_transformer",
+    "tcn_decision",
+]
+ModelFamily = Literal["hf_llm", "neural_policy", "decision_model"]
+ModelSelectionMode = Literal["auto", "explicit"]
 ControlSource = Literal["ai_policy", "human_override", "idle"]
 
 
@@ -341,7 +350,7 @@ class RLConfig(BaseModel):
     batch_size: int = 64
     rollout_steps: int = 128
     hidden_dims: List[int] = Field(default_factory=lambda: [128, 128])
-    max_episode_steps: int = 500
+    max_episode_steps: int = 1500
     num_episodes: int = 1000
     target_sim_hz: int = 30
     device: str = "auto"
@@ -357,6 +366,10 @@ class RLConfig(BaseModel):
     resume_checkpoint: Optional[str] = None
     use_control_prior: bool = True
     control_prior_residual_scale: float = 0.65
+    model_selection_mode: ModelSelectionMode = "auto"
+    selected_model_id: Optional[str] = None
+    adaptive_control_enabled: bool = True
+    control_config: Optional[Dict[str, float]] = None
 
 
 class ModelHostConfig(BaseModel):
@@ -508,7 +521,8 @@ class LoadPolicyRequest(BaseModel):
 class Local1BExperimentRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    model_id: str = "Qwen/Qwen2.5-1.5B-Instruct"
+    model_id: Optional[str] = None
+    selection_mode: ModelSelectionMode = "auto"
     preset_id: str = "urban_corridor"
     max_steps: int = 120
     decision_stride: int = 10
@@ -516,6 +530,38 @@ class Local1BExperimentRequest(BaseModel):
     use_control_bridge: bool = True
     lora_adapter_path: Optional[str] = None
     seed: int = 42
+
+
+class ModelSelectRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    selection_mode: ModelSelectionMode = "auto"
+    model_id: Optional[str] = None
+    model_family: Optional[ModelFamily] = None
+    device: str = "auto"
+    activate: bool = True
+
+
+class ControlNudgeRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    throttle: float = 0.0
+    pitch: float = 0.0
+    roll: float = 0.0
+    yaw: float = 0.0
+    reset_to_context: bool = False
+
+
+class MultiModelEvalRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    model_ids: Optional[List[str]] = None
+    include_hardware_default: bool = True
+    preset_id: str = "urban_corridor"
+    max_steps: int = 90
+    decision_stride: int = 15
+    seed: int = 42
+    save_to_workspace: bool = True
 
 
 class JobStatusResponse(BaseModel):

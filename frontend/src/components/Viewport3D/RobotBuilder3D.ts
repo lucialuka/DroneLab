@@ -4,6 +4,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader.js'
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
+import { resolveAssetUrl } from '@/lib/runtimeConfig'
 import type { ActuatorSpec, DebugGizmos, RobotSpec, ShaderMode } from '@/types/dronelab'
 import {
   createCadShaderMaterial,
@@ -992,7 +993,7 @@ export function buildRobotRig(robot: RobotSpec, initialGizmos: DebugGizmos): Rob
 
   if (robot.model_asset_url) {
     loadCustomAsset(
-      robot.model_asset_url,
+      resolveAssetUrl(robot.model_asset_url),
       robot.model_format,
       robot,
       (obj) => {

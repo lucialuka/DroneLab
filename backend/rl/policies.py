@@ -212,6 +212,202 @@ class HFBackboneAdapterPolicy(BaseActorCritic):
         return torch.tanh(self.actor_head(feat)), self.critic_head(feat)
 
 
+class _PureCausalTransformerBlock(nn.Module):
+    """Pure-tensor causal multi-head attention + FFN block (TorchScript & ONNX opset 17 safe)."""
+
+    def __init__(self, d_model: int, num_heads: int = 4, max_seq_len: int = 64) -> None:
+        super().__init__()
+        self.d_model = int(d_model)
+        self.num_heads = int(num_heads)
+        self.head_dim = self.d_model // self.num_heads
+        self.scale = 1.0 / math.sqrt(float(max(1, self.head_dim)))
+
+        self.ln1 = nn.LayerNorm(self.d_model)
+        self.dt_q_proj = nn.Linear(self.d_model, self.d_model)
+        self.dt_k_proj = nn.Linear(self.d_model, self.d_model)
+        self.dt_v_proj = nn.Linear(self.d_model, self.d_model)
+        self.dt_out_proj = nn.Linear(self.d_model, self.d_model)
+
+        self.ln2 = nn.LayerNorm(self.d_model)
+        self.ffn = nn.Sequential(
+            nn.Linear(self.d_model, self.d_model * 2),
+            nn.GELU(),
+            nn.Linear(self.d_model * 2, self.d_model),
+        )
+        # Additive causal mask (-1e4 above diagonal avoids fp16 overflow while zeroing softmax weights)
+        mask = torch.triu(torch.full((max_seq_len, max_seq_len), -1e4, dtype=torch.float32), diagonal=1)
+        self.register_buffer("causal_mask", mask, persistent=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bsz, seq_len, d_model = x.shape
+        x_norm = self.ln1(x)
+        q = self.dt_q_proj(x_norm).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.dt_k_proj(x_norm).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.dt_v_proj(x_norm).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+
+        scores = torch.matmul(q, k.transpose(-2, -1)) * self.scale
+        if seq_len <= self.causal_mask.shape[0]:
+            mask = self.causal_mask[:seq_len, :seq_len].to(dtype=scores.dtype)
+        else:
+            mask = torch.triu(
+                torch.full((seq_len, seq_len), -1e4, dtype=scores.dtype, device=scores.device),
+                diagonal=1,
+            )
+        scores = scores + mask.unsqueeze(0).unsqueeze(0)
+        attn = F.softmax(scores, dim=-1)
+        ctx = torch.matmul(attn, v).transpose(1, 2).contiguous().view(bsz, seq_len, d_model)
+        x = x + self.dt_out_proj(ctx)
+        x = x + self.ffn(self.ln2(x))
+        return x
+
+
+class DecisionTransformerPolicy(BaseActorCritic):
+    """Pure-tensor causal Decision Transformer actor-critic for closed-loop flight control."""
+
+    def __init__(
+        self,
+        obs_dim: int,
+        action_dim: int,
+        hidden_dims: List[int] | None = None,
+        num_layers: int = 2,
+        max_seq_len: int = 64,
+    ) -> None:
+        super().__init__(obs_dim, action_dim, hidden_dims)
+        raw_d = int(self.hidden_dims[0]) if self.hidden_dims else 128
+        # Ensure d_model is cleanly divisible by num_heads
+        if raw_d % 4 == 0 and raw_d >= 16:
+            num_heads = 4
+            d_model = raw_d
+        elif raw_d % 2 == 0 and raw_d >= 8:
+            num_heads = 2
+            d_model = raw_d
+        else:
+            num_heads = 1
+            d_model = max(8, raw_d)
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.max_seq_len = max(8, int(max_seq_len))
+
+        self.in_proj = nn.Linear(self.obs_dim, d_model)
+
+        # Semantic token projections for 2D (B, obs_dim) observation tokenization
+        self._goal_vel_end = min(6, self.obs_dim)
+        self._att_wind_start = 6 if self.obs_dim > 6 else 0
+        self._att_wind_end = min(18, self.obs_dim) if self.obs_dim > 6 else self.obs_dim
+        self._lidar_start = 18 if self.obs_dim > 18 else 0
+        self._lidar_end = self.obs_dim
+
+        self.dt_token_proj = nn.ModuleDict(
+            {
+                "goal_vel": nn.Linear(self._goal_vel_end, d_model),
+                "attitude_wind": nn.Linear(self._att_wind_end - self._att_wind_start, d_model),
+                "lidar_summary": nn.Linear(self._lidar_end - self._lidar_start, d_model),
+            }
+        )
+        self.dt_task_token = nn.Parameter(torch.zeros(1, 1, d_model))
+        self.dt_pos_emb = nn.Parameter(torch.randn(1, self.max_seq_len, d_model) * 0.02)
+        self.dt_blocks = nn.ModuleList(
+            [_PureCausalTransformerBlock(d_model, num_heads=num_heads, max_seq_len=self.max_seq_len) for _ in range(num_layers)]
+        )
+        self.dt_out_norm = nn.LayerNorm(d_model)
+        self.actor_head = nn.Linear(d_model, self.action_dim)
+        self.critic_head = nn.Linear(d_model, 1)
+
+    def encode(self, obs: torch.Tensor) -> torch.Tensor:
+        if obs.dim() == 2:
+            base = F.silu(self.in_proj(obs))
+            tok_goal = F.silu(self.dt_token_proj["goal_vel"](obs[:, : self._goal_vel_end]))
+            tok_att = F.silu(self.dt_token_proj["attitude_wind"](obs[:, self._att_wind_start : self._att_wind_end]))
+            tok_lidar = F.silu(self.dt_token_proj["lidar_summary"](obs[:, self._lidar_start : self._lidar_end]))
+            tok_query = base + self.dt_task_token.squeeze(1)
+            tokens = torch.stack([tok_goal, tok_att, tok_lidar, tok_query], dim=1) + self.dt_pos_emb[:, :4, :]
+            for blk in self.dt_blocks:
+                tokens = blk(tokens)
+            return self.dt_out_norm(tokens[:, -1, :] + base)
+
+        # 3D sequence (B, T, obs_dim): attend causally across timesteps 1..T
+        seq_len = int(obs.shape[1])
+        h = F.silu(self.in_proj(obs)) + self.dt_task_token
+        if seq_len <= self.max_seq_len:
+            tokens = h + self.dt_pos_emb[:, :seq_len, :]
+        else:
+            pos_idx = torch.arange(seq_len, device=obs.device) % self.max_seq_len
+            tokens = h + self.dt_pos_emb[:, pos_idx, :]
+        for blk in self.dt_blocks:
+            tokens = blk(tokens)
+        return self.dt_out_norm(tokens[:, -1, :] + h[:, -1, :])
+
+    def forward(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        feat = self.encode(obs)
+        return torch.tanh(self.actor_head(feat)), self.critic_head(feat)
+
+
+class _DilatedCausalTCNBlock(nn.Module):
+    """Causal dilated Conv1d residual block (TorchScript & ONNX opset 17 safe)."""
+
+    def __init__(self, channels: int, kernel_size: int = 3, dilation: int = 1) -> None:
+        super().__init__()
+        self.pad = (int(kernel_size) - 1) * int(dilation)
+        self.conv1 = nn.Conv1d(channels, channels, kernel_size=kernel_size, dilation=dilation, padding=0)
+        self.norm1 = nn.GroupNorm(1, channels)
+        self.conv2 = nn.Conv1d(channels, channels, kernel_size=kernel_size, dilation=dilation, padding=0)
+        self.norm2 = nn.GroupNorm(1, channels)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = F.pad(x, (self.pad, 0))
+        h = F.silu(self.norm1(self.conv1(h)))
+        h = F.pad(h, (self.pad, 0))
+        h = F.silu(self.norm2(self.conv2(h)))
+        return x + h
+
+
+class TemporalDecisionPolicy(BaseActorCritic):
+    """Multi-scale dilated Conv1d residual + GLU gated decision network."""
+
+    def __init__(
+        self,
+        obs_dim: int,
+        action_dim: int,
+        hidden_dims: List[int] | None = None,
+        dilations: Tuple[int, ...] = (1, 2, 4),
+    ) -> None:
+        super().__init__(obs_dim, action_dim, hidden_dims)
+        h = max(16, int(self.hidden_dims[0]) if self.hidden_dims else 128)
+        self.hidden_channels = h
+        self.num_tokens = 8
+
+        self.in_proj = nn.Linear(self.obs_dim, h)
+        self.tcn_stem = nn.Linear(h, h * self.num_tokens)
+        self.tcn_blocks = nn.ModuleList(
+            [_DilatedCausalTCNBlock(h, kernel_size=3, dilation=int(d)) for d in dilations]
+        )
+        self.glu_proj = nn.Linear(h * 2, h * 2)
+        self.out_norm = nn.LayerNorm(h)
+        self.actor_head = nn.Linear(h, self.action_dim)
+        self.critic_head = nn.Linear(h, 1)
+
+    def encode(self, obs: torch.Tensor) -> torch.Tensor:
+        if obs.dim() == 2:
+            base = F.silu(self.in_proj(obs))
+            seq = F.silu(self.tcn_stem(base)).view(obs.shape[0], self.num_tokens, self.hidden_channels).transpose(1, 2)
+        else:
+            proj = F.silu(self.in_proj(obs))
+            base = proj[:, -1, :]
+            seq = proj.transpose(1, 2)
+
+        for blk in self.tcn_blocks:
+            seq = blk(seq)
+        seq_last = seq[:, :, -1]
+        glu_in = self.glu_proj(torch.cat([base, seq_last], dim=-1))
+        val, gate = glu_in.chunk(2, dim=-1)
+        return self.out_norm(val * torch.sigmoid(gate))
+
+    def forward(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        feat = self.encode(obs)
+        return torch.tanh(self.actor_head(feat)), self.critic_head(feat)
+
+
 class TwinQCritic(nn.Module):
     """Twin continuous action-value Q-networks used by SAC and TD3."""
 
@@ -240,6 +436,10 @@ class _EdgeActorWrapper(nn.Module):
 def infer_policy_type(policy: BaseActorCritic) -> str:
     if hasattr(policy, "backbone_type"):
         return str(getattr(policy, "backbone_type")).lower()
+    if isinstance(policy, DecisionTransformerPolicy):
+        return "decision_transformer"
+    if isinstance(policy, TemporalDecisionPolicy):
+        return "tcn_decision"
     if isinstance(policy, EdgeGRUPolicy):
         return "edge_gru"
     if isinstance(policy, LiDARCNNPolicy):
@@ -276,6 +476,7 @@ def build_policy(
     residual_scale: float = 0.65,
     lidar_max_range_m: float = 25.0,
     lidar_fov_deg: float = 360.0,
+    control_config: Optional[Any] = None,
 ) -> BaseActorCritic:
     pt = (policy_type or "edge_mlp").lower()
     if pt == "edge_gru":
@@ -284,6 +485,10 @@ def build_policy(
         backbone = LiDARCNNPolicy(obs_dim, action_dim, hidden_dims)
     elif pt == "hf_backbone_adapter":
         backbone = HFBackboneAdapterPolicy(obs_dim, action_dim, hidden_dims)
+    elif pt == "decision_transformer":
+        backbone = DecisionTransformerPolicy(obs_dim, action_dim, hidden_dims)
+    elif pt == "tcn_decision":
+        backbone = TemporalDecisionPolicy(obs_dim, action_dim, hidden_dims)
     else:
         pt = "edge_mlp"
         backbone = EdgeMLPPolicy(obs_dim, action_dim, hidden_dims)
@@ -291,14 +496,18 @@ def build_policy(
     if use_control_prior:
         from backend.control.dynamic_controller import ControlAugmentedActorCritic
 
-        return ControlAugmentedActorCritic(
+        wrapped = ControlAugmentedActorCritic(
             backbone,
             control_mode=control_mode,
             backbone_type=pt,
             residual_scale=residual_scale,
+            config=control_config,
             lidar_max_range_m=lidar_max_range_m,
             lidar_fov_deg=lidar_fov_deg,
         )
+        wrapped.lidar_fov_deg = float(lidar_fov_deg)
+        return wrapped
+    backbone.lidar_fov_deg = float(lidar_fov_deg)
     return backbone
 
 
@@ -338,6 +547,35 @@ def estimate_edge_profile(
     }
 
 
+def _extract_control_config_dict(
+    policy: BaseActorCritic,
+    control_config: Optional[Any] = None,
+) -> Optional[Dict[str, Any]]:
+    if hasattr(policy, "to_control_config"):
+        try:
+            cfg_obj = policy.to_control_config()
+            if hasattr(cfg_obj, "to_dict"):
+                return cfg_obj.to_dict()
+        except Exception:
+            pass
+    if control_config is not None:
+        if hasattr(control_config, "to_dict"):
+            return control_config.to_dict()
+        if isinstance(control_config, dict):
+            return dict(control_config)
+    if hasattr(policy, "control_prior") and hasattr(policy.control_prior, "cfg"):
+        cfg_obj = policy.control_prior.cfg
+        if hasattr(cfg_obj, "to_dict"):
+            out = dict(cfg_obj.to_dict())
+            if hasattr(policy, "residual_scale"):
+                try:
+                    out["residual_scale"] = float(getattr(policy, "residual_scale").item())
+                except Exception:
+                    pass
+            return out
+    return None
+
+
 def export_edge_model(
     policy: BaseActorCritic,
     obs_dim: int,
@@ -350,6 +588,8 @@ def export_edge_model(
     policy_type: Optional[str] = None,
     metrics: Optional[Dict[str, Any]] = None,
     hidden_dims: Optional[List[int]] = None,
+    control_config: Optional[Any] = None,
+    lidar_fov_deg: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Export trained policy to ONNX, TorchScript .pt, .safetensors, and .manifest.json."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -427,6 +667,16 @@ def export_edge_model(
     cp_mode = str(getattr(cpu_policy, "control_mode", "ctbr")) if has_cp else None
     cp_res_scale = float(getattr(cpu_policy, "residual_scale").item()) if has_cp and hasattr(cpu_policy, "residual_scale") else None
     cp_lidar_max = float(getattr(cpu_policy.control_prior, "lidar_max_range_m", 25.0)) if has_cp else None
+    cp_lidar_fov = (
+        float(lidar_fov_deg)
+        if lidar_fov_deg is not None
+        else float(
+            getattr(cpu_policy, "lidar_fov_deg", None)
+            or (getattr(cpu_policy.control_prior, "lidar_fov_deg", None) if has_cp else None)
+            or 360.0
+        )
+    )
+    ctrl_cfg_dict = _extract_control_config_dict(cpu_policy, control_config=control_config)
     profile = estimate_edge_profile(cpu_policy, device_name=target_device, precision=precision)
     artifacts = {
         "onnx": str(onnx_path) if onnx_ok else None,
@@ -447,7 +697,9 @@ def export_edge_model(
         "use_control_prior": has_cp,
         "control_mode": cp_mode,
         "control_prior_residual_scale": cp_res_scale,
+        "control_config": ctrl_cfg_dict,
         "lidar_max_range_m": cp_lidar_max,
+        "lidar_fov_deg": cp_lidar_fov,
         "edge_profile": profile,
         "artifacts": artifacts,
         "obs_mean": obs_mean_list,
@@ -487,6 +739,28 @@ def _infer_arch_from_state_dict(
         sub = {k[len("backbone."):]: v for k, v in state_dict.items() if k.startswith("backbone.")}
         if sub:
             return _infer_arch_from_state_dict(sub, obs_dim_hint=obs_dim_hint)
+    if "in_proj.weight" in state_dict and (
+        any(k.startswith("dt_blocks.") or k.startswith("dt_token_proj.") or "dt_q_proj" in k for k in state_dict.keys())
+    ):
+        w_in = state_dict["in_proj.weight"]
+        d_model, obs_d = int(w_in.shape[0]), int(w_in.shape[1])
+        act_d = (
+            int(state_dict["log_std"].shape[0])
+            if "log_std" in state_dict
+            else int(state_dict["actor_head.weight"].shape[0])
+        )
+        return "decision_transformer", obs_d, act_d, [d_model, d_model]
+    if "in_proj.weight" in state_dict and (
+        any(k.startswith("tcn_blocks.") or k.startswith("tcn_stem.") for k in state_dict.keys())
+    ):
+        w_in = state_dict["in_proj.weight"]
+        h0, obs_d = int(w_in.shape[0]), int(w_in.shape[1])
+        act_d = (
+            int(state_dict["log_std"].shape[0])
+            if "log_std" in state_dict
+            else int(state_dict["actor_head.weight"].shape[0])
+        )
+        return "tcn_decision", obs_d, act_d, [h0, h0]
     if "in_proj.weight" in state_dict and "gru.weight_ih_l0" in state_dict:
         w_in = state_dict["in_proj.weight"]
         h0, obs_d = int(w_in.shape[0]), int(w_in.shape[1])
@@ -497,11 +771,27 @@ def _infer_arch_from_state_dict(
         obs_d = int(w_in.shape[1])
         act_d = int(state_dict["log_std"].shape[0]) if "log_std" in state_dict else int(state_dict["actor_head.weight"].shape[0])
         return "hf_backbone_adapter", obs_d, act_d, [int(w_in.shape[0])]
+    if "trunk.0.weight" in state_dict and "actor.weight" in state_dict and "actor_head.weight" not in state_dict:
+        trunk_keys = sorted(
+            (int(k.split(".")[1]), k)
+            for k in state_dict.keys()
+            if k.startswith("trunk.") and k.endswith(".weight")
+        )
+        obs_d = int(state_dict[trunk_keys[0][1]].shape[1])
+        act_d = int(state_dict["log_std"].shape[0]) if "log_std" in state_dict else int(state_dict["actor.weight"].shape[0])
+        h_dims = [int(state_dict[k].shape[0]) for _, k in trunk_keys]
+        return "edge_mlp", obs_d, act_d, h_dims or [128, 128]
     if "trunk.0.weight" in state_dict:
         act_d = int(state_dict["log_std"].shape[0]) if "log_std" in state_dict else int(state_dict["actor_head.weight"].shape[0])
         h = int(state_dict["actor_head.weight"].shape[1])
         obs_d = int(obs_dim_hint) if obs_dim_hint is not None else 50
-        return "lidar_cnn", obs_d, act_d, [h, h]
+        trunk_keys = sorted(
+            (int(k.split(".")[1]), k)
+            for k in state_dict.keys()
+            if k.startswith("trunk.") and k.endswith(".weight")
+        )
+        h_dims = [int(state_dict[k].shape[0]) for _, k in trunk_keys] if trunk_keys else [h, h]
+        return "lidar_cnn", obs_d, act_d, h_dims
     # Default: EdgeMLPPolicy
     linear_keys = sorted(
         (int(k.split(".")[1]), k)
@@ -516,6 +806,79 @@ def _infer_arch_from_state_dict(
         h_dims = [int(state_dict[k].shape[0]) for _, k in linear_keys[:-1]]
         return "edge_mlp", obs_d, act_d, h_dims or [128, 128]
     raise ValueError("Unable to infer policy architecture from state_dict keys")
+
+
+def _infer_obs_dim_from_state_dict(
+    state_dict: Dict[str, torch.Tensor],
+    obs_dim_hint: Optional[int] = None,
+) -> int:
+    _, obs_d, _, _ = _infer_arch_from_state_dict(state_dict, obs_dim_hint=obs_dim_hint)
+    return int(obs_d)
+
+
+def _restore_control_config(raw_cfg: Any) -> Optional[Any]:
+    if not isinstance(raw_cfg, dict) or not raw_cfg:
+        return None
+    from backend.control.dynamic_controller import ControlEngineeringConfig
+
+    return ControlEngineeringConfig.from_dict(raw_cfg)
+
+
+def _upgrade_legacy_shared_trunk_state_dict(state_dict: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    """Convert legacy shared-trunk EdgeMLP checkpoints (trunk/actor/critic) to actor_net/critic_net."""
+    if not (
+        "trunk.0.weight" in state_dict
+        and "actor.weight" in state_dict
+        and "actor_head.weight" not in state_dict
+        and "actor_net.0.weight" not in state_dict
+    ):
+        return state_dict
+    trunk_indices = [
+        int(k.split(".")[1])
+        for k in state_dict.keys()
+        if k.startswith("trunk.") and k.endswith(".weight")
+    ]
+    final_idx = (max(trunk_indices) + 2) if trunk_indices else 0
+    upgraded: Dict[str, torch.Tensor] = {}
+    for k, v in state_dict.items():
+        if k.startswith("trunk."):
+            rest = k[len("trunk."):]
+            upgraded[f"actor_net.{rest}"] = v
+            upgraded[f"critic_net.{rest}"] = v
+        elif k.startswith("actor."):
+            param = k[len("actor."):]
+            upgraded[f"actor_net.{final_idx}.{param}"] = v
+        elif k.startswith("critic."):
+            param = k[len("critic."):]
+            upgraded[f"critic_net.{final_idx}.{param}"] = v
+        else:
+            upgraded[k] = v
+    return upgraded
+
+
+def _load_state_dict_with_legacy_control_prior_backfill(
+    policy: BaseActorCritic,
+    state_dict: Dict[str, torch.Tensor],
+    *,
+    use_control_prior: bool,
+) -> None:
+    """Load state_dict strictly, backfilling ONLY newly added missing control_prior.* keys for legacy artifacts."""
+    state_dict = _upgrade_legacy_shared_trunk_state_dict(state_dict)
+    if not use_control_prior:
+        policy.load_state_dict(state_dict, strict=True)
+        return
+
+    expected = policy.state_dict()
+    missing = [k for k in expected.keys() if k not in state_dict]
+    unexpected = [k for k in state_dict.keys() if k not in expected]
+    if missing and not unexpected and all(k.startswith("control_prior.") for k in missing):
+        patched = dict(state_dict)
+        for k in missing:
+            patched[k] = expected[k].detach().clone()
+        policy.load_state_dict(patched, strict=True)
+        return
+
+    policy.load_state_dict(state_dict, strict=True)
 
 
 def _extract_obs_rms(
@@ -603,11 +966,13 @@ def load_edge_policy(
         policy_type = str(manifest.get("policy_type") or manifest.get("architecture") or inferred_type)
         obs_dim = int(manifest.get("obs_dim") or inferred_obs)
         action_dim = int(manifest.get("action_dim") or inferred_act)
-        hidden_dims = list(manifest.get("hidden_dims") or inferred_hidden)
+        hidden_dims = list(inferred_hidden) if inferred_hidden else list(manifest.get("hidden_dims") or [])
         use_cp = bool(manifest.get("use_control_prior") or _has_control_prior_keys(state_dict))
         cp_mode = str(manifest.get("control_mode") or "ctbr")
         cp_res = float(manifest.get("control_prior_residual_scale") or 0.65)
         cp_lidar_max = float(manifest.get("lidar_max_range_m") or 25.0)
+        cp_lidar_fov = float(manifest.get("lidar_fov_deg") or 360.0)
+        ctrl_cfg = _restore_control_config(manifest.get("control_config"))
         policy = build_policy(
             policy_type,
             obs_dim,
@@ -617,8 +982,10 @@ def load_edge_policy(
             control_mode=cp_mode,
             residual_scale=cp_res,
             lidar_max_range_m=cp_lidar_max,
+            lidar_fov_deg=cp_lidar_fov,
+            control_config=ctrl_cfg,
         )
-        policy.load_state_dict(state_dict, strict=True)
+        _load_state_dict_with_legacy_control_prior_backfill(policy, state_dict, use_control_prior=use_cp)
         if use_cp and obs_rms is not None and hasattr(policy, "set_obs_normalization") and "control_prior.obs_mean" not in state_dict:
             policy.set_obs_normalization(obs_rms["mean"], obs_rms["std"])
         policy.eval()
@@ -636,8 +1003,14 @@ def load_edge_policy(
             loaded_obj = torch.jit.load(str(target_path), map_location="cpu")
             is_script_module = True
 
-        if not is_script_module and isinstance(loaded_obj, dict) and "policy_state_dict" in loaded_obj:
-            state_dict = loaded_obj["policy_state_dict"]
+        if not is_script_module and isinstance(loaded_obj, dict) and (
+            "policy_state_dict" in loaded_obj or "state_dict" in loaded_obj
+        ):
+            state_dict = (
+                loaded_obj["policy_state_dict"]
+                if "policy_state_dict" in loaded_obj
+                else loaded_obj["state_dict"]
+            )
             obs_rms_raw = loaded_obj.get("obs_rms")
             obs_rms: Optional[Dict[str, np.ndarray]] = None
             if isinstance(obs_rms_raw, dict) and "mean" in obs_rms_raw:
@@ -665,12 +1038,13 @@ def load_edge_policy(
             )
             obs_dim = int(loaded_obj.get("obs_dim") or manifest.get("obs_dim") or inferred_obs)
             action_dim = int(loaded_obj.get("action_dim") or manifest.get("action_dim") or inferred_act)
-            hidden_dims = list(
+            meta_hidden = list(
                 loaded_obj.get("hidden_dims")
                 or cfg_dict.get("hidden_dims")
                 or manifest.get("hidden_dims")
-                or inferred_hidden
+                or []
             )
+            hidden_dims = list(inferred_hidden) if inferred_hidden else meta_hidden
             use_cp = bool(
                 loaded_obj.get("use_control_prior")
                 or manifest.get("use_control_prior")
@@ -683,7 +1057,13 @@ def load_edge_policy(
                 or cfg_dict.get("control_prior_residual_scale")
                 or 0.65
             )
-            cp_lidar_max = float(manifest.get("lidar_max_range_m") or 25.0)
+            cp_lidar_max = float(loaded_obj.get("lidar_max_range_m") or manifest.get("lidar_max_range_m") or 25.0)
+            cp_lidar_fov = float(loaded_obj.get("lidar_fov_deg") or manifest.get("lidar_fov_deg") or 360.0)
+            ctrl_cfg = _restore_control_config(
+                loaded_obj.get("control_config")
+                or manifest.get("control_config")
+                or cfg_dict.get("control_config")
+            )
             policy = build_policy(
                 policy_type,
                 obs_dim,
@@ -693,8 +1073,10 @@ def load_edge_policy(
                 control_mode=cp_mode,
                 residual_scale=cp_res,
                 lidar_max_range_m=cp_lidar_max,
+                lidar_fov_deg=cp_lidar_fov,
+                control_config=ctrl_cfg,
             )
-            policy.load_state_dict(state_dict, strict=True)
+            _load_state_dict_with_legacy_control_prior_backfill(policy, state_dict, use_control_prior=use_cp)
             if use_cp and obs_rms is not None and hasattr(policy, "set_obs_normalization") and "control_prior.obs_mean" not in state_dict:
                 policy.set_obs_normalization(obs_rms["mean"], obs_rms["std"])
             policy.eval()

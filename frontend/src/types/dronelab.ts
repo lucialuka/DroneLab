@@ -42,7 +42,15 @@ export type EnvSource = 'preset' | 'real_world_map' | 'imported_3d' | 'ai_genera
 export type WeatherType = 'clear' | 'overcast' | 'fog' | 'rain' | 'night'
 export type PrecisionType = 'fp32' | 'fp16' | 'int8'
 export type RLAlgorithm = 'ppo' | 'sac' | 'td3' | 'bc_dagger'
-export type PolicyType = 'edge_mlp' | 'edge_gru' | 'lidar_cnn' | 'hf_backbone_adapter'
+export type PolicyType =
+  | 'edge_mlp'
+  | 'edge_gru'
+  | 'lidar_cnn'
+  | 'hf_backbone_adapter'
+  | 'decision_transformer'
+  | 'tcn_decision'
+export type ModelFamily = 'hf_llm' | 'neural_policy' | 'decision_model'
+export type ModelSelectionMode = 'auto' | 'explicit'
 export type RLTaskType = 'waypoint_nav' | 'obstacle_avoidance' | 'flight_control' | 'incident_recovery'
 export type CourseType = 'slalom' | 'pillars' | 'corridor' | 'urban_canyon' | 'custom'
 export type ControlSource = 'ai_policy' | 'human_override' | 'idle'
@@ -317,6 +325,10 @@ export interface RLConfig {
   resume_checkpoint?: string | null
   use_control_prior?: boolean
   control_prior_residual_scale?: number
+  model_selection_mode?: ModelSelectionMode
+  selected_model_id?: string | null
+  adaptive_control_enabled?: boolean
+  control_config?: Record<string, number> | null
 }
 
 export interface ModelHostConfig {
@@ -403,6 +415,7 @@ export interface SimStateSnapshot {
   contact_impulse_n_s?: number
   min_incident_dist_m?: number
   jerk?: number
+  events?: Record<string, unknown>[]
 }
 
 export interface SimFrame {
@@ -487,6 +500,7 @@ export interface AIStatus {
     [key: string]: AIOAuthStatus | undefined
   }
   fallback_available?: boolean
+  public_mode?: boolean
 }
 
 export interface AIProgressEvent {
@@ -657,7 +671,8 @@ export interface LoadPolicyResponse {
 }
 
 export interface Local1BExperimentRequest {
-  model_id: string
+  model_id?: string | null
+  selection_mode?: ModelSelectionMode
   preset_id: string
   max_steps: number
   decision_stride: number
@@ -778,4 +793,176 @@ export interface HealthResponse {
   active_robot_id?: string
   active_env_id?: string
   [key: string]: unknown
+}
+
+export interface HardwareCapabilities {
+  platform: string
+  machine: string
+  cpu_brand: string
+  cpu_cores: number
+  total_ram_gb: number
+  available_ram_gb: number
+  cuda_available: boolean
+  cuda_vram_gb: number
+  mps_available: boolean
+  npu_available: boolean
+  npu_backend: string | null
+  gpu_backend: 'cuda' | 'mps' | 'none' | string
+  accelerator_tier: string
+  effective_device: 'cuda' | 'mps' | 'npu' | 'cpu' | string
+  public_mode: boolean
+  deployment_target?: string | null
+}
+
+export interface ModelCatalogEntry {
+  model_id: string
+  display_name: string
+  family: ModelFamily
+  architecture: string
+  param_count: number
+  within_2b_cap: boolean
+  min_ram_gb: number
+  preferred_devices: string[]
+  requires_hf_download: boolean
+  local_available?: boolean
+  description: string
+}
+
+export interface ModelSelectionDecision {
+  selection_mode: ModelSelectionMode
+  model_id: string
+  family: ModelFamily
+  architecture: string
+  device: string
+  dtype: string
+  reason: string
+  within_2b_cap: boolean
+  hardware: HardwareCapabilities
+}
+
+export interface ModelsCatalogResponse {
+  models: ModelCatalogEntry[]
+  hardware: HardwareCapabilities
+  default_selection: ModelSelectionDecision
+  current_selection: ModelSelectionDecision
+  max_param_cap: number
+}
+
+export interface ModelSelectRequest {
+  selection_mode: ModelSelectionMode
+  model_id?: string | null
+  model_family?: ModelFamily | null
+  device?: string
+  activate?: boolean
+}
+
+export interface ModelSelectResponse {
+  ok: boolean
+  selection_mode: ModelSelectionMode
+  decision: ModelSelectionDecision
+  hardware: HardwareCapabilities
+  rl_status?: Record<string, unknown>
+}
+
+export interface ControlAdaptationStats {
+  context_key: string
+  rl_update_count: number
+  override_nudge_count: number
+  last_adaptation_source: string
+  last_nudge_delta: Record<string, number>
+}
+
+export interface ControlStatusResponse {
+  control_prior_active: boolean
+  use_control_prior: boolean
+  control_mode: string
+  lora_adapter_dir: string | null
+  lora_adapter_ready: boolean
+  eval_report_exists: boolean
+  eval_report_path: string | null
+  adaptive_control_enabled: boolean
+  base_control_config: Record<string, number>
+  adapted_control_config: Record<string, number>
+  control_bounds: Record<string, [number, number]>
+  adaptation_stats: ControlAdaptationStats
+}
+
+export interface ControlNudgeRequest {
+  throttle?: number
+  pitch?: number
+  roll?: number
+  yaw?: number
+  reset_to_context?: boolean
+}
+
+export interface ControlNudgeResponse extends ControlStatusResponse {
+  ok: boolean
+  delta: Record<string, number>
+}
+
+export interface MultiModelEvalRequest {
+  model_ids?: string[] | null
+  include_hardware_default?: boolean
+  preset_id?: string
+  max_steps?: number
+  decision_stride?: number
+  seed?: number
+  save_to_workspace?: boolean
+}
+
+export interface MultiModelEvalEntry {
+  model_id: string
+  family: ModelFamily | string
+  architecture: string
+  param_count: number
+  within_2b_cap: boolean
+  device: string
+  dtype: string
+  mean_latency_ms: number
+  p95_latency_ms: number
+  total_reward: number
+  collisions: number
+  crash_rate: number
+  success_rate: number
+  min_clearance_m: number
+  min_agl_m: number
+  goal_progress_m: number
+  final_dist_goal_m: number
+  error?: string | null
+}
+
+export interface MultiModelEvalReport {
+  preset_id: string
+  task?: string
+  seed: number
+  max_steps: number
+  decision_stride?: number
+  max_param_cap?: number
+  num_models?: number
+  models: MultiModelEvalEntry[]
+  summary?: Record<string, unknown>
+  hardware?: HardwareCapabilities
+  created_at?: number
+  report_path?: string | null
+  output_path?: string | null
+}
+
+export interface EvalReportSummaryItem {
+  name: string
+  kind: string
+  exists?: boolean
+  modified_at?: number | string
+  path?: string | null
+  updated_at?: string
+  summary?: Record<string, unknown>
+  report?: Record<string, unknown>
+  data?: Record<string, unknown>
+}
+
+export interface EvalReportsResponse {
+  reports: EvalReportSummaryItem[]
+  count?: number
+  multi_model_eval?: MultiModelEvalReport | null
+  local_1b_control_eval?: Record<string, unknown> | null
+  latest_multi_model?: MultiModelEvalReport | null
 }

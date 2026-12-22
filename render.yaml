@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: dronelab-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DRONELAB_PUBLIC_MODE
+        value: "1"
+      - key: CORS_ORIGINS
+        value: https://dronelab.lucaf.me,https://lucialuka.github.io
+      - key: AI_RATE_LIMIT_PER_MIN
+        value: "12"
+      - key: AI_RATE_LIMIT_PER_DAY
+        value: "120"
+      # Set these secret keys ONLY in the Render Dashboard (never commit them!):
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false

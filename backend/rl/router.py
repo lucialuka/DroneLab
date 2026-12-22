@@ -9,9 +9,11 @@ Mounted at root (NO prefix!) so all routes match locked contract:
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
-from typing import Any, Callable, Dict, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 import torch
@@ -20,8 +22,14 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
 from backend.catalog import get_default_robot
+from backend.config import MODELS_DIR, RUNS_DIR, is_public_mode
 from backend.gis import get_default_environment
 from backend.rl.collector import HeadlessDataCollector
+from backend.rl.eval_suite import run_multi_model_eval_suite
+from backend.rl.hardware_selector import (
+    probe_hardware_capabilities,
+    resolve_model_selection,
+)
 from backend.rl.headless_trainer import (
     HeadlessRLTrainer,
     evaluate_policy,
@@ -32,16 +40,25 @@ from backend.rl.local_llm_experiment import (
     run_local_1b_experiment,
 )
 from backend.rl.model_manager import get_model_manager
+from backend.rl.model_registry import (
+    MAX_MODEL_PARAMS,
+    get_model_entry,
+    list_model_catalog,
+    validate_hf_repo_param_cap,
+)
 from backend.rl.policies import load_edge_policy
 from backend.rl.ssh_runner import get_ssh_runner
 from backend.rl.trainer import get_rl_manager
 from backend.rl.vec_env import VectorizedDroneEnv
 from backend.schemas.models import (
+    ControlNudgeRequest,
     ExportConfig,
     HeadlessTrainRequest,
     JobStatusResponse,
     LoadPolicyRequest,
     Local1BExperimentRequest,
+    ModelSelectRequest,
+    MultiModelEvalRequest,
     ParallelCollectRequest,
     PolicyEvalRequest,
     RLConfig,
@@ -303,28 +320,174 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Dict[str, str]:
     return _launch_job("train_headless", "Queued headless parallel RL training", _work)
 
 
+_PATH_KEYS_TO_MASK = {
+    "path",
+    "report_path",
+    "eval_report_path",
+    "lora_adapter_dir",
+    "lora_adapter_path",
+    "local_path",
+    "artifact_path",
+    "loaded_policy_path",
+    "last_checkpoint",
+    "models_dir",
+    "source_folder",
+}
+
+
+def _looks_like_local_path(model_id: str) -> bool:
+    s = str(model_id or "").strip()
+    if not s or get_model_entry(s) is not None:
+        return False
+    if s.startswith(("/", "~", "./", "../", ".\\", "..\\")):
+        return True
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        return True
+    p = Path(s).expanduser()
+    if p.suffix.lower() in {".pt", ".pth", ".onnx", ".safetensors", ".bin", ".json", ".engine", ".tflite", ".hef", ".rknn"}:
+        return True
+    try:
+        return p.exists()
+    except OSError:
+        return False
+
+
+def _is_hf_model_locally_available(repo_id: str) -> bool:
+    rid = str(repo_id or "").strip()
+    if not rid or _looks_like_local_path(rid):
+        return False
+
+    # 1. Check DRONELAB_HOME/models/<org__model>
+    local_dir = MODELS_DIR / rid.replace("/", "__")
+    if local_dir.is_dir() and (local_dir / "config.json").exists():
+        if any(local_dir.glob("*.safetensors")) or any(local_dir.glob("*.bin")):
+            return True
+
+    # 2. Check local Hugging Face Hub cache without making network requests
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        cached_cfg = try_to_load_from_cache(repo_id=rid, filename="config.json")
+        if isinstance(cached_cfg, str):
+            cfg_path = Path(cached_cfg)
+            if cfg_path.exists():
+                snap_dir = cfg_path.parent
+                if any(snap_dir.glob("*.safetensors")) or any(snap_dir.glob("*.bin")):
+                    return True
+    except Exception:
+        pass
+    return False
+
+
+def _mask_paths_for_public(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        out: Dict[str, Any] = {}
+        for k, v in obj.items():
+            if k in _PATH_KEYS_TO_MASK:
+                out[k] = None if not isinstance(v, str) or v else None
+            elif k == "connected_folders":
+                out[k] = []
+            elif k == "hardware_constraints" and isinstance(v, list):
+                out[k] = [
+                    item
+                    for item in v
+                    if not (isinstance(item, str) and item.startswith("loaded_from_local_dir:"))
+                ]
+            else:
+                out[k] = _mask_paths_for_public(v)
+        return out
+    if isinstance(obj, list):
+        return [_mask_paths_for_public(item) for item in obj]
+    return obj
+
+
+def _build_control_status_payload(mgr: Any) -> Dict[str, Any]:
+    snap = mgr.get_control_status_snapshot()
+    public = is_public_mode()
+    lora_ready = (DEFAULT_LORA_ADAPTER_DIR / "adapter_config.json").exists()
+    eval_path = RUNS_DIR / "local_1b_control_eval.json"
+    eval_exists = eval_path.exists()
+    return {
+        **snap,
+        "control_prior_active": bool(snap.get("control_prior_active", getattr(mgr, "control_prior_active", False))),
+        "use_control_prior": bool(snap.get("use_control_prior", getattr(mgr.config, "use_control_prior", True))),
+        "control_mode": snap.get("control_mode") or (mgr.engine.robot.control_mode if mgr.engine is not None else "ctbr"),
+        "lora_adapter_dir": None if public else str(DEFAULT_LORA_ADAPTER_DIR),
+        "lora_adapter_ready": bool(lora_ready),
+        "eval_report_exists": bool(eval_exists),
+        "eval_report_path": None if public else (str(eval_path) if eval_exists else None),
+    }
+
+
 @rl_router.get("/api/rl/control-status")
 async def get_control_status() -> Dict[str, Any]:
+    return _build_control_status_payload(get_rl_manager())
+
+
+@rl_router.post("/api/rl/control-nudge")
+async def nudge_control_settings(req: ControlNudgeRequest) -> Dict[str, Any]:
     mgr = get_rl_manager()
-    lora_ready = (DEFAULT_LORA_ADAPTER_DIR / "adapter_config.json").exists()
-    eval_path = DEFAULT_LORA_ADAPTER_DIR.parent.parent / "runs" / "local_1b_control_eval.json"
+    if req.reset_to_context:
+        res = mgr.reset_control_to_context()
+        delta = res.get("delta", {})
+    else:
+        res = mgr.apply_control_override_nudge(
+            throttle=req.throttle,
+            pitch=req.pitch,
+            roll=req.roll,
+            yaw=req.yaw,
+            reset_to_context=False,
+        )
+        delta = res.get("delta", {})
     return {
-        "control_prior_active": bool(getattr(mgr, "control_prior_active", False)),
-        "use_control_prior": bool(getattr(mgr.config, "use_control_prior", True)),
-        "control_mode": mgr.engine.robot.control_mode if mgr.engine is not None else "ctbr",
-        "lora_adapter_dir": str(DEFAULT_LORA_ADAPTER_DIR),
-        "lora_adapter_ready": lora_ready,
-        "eval_report_exists": eval_path.exists(),
-        "eval_report_path": str(eval_path) if eval_path.exists() else None,
+        "ok": True,
+        "delta": delta,
+        **_build_control_status_payload(mgr),
     }
 
 
 @rl_router.post("/api/rl/local-1b-experiment", status_code=202)
 async def start_local_1b_experiment(req: Local1BExperimentRequest) -> Dict[str, str]:
+    mgr = get_rl_manager()
+    robot, _ = _active_robot_and_env()
+    public = is_public_mode()
+    raw_mid = (req.model_id or "").strip()
+
+    if public and req.lora_adapter_path:
+        _require_private_mode("Local LoRA adapter path loading")
+
+    if not raw_mid or raw_mid.lower() == "auto":
+        if req.selection_mode == "explicit":
+            raise HTTPException(status_code=400, detail="Explicit selection_mode requires a non-empty model_id")
+        sel = resolve_model_selection(
+            selection_mode="auto",
+            family_hint="hf_llm",
+            target_sim_hz=int(mgr.config.target_sim_hz),
+            robot=robot,
+            force_auto=True,
+        )
+        resolved_model_id = sel.model_id
+    else:
+        if public and _looks_like_local_path(raw_mid):
+            _require_private_mode("Local filesystem model loading")
+        try:
+            validate_hf_repo_param_cap(raw_mid, allow_network=not public)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        resolved_model_id = raw_mid
+
+    if public and not _is_hf_model_locally_available(resolved_model_id):
+        _require_private_mode("Uncached server-side Hugging Face downloads")
+
+    ctrl_cfg = (
+        mgr.adaptive_ctrl.current_config
+        if getattr(mgr.config, "adaptive_control_enabled", True) and hasattr(mgr, "adaptive_ctrl")
+        else None
+    )
+
     def _work(progress_cb: Callable[[float, str], None]) -> Dict[str, Any]:
-        mgr = get_rl_manager()
-        return run_local_1b_experiment(
-            model_id=req.model_id,
+        res = run_local_1b_experiment(
+            model_id=resolved_model_id,
             preset_id=req.preset_id,
             max_steps=req.max_steps,
             decision_stride=req.decision_stride,
@@ -333,11 +496,147 @@ async def start_local_1b_experiment(req: Local1BExperimentRequest) -> Dict[str, 
             lora_adapter_path=req.lora_adapter_path,
             auto_load_lora=bool(req.use_control_bridge),
             seed=req.seed,
+            control_config=ctrl_cfg,
             dataset_pipeline=mgr.dataset,
             progress_cb=progress_cb,
         )
+        if is_public_mode():
+            res = _mask_paths_for_public(res)
+        return res
 
-    return _launch_job("local_1b_experiment", f"Queued local ~1B experiment ({req.model_id})", _work)
+    return _launch_job("local_1b_experiment", f"Queued local ~1B experiment ({resolved_model_id})", _work)
+
+
+@rl_router.post("/api/rl/evaluate-suite", status_code=202)
+async def start_evaluate_suite(req: MultiModelEvalRequest) -> Dict[str, str]:
+    mgr = get_rl_manager()
+    public = is_public_mode()
+    neural_and_decision = {
+        "edge_mlp",
+        "edge_gru",
+        "lidar_cnn",
+        "hf_backbone_adapter",
+        "decision_transformer",
+        "tcn_decision",
+    }
+
+    robot, _ = _active_robot_and_env()
+    eval_model_ids = (
+        [str(m).strip() for m in req.model_ids if str(m).strip()]
+        if req.model_ids is not None
+        else ["decision_transformer", "tcn_decision", "edge_gru", "edge_mlp"]
+    )
+    if req.include_hardware_default:
+        try:
+            hw_sel = resolve_model_selection(
+                selection_mode="auto",
+                target_sim_hz=int(mgr.config.target_sim_hz),
+                robot=robot,
+                force_auto=True,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if hw_sel.model_id not in eval_model_ids:
+            eval_model_ids.append(hw_sel.model_id)
+
+    for m in eval_model_ids:
+        if not m or m.lower() in neural_and_decision:
+            continue
+        if public and _looks_like_local_path(m):
+            _require_private_mode("Local filesystem model evaluation")
+        if Path(m).suffix.lower() in (".safetensors", ".pt", ".json", ".onnx"):
+            continue
+        try:
+            validate_hf_repo_param_cap(m, allow_network=not public)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if public and not _is_hf_model_locally_available(m):
+            _require_private_mode("Uncached server-side Hugging Face downloads")
+
+    ctrl_cfg = (
+        mgr.adaptive_ctrl.current_config
+        if getattr(mgr.config, "adaptive_control_enabled", True) and hasattr(mgr, "adaptive_ctrl")
+        else None
+    )
+    task_name = str(mgr.config.task)
+
+    def _work(progress_cb: Callable[[float, str], None]) -> Dict[str, Any]:
+        res = run_multi_model_eval_suite(
+            model_ids=eval_model_ids,
+            preset_id=req.preset_id,
+            task=task_name,
+            max_steps=req.max_steps,
+            decision_stride=req.decision_stride,
+            seed=req.seed,
+            control_config=ctrl_cfg,
+            include_hardware_default=False,
+            save_to_workspace=req.save_to_workspace,
+            progress_cb=progress_cb,
+        )
+        if is_public_mode():
+            res = _mask_paths_for_public(res)
+        return res
+
+    return _launch_job("evaluate_suite", "Queued multi-model closed-loop evaluation suite", _work)
+
+
+@rl_router.get("/api/rl/eval-reports")
+async def get_eval_reports() -> Dict[str, Any]:
+    public = is_public_mode()
+    report_specs = [
+        ("multi_model_eval.json", "multi_model_eval"),
+        ("local_1b_control_eval.json", "local_1b_control_eval"),
+    ]
+    reports: List[Dict[str, Any]] = []
+    parsed_by_kind: Dict[str, Optional[Dict[str, Any]]] = {
+        "multi_model_eval": None,
+        "local_1b_control_eval": None,
+    }
+
+    for filename, kind in report_specs:
+        p = RUNS_DIR / filename
+        if not p.exists() or not p.is_file():
+            continue
+        try:
+            raw_data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        data = _mask_paths_for_public(raw_data) if public else raw_data
+        parsed_by_kind[kind] = data
+        summary_obj: Dict[str, Any] = {}
+        if kind == "multi_model_eval" and isinstance(data, dict):
+            summary_obj = {
+                "preset_id": data.get("preset_id"),
+                "task": data.get("task"),
+                "num_models": data.get("num_models"),
+                "summary": data.get("summary"),
+                "created_at": data.get("created_at"),
+            }
+        elif kind == "local_1b_control_eval" and isinstance(data, dict):
+            comp = data.get("comparison") or {}
+            summary_obj = {
+                "model_id": data.get("model_id"),
+                "preset_id": data.get("preset_id"),
+                "max_steps": data.get("max_steps"),
+                "variants": list(comp.keys()) if isinstance(comp, dict) else [],
+                "created_at": data.get("created_at"),
+            }
+        reports.append({
+            "name": filename,
+            "kind": kind,
+            "exists": True,
+            "modified_at": int(p.stat().st_mtime),
+            "path": None if public else str(p.resolve()),
+            "summary": summary_obj,
+            "report": data,
+        })
+
+    return {
+        "reports": reports,
+        "count": len(reports),
+        "multi_model_eval": parsed_by_kind["multi_model_eval"],
+        "local_1b_control_eval": parsed_by_kind["local_1b_control_eval"],
+    }
 
 
 @rl_router.post("/api/rl/evaluate")
@@ -403,13 +702,122 @@ async def load_rl_policy(req: LoadPolicyRequest) -> Dict[str, Any]:
 
 # --- Local & Hugging Face Models ---
 
+@rl_router.get("/api/models/catalog")
+async def get_models_catalog() -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    robot, _ = _active_robot_and_env()
+    public = is_public_mode()
+    hw = probe_hardware_capabilities(robot=robot)
+
+    default_sel = resolve_model_selection(
+        selection_mode="auto",
+        hardware=hw,
+        target_sim_hz=int(mgr.config.target_sim_hz),
+        robot=robot,
+        force_auto=True,
+    )
+    if mgr.active_model_decision is not None:
+        current_sel_dict = mgr.active_model_decision.to_dict()
+        current_sel_dict["hardware"] = hw.to_dict()
+    else:
+        current_sel_dict = resolve_model_selection(
+            rl_config=mgr.config,
+            hardware=hw,
+            target_sim_hz=int(mgr.config.target_sim_hz),
+            robot=robot,
+        ).to_dict()
+
+    if public and _looks_like_local_path(str(current_sel_dict.get("model_id", ""))):
+        current_sel_dict["model_id"] = "local_policy_artifact"
+
+    models_list: List[Dict[str, Any]] = []
+    for entry in list_model_catalog():
+        item = entry.to_dict()
+        if entry.family == "hf_llm":
+            item["local_available"] = _is_hf_model_locally_available(entry.model_id)
+            if not public:
+                local_dir = MODELS_DIR / entry.model_id.replace("/", "__")
+                if local_dir.exists():
+                    item["local_path"] = str(local_dir)
+        else:
+            item["local_available"] = True
+        models_list.append(item)
+
+    return {
+        "models": models_list,
+        "hardware": hw.to_dict(),
+        "default_selection": default_sel.to_dict(),
+        "current_selection": current_sel_dict,
+        "max_param_cap": MAX_MODEL_PARAMS,
+    }
+
+
+@rl_router.post("/api/models/select")
+async def select_model(req: ModelSelectRequest) -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    public = is_public_mode()
+    raw_mid = (req.model_id or "").strip() or None
+
+    if public and raw_mid and _looks_like_local_path(raw_mid):
+        _require_private_mode("Local filesystem model loading")
+
+    try:
+        robot, _ = _active_robot_and_env()
+        hw = probe_hardware_capabilities(robot=robot)
+        decision = resolve_model_selection(
+            selection_mode=req.selection_mode,
+            model_id=raw_mid,
+            family_hint=req.model_family,
+            requested_device=req.device,
+            hardware=hw,
+            target_sim_hz=int(mgr.config.target_sim_hz),
+            robot=robot,
+            force_auto=(req.selection_mode == "auto" and not raw_mid),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if public:
+        if _looks_like_local_path(decision.model_id):
+            _require_private_mode("Local filesystem model loading")
+        if decision.family == "hf_llm":
+            entry = get_model_entry(decision.model_id)
+            if entry is None or not _is_hf_model_locally_available(decision.model_id):
+                _require_private_mode("Server-side Hugging Face model downloads")
+
+    mgr_mid = None if (req.selection_mode == "auto" and raw_mid and raw_mid.lower() == "auto") else raw_mid
+    try:
+        res = mgr.apply_model_selection(
+            selection_mode=req.selection_mode,
+            model_id=mgr_mid,
+            model_family=req.model_family,
+            device=req.device,
+            activate=req.activate,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if public:
+        res = _mask_paths_for_public(res)
+    return res
+
+
 @rl_router.get("/api/models/local")
 async def list_local_models() -> Dict[str, Any]:
     return get_model_manager().list_local_models()
 
 
+def _require_private_mode(feature: str) -> None:
+    if is_public_mode():
+        raise HTTPException(
+            status_code=403,
+            detail=f"{feature} is disabled in public hosted mode.",
+        )
+
+
 @rl_router.post("/api/models/connect-folder")
 async def connect_model_folder(payload: ConnectFolderPayload) -> Dict[str, Any]:
+    _require_private_mode("Connecting local folders")
     target = payload.path or payload.folder_path or ""
     if not target.strip():
         raise HTTPException(status_code=400, detail="Folder path is required.")
@@ -430,6 +838,7 @@ async def search_hf_models(q: str = Query(default="robotics"), limit: int = Quer
 
 @rl_router.post("/api/models/hf/download")
 async def download_hf_model(payload: HFDownloadPayload) -> Dict[str, Any]:
+    _require_private_mode("Server-side Hugging Face downloads")
     res = get_model_manager().start_hf_download(payload.repo_id)
     if "error" in res and not res.get("job_id"):
         raise HTTPException(status_code=400, detail=res["error"])
@@ -471,26 +880,31 @@ async def download_model_file(filename: str) -> FileResponse:
 
 @rl_router.post("/api/ssh/test")
 async def ssh_test(cfg: SSHConfig) -> Dict[str, Any]:
+    _require_private_mode("Remote SSH execution")
     return get_ssh_runner().test_connection(cfg)
 
 
 @rl_router.post("/api/ssh/sync-and-run")
 async def ssh_sync_and_run(payload: SSHSyncRunPayload) -> Dict[str, Any]:
+    _require_private_mode("Remote SSH execution")
     return get_ssh_runner().sync_and_run(payload.ssh, payload.rl_config)
 
 
 @rl_router.get("/api/ssh/status")
 async def ssh_status() -> Dict[str, Any]:
+    _require_private_mode("Remote SSH execution")
     return get_ssh_runner().get_status()
 
 
 @rl_router.post("/api/ssh/stop")
 async def ssh_stop() -> Dict[str, Any]:
+    _require_private_mode("Remote SSH execution")
     return get_ssh_runner().stop_remote()
 
 
 @rl_router.post("/api/ssh/pull")
 async def ssh_pull() -> Dict[str, Any]:
+    _require_private_mode("Remote SSH execution")
     return get_ssh_runner().pull_artifacts()
 
 
@@ -553,4 +967,5 @@ async def download_dataset_file(filename: str) -> FileResponse:
 
 @rl_router.delete("/api/dataset/clear")
 async def clear_dataset() -> Dict[str, Any]:
+    _require_private_mode("Clearing the shared dataset")
     return get_rl_manager().dataset.clear()

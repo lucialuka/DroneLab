@@ -524,5 +524,6 @@ def test_m1_shared_schemas_backward_compat_and_defaults():
     assert HeadlessTrainRequest(extra_x=1).total_steps == 8192
     assert PolicyEvalRequest(extra_x=1).num_episodes == 5
     assert LoadPolicyRequest(artifact_path="/tmp/p.pt", extra_x=1).start_eval_preview is True
-    assert Local1BExperimentRequest(extra_x=1).model_id == "Qwen/Qwen2.5-1.5B-Instruct"
+    assert Local1BExperimentRequest(extra_x=1).model_id is None
+    assert Local1BExperimentRequest(extra_x=1).selection_mode == "auto"
     assert JobStatusResponse(job_id="j1", kind="train", status="queued", progress_pct=0.0, message="ok").status == "queued"

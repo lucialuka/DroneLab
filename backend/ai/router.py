@@ -2,17 +2,76 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import time
+from collections import defaultdict, deque
+from typing import Any, Deque, Dict, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from backend.ai.oauth import get_oauth_manager
 from backend.ai.orchestrator import stream_ai_assist
 from backend.ai.providers import chat_completion, get_provider_store
+from backend.config import (
+    AI_MAX_PROMPT_CHARS,
+    AI_RATE_LIMIT_PER_DAY,
+    AI_RATE_LIMIT_PER_MIN,
+    AI_TEST_RATE_LIMIT_PER_MIN,
+    is_public_mode,
+)
 
 ai_router = APIRouter(prefix="/api/ai", tags=["ai"])
+
+# Bounded in-memory sliding-window rate limiter used only in DRONELAB_PUBLIC_MODE.
+_RATE_BUCKETS: Dict[str, Deque[float]] = defaultdict(deque)
+_MAX_TRACKED_IPS = 4096
+
+
+def _client_ip(request: Request) -> str:
+    cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+    if cf_ip:
+        return cf_ip[:64]
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        return xff.split(",", 1)[0].strip()[:64]
+    if request.client and request.client.host:
+        return request.client.host[:64]
+    return "unknown"
+
+
+def _enforce_rate_limit(request: Request, bucket: str, per_min: int, per_day: Optional[int] = None) -> None:
+    if not is_public_mode():
+        return
+    now = time.monotonic()
+    ip = _client_ip(request)
+    key = f"{bucket}:{ip}"
+    if key not in _RATE_BUCKETS and len(_RATE_BUCKETS) >= _MAX_TRACKED_IPS:
+        # Evict oldest entry to keep memory strictly bounded
+        oldest_key = next(iter(_RATE_BUCKETS))
+        _RATE_BUCKETS.pop(oldest_key, None)
+    dq = _RATE_BUCKETS[key]
+    day_cutoff = now - 86400.0
+    while dq and dq[0] < day_cutoff:
+        dq.popleft()
+    min_cutoff = now - 60.0
+    recent_min = sum(1 for ts in dq if ts >= min_cutoff)
+    if recent_min >= per_min:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded ({per_min}/min). Please wait a moment and try again.",
+        )
+    if per_day is not None and len(dq) >= per_day:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily free AI quota reached ({per_day}/day). Please try again tomorrow.",
+        )
+    dq.append(now)
+
+
+def reset_rate_limits() -> None:
+    """Clear in-memory rate-limit counters (used by tests)."""
+    _RATE_BUCKETS.clear()
 
 
 class AIConfigPayload(BaseModel):
@@ -62,6 +121,11 @@ async def get_ai_status() -> Dict[str, Any]:
 
 @ai_router.put("/config")
 async def update_ai_config(payload: AIConfigPayload) -> Dict[str, Any]:
+    if is_public_mode():
+        raise HTTPException(
+            status_code=403,
+            detail="AI provider configuration is locked in public hosted mode.",
+        )
     store = get_provider_store()
     oauth = get_oauth_manager()
     store.update(
@@ -76,10 +140,12 @@ async def update_ai_config(payload: AIConfigPayload) -> Dict[str, Any]:
 
 
 @ai_router.post("/test")
-async def test_ai_connection(payload: AITestPayload) -> Dict[str, Any]:
+async def test_ai_connection(payload: AITestPayload, request: Request) -> Dict[str, Any]:
+    _enforce_rate_limit(request, "ai_test", AI_TEST_RATE_LIMIT_PER_MIN)
     store = get_provider_store()
     oauth = get_oauth_manager()
-    p = (payload.provider or store.get_active_provider() or "triad").lower()
+    public = is_public_mode()
+    p = "triad" if public else (payload.provider or store.get_active_provider() or "triad").lower()
 
     if p == "triad":
         routes = store.build_triad_routes()
@@ -97,7 +163,7 @@ async def test_ai_connection(payload: AITestPayload) -> Dict[str, Any]:
         target = next(v for v in routes.values() if v["configured"])
         res = await chat_completion(
             provider=target["provider"],
-            model=payload.model or target["model"],
+            model=(None if public else payload.model) or target["model"],
             base_url=target["base_url"],
             system_prompt="Reply strictly with OK.",
             user_prompt="Ping",
@@ -144,6 +210,8 @@ async def test_ai_connection(payload: AITestPayload) -> Dict[str, Any]:
 
 @ai_router.post("/oauth/{provider}/start")
 async def oauth_start(provider: str) -> Dict[str, Any]:
+    if is_public_mode():
+        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
     if provider not in ("openai_codex", "google_gemini"):
         raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
     return get_oauth_manager().start_flow(provider)
@@ -151,6 +219,8 @@ async def oauth_start(provider: str) -> Dict[str, Any]:
 
 @ai_router.post("/oauth/{provider}/complete")
 async def oauth_complete(provider: str, payload: OAuthCompletePayload) -> Dict[str, Any]:
+    if is_public_mode():
+        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
     if provider not in ("openai_codex", "google_gemini"):
         raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
     res = await get_oauth_manager().complete_flow(
@@ -166,23 +236,34 @@ async def oauth_complete(provider: str, payload: OAuthCompletePayload) -> Dict[s
 
 @ai_router.post("/oauth/{provider}/disconnect")
 async def oauth_disconnect(provider: str) -> Dict[str, Any]:
+    if is_public_mode():
+        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
     if provider not in ("openai_codex", "google_gemini"):
         raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
     return get_oauth_manager().disconnect(provider)
 
 
 @ai_router.post("/assist")
-async def ai_assist_sse(payload: AIAssistPayload) -> StreamingResponse:
-    if not payload.prompt.strip():
+async def ai_assist_sse(payload: AIAssistPayload, request: Request) -> StreamingResponse:
+    prompt_text = payload.prompt.strip()
+    if not prompt_text:
         raise HTTPException(status_code=400, detail="Prompt must not be empty.")
+    public = is_public_mode()
+    if public and len(prompt_text) > AI_MAX_PROMPT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Prompt exceeds maximum allowed length ({AI_MAX_PROMPT_CHARS} chars).",
+        )
+    _enforce_rate_limit(request, "ai_assist", AI_RATE_LIMIT_PER_MIN, AI_RATE_LIMIT_PER_DAY)
     gen = stream_ai_assist(
         task=payload.task,
-        prompt=payload.prompt,
+        prompt=prompt_text,
         robot=payload.robot,
         environment=payload.environment,
         rl_config=payload.rl_config,
-        provider_override=payload.provider,
-        model_override=payload.model,
+        # In public mode, lock strictly to the owner's configured free Triad models.
+        provider_override="triad" if public else payload.provider,
+        model_override=None if public else payload.model,
     )
     return StreamingResponse(
         gen,

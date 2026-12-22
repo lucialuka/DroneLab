@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { GlassButton } from '@/components/liquid-glass'
 import { realworldApi } from '@/lib/realworldApi'
 import { enuToGeodetic, geodeticToEnu } from '@/realworld/geo'
@@ -109,6 +109,11 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const [navSearching, setNavSearching] = useState(false)
   const [planningRoute, setPlanningRoute] = useState(false)
   const [navStatus, setNavStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
+  const [hudEvent, setHudEvent] = useState<{
+    kind: 'episode_timeout' | 'waypoint_reached'
+    label: string
+    seq: number
+  } | null>(null)
 
   const isRealWorld = Boolean(realWorldScene && activeStage !== 'device')
   const google3dEnabled = Boolean(geoCapabilities?.google_photorealistic_3d)
@@ -131,6 +136,41 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const hasBaro = typeof sensors?.baro_alt_m === 'number'
   const isEvalPolicyActive =
     evalPolicy.active || (simFrame?.control_source === 'ai_policy' && simFrame?.mode === 'preview')
+
+  useEffect(() => {
+    const events = [
+      ...(Array.isArray(simFrame?.events) ? simFrame.events : []),
+      ...(Array.isArray(simFrame?.state?.events) ? simFrame.state.events : []),
+    ]
+    const match = events.find(
+      (ev) => ev?.kind === 'episode_timeout' || ev?.kind === 'waypoint_reached',
+    )
+    if (!match) return
+    if (match.kind === 'episode_timeout') {
+      const maxSteps =
+        typeof match.max_episode_steps === 'number' ? match.max_episode_steps : null
+      setHudEvent({
+        kind: 'episode_timeout',
+        label: maxSteps ? `EPISODE TIMEOUT · ${maxSteps} steps` : 'EPISODE TIMEOUT',
+        seq: Date.now(),
+      })
+    } else if (match.kind === 'waypoint_reached') {
+      const idx = typeof match.goal_index === 'number' ? match.goal_index : null
+      setHudEvent({
+        kind: 'waypoint_reached',
+        label: idx !== null ? `WAYPOINT REACHED · WP ${idx}` : 'WAYPOINT REACHED',
+        seq: Date.now(),
+      })
+    }
+  }, [simFrame])
+
+  useEffect(() => {
+    if (!hudEvent) return
+    const timer = window.setTimeout(() => {
+      setHudEvent(null)
+    }, 3500)
+    return () => window.clearTimeout(timer)
+  }, [hudEvent])
 
   const badgeText = isOverride
     ? 'MANUAL'
@@ -259,6 +299,16 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {hudEvent && (
+              <StatusPill
+                label={hudEvent.label}
+                className={
+                  hudEvent.kind === 'episode_timeout'
+                    ? 'border-amber-400/55 bg-amber-950/90 text-amber-200'
+                    : 'border-emerald-400/55 bg-emerald-950/90 text-emerald-200'
+                }
+              />
+            )}
             {isEvalPolicyActive && (
               <StatusPill
                 label={evalPolicy.policy_type ? `AI POLICY · ${evalPolicy.policy_type}` : 'AI POLICY'}

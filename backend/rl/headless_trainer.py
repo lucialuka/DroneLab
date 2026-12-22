@@ -13,6 +13,14 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from backend.config import MODELS_DIR
+from backend.control.adaptive_control import (
+    clamp_control_config,
+    derive_context_control_config,
+)
+from backend.control.dynamic_controller import (
+    ControlEngineeringConfig,
+    is_aerial_control_robot,
+)
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
 from backend.rl.policies import (
@@ -307,6 +315,7 @@ class HeadlessRLTrainer:
         self.policy: Optional[BaseActorCritic] = None
         self.obs_rms: Optional[RunningMeanStd] = None
         self.optimizer: Optional[torch.optim.Adam] = None
+        self.control_config: ControlEngineeringConfig = ControlEngineeringConfig()
 
     def _compute_bc_loss(self, batch_size: int) -> Optional[torch.Tensor]:
         if self.policy is None or not self.bc_dataset or self.obs_rms is None:
@@ -376,8 +385,39 @@ class HeadlessRLTrainer:
             hidden_dims = list(self.config.hidden_dims or [128, 128])
             self.obs_rms = RunningMeanStd(shape=(obs_dim,), epsilon=64.0)
 
+            if bool(self.config.adaptive_control_enabled):
+                ctx_cfg, ctx_summary = derive_context_control_config(
+                    robot=self.robot,
+                    env=self.env,
+                    task=task,
+                )
+            else:
+                ctx_cfg = ControlEngineeringConfig()
+                ctx_summary = {"robot_id": self.robot.id, "env_id": self.env.id, "task": task}
+            if self.config.control_config:
+                merged_ctrl = {**ctx_cfg.to_dict(), **self.config.control_config}
+                init_ctrl_cfg = clamp_control_config(ControlEngineeringConfig.from_dict(merged_ctrl))
+            else:
+                init_ctrl_cfg = ctx_cfg
+            self.control_config = init_ctrl_cfg
+
+            effective_policy_type = str(self.config.policy_type)
+            if (
+                self.config.model_selection_mode == "explicit"
+                and self.config.selected_model_id
+                and self.config.selected_model_id in (
+                    "edge_mlp",
+                    "edge_gru",
+                    "lidar_cnn",
+                    "hf_backbone_adapter",
+                    "decision_transformer",
+                    "tcn_decision",
+                )
+            ):
+                effective_policy_type = str(self.config.selected_model_id)
+
             if self.config.resume_checkpoint:
-                loaded_pol, loaded_rms, _ = load_edge_policy(self.config.resume_checkpoint)
+                loaded_pol, loaded_rms, loaded_mf = load_edge_policy(self.config.resume_checkpoint)
                 if loaded_pol.obs_dim != obs_dim or loaded_pol.action_dim != act_dim:
                     raise ValueError(
                         f"Checkpoint dims ({loaded_pol.obs_dim}, {loaded_pol.action_dim}) "
@@ -395,20 +435,30 @@ class HeadlessRLTrainer:
                 if hasattr(self.policy, "log_std"):
                     with torch.no_grad():
                         self.policy.log_std.clamp_(min=-1.2, max=0.5)
+                if isinstance(loaded_mf, dict) and isinstance(loaded_mf.get("control_config"), dict):
+                    self.control_config = clamp_control_config(
+                        ControlEngineeringConfig.from_dict(loaded_mf["control_config"])
+                    )
+                elif hasattr(self.policy, "to_control_config"):
+                    self.control_config = clamp_control_config(self.policy.to_control_config())
             else:
-                from backend.control.dynamic_controller import is_aerial_control_robot
-
                 use_cp = bool(self.config.use_control_prior and is_aerial_control_robot(self.robot))
+                res_scale = (
+                    float(self.config.control_prior_residual_scale)
+                    if ("control_prior_residual_scale" in self.config.model_fields_set or not self.config.adaptive_control_enabled)
+                    else float(init_ctrl_cfg.residual_scale)
+                )
                 self.policy = build_policy(
-                    self.config.policy_type,
+                    effective_policy_type,
                     obs_dim=obs_dim,
                     action_dim=act_dim,
                     hidden_dims=hidden_dims,
                     use_control_prior=use_cp,
                     control_mode=self.robot.control_mode,
-                    residual_scale=float(self.config.control_prior_residual_scale),
+                    residual_scale=res_scale,
                     lidar_max_range_m=float(self.robot.sensors.lidar_max_range_m),
                     lidar_fov_deg=float(self.robot.sensors.lidar_fov_deg),
+                    control_config=init_ctrl_cfg,
                 ).to(self.device)
                 _init_actor_critic_weights(self.policy)
             if hasattr(self.policy, "set_obs_normalization"):
@@ -617,17 +667,25 @@ class HeadlessRLTrainer:
             )
 
             ts = int(time.time())
-            prefix = filename_prefix or f"{self.robot.id}_{task}_{self.config.policy_type}"
+            prefix = filename_prefix or f"{self.robot.id}_{task}_{effective_policy_type}"
             safe_prefix = "".join(c for c in prefix if c.isalnum() or c in ("_", "-")) or "dronelab_headless"
             if hasattr(self.policy, "set_obs_normalization"):
                 self.policy.set_obs_normalization(self.obs_rms.mean, self.obs_rms.std)
+
+            if hasattr(self.policy, "to_control_config"):
+                adapted_ctrl_cfg = clamp_control_config(self.policy.to_control_config())
+            else:
+                adapted_ctrl_cfg = init_ctrl_cfg
+            self.control_config = adapted_ctrl_cfg
+            adapted_ctrl_dict = adapted_ctrl_cfg.to_dict()
+
             ckpt_path = self.models_dir / f"{safe_prefix}_ckpt_{ts}.pt"
             has_cp = hasattr(self.policy, "control_prior")
             torch.save(
                 {
                     "algorithm": "ppo",
                     "task": task,
-                    "policy_type": self.config.policy_type,
+                    "policy_type": effective_policy_type,
                     "obs_dim": obs_dim,
                     "action_dim": act_dim,
                     "hidden_dims": hidden_dims,
@@ -638,6 +696,8 @@ class HeadlessRLTrainer:
                         if has_cp and hasattr(self.policy, "residual_scale")
                         else None
                     ),
+                    "control_config": adapted_ctrl_dict,
+                    "lidar_fov_deg": float(self.robot.sensors.lidar_fov_deg),
                     "total_steps": actual_steps,
                     "policy_state_dict": {k: v.detach().cpu() for k, v in self.policy.state_dict().items()},
                     "obs_rms": self.obs_rms.to_dict(),
@@ -657,8 +717,10 @@ class HeadlessRLTrainer:
                 target_device=self.robot.edge_target.device_name,
                 obs_mean=self.obs_rms.mean,
                 obs_std=self.obs_rms.std,
-                policy_type=self.config.policy_type,
+                policy_type=effective_policy_type,
                 hidden_dims=hidden_dims,
+                control_config=adapted_ctrl_cfg,
+                lidar_fov_deg=float(self.robot.sensors.lidar_fov_deg),
                 metrics={
                     "task": task,
                     "total_steps": actual_steps,
@@ -675,8 +737,10 @@ class HeadlessRLTrainer:
                 "ok": True,
                 "task": task,
                 "algorithm": "ppo",
-                "policy_type": self.config.policy_type,
+                "policy_type": effective_policy_type,
                 "use_control_prior": bool(has_cp),
+                "control_config": adapted_ctrl_dict,
+                "control_context": ctx_summary,
                 "num_envs": num_envs,
                 "total_steps": actual_steps,
                 "elapsed_s": round(elapsed_s, 3),

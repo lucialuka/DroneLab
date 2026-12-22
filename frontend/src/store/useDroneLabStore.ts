@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { api } from '@/lib/api'
 import { isFixtureModeEnabled, realworldApi } from '@/lib/realworldApi'
+import { API_BASE } from '@/lib/runtimeConfig'
 import { FIXTURE_SCENE_ID } from '@/realworld/fixtures/demoScene'
 import { buildRoadGraph, findRoadRouteAStar } from '@/realworld/routing'
 import type {
@@ -9,6 +10,7 @@ import type {
   AIStatus,
   BuildingSpec,
   CameraMode,
+  ControlStatusResponse,
   CourseBuildRequest,
   DatasetIntegrityReport,
   DatasetSummary,
@@ -22,6 +24,10 @@ import type {
   JobStatusResponse,
   ManualControlState,
   MetricsPoint,
+  ModelSelectRequest,
+  ModelSelectResponse,
+  ModelsCatalogResponse,
+  PolicyType,
   RLConfig,
   RobotSpec,
   ShaderMode,
@@ -283,7 +289,7 @@ export const DEFAULT_RL_CONFIG: RLConfig = {
   batch_size: 64,
   rollout_steps: 128,
   hidden_dims: [128, 128],
-  max_episode_steps: 500,
+  max_episode_steps: 1500,
   num_episodes: 1000,
   target_sim_hz: 30,
   device: 'auto',
@@ -296,6 +302,11 @@ export const DEFAULT_RL_CONFIG: RLConfig = {
   render_vision: false,
   domain_randomization: { ...DEFAULT_DOMAIN_RANDOMIZATION },
   resume_checkpoint: null,
+  use_control_prior: true,
+  control_prior_residual_scale: 0.65,
+  model_selection_mode: 'auto',
+  selected_model_id: null,
+  adaptive_control_enabled: true,
   reward: {
     goal_progress_weight: 4.0,
     goal_reached_bonus: 25.0,
@@ -378,6 +389,21 @@ export const DEFAULT_GIZMOS: DebugGizmos = {
 
 const MAX_METRICS_POINTS = 240
 
+const VALID_POLICY_TYPES = new Set<PolicyType>([
+  'edge_mlp',
+  'edge_gru',
+  'lidar_cnn',
+  'hf_backbone_adapter',
+  'decision_transformer',
+  'tcn_decision',
+])
+
+function asValidPolicyType(val: unknown): PolicyType | null {
+  return typeof val === 'string' && VALID_POLICY_TYPES.has(val as PolicyType)
+    ? (val as PolicyType)
+    : null
+}
+
 function sampleTerrainCenterZ(scene: RealWorldScene, heights: Float32Array): number {
   const cols = scene.terrain.cols
   const rows = scene.terrain.rows
@@ -439,9 +465,11 @@ export interface DroneLabState {
   datasetSummary: DatasetSummary | null
   datasetIntegrity: DatasetIntegrityReport | null
 
-  // Headless RL / Jobs / Eval Policy
+  // Headless RL / Jobs / Eval Policy / Adaptive Control & Models
   activeRLJob: JobStatusResponse | null
   evalPolicy: EvalPolicyState
+  controlStatus: ControlStatusResponse | null
+  modelCatalog: ModelsCatalogResponse | null
 
   // UI feedback
   backendError: string | null
@@ -499,6 +527,10 @@ export interface DroneLabState {
   saveRLConfig: (cfg: RLConfig) => Promise<RLConfig>
   setActiveRLJob: (job: JobStatusResponse | null) => void
   setEvalPolicy: (next: Partial<EvalPolicyState>) => void
+  setControlStatus: (status: ControlStatusResponse | null) => void
+  refreshControlStatus: () => Promise<ControlStatusResponse | null>
+  refreshModelCatalog: () => Promise<ModelsCatalogResponse | null>
+  selectModel: (req: ModelSelectRequest) => Promise<ModelSelectResponse>
 
   ingestSimFrame: (frame: SimFrame) => void
   clearMetricsHistory: () => void
@@ -569,6 +601,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   datasetIntegrity: null,
   activeRLJob: null,
   evalPolicy: { active: false, artifact_path: null, policy_type: null },
+  controlStatus: null,
+  modelCatalog: null,
   backendError: null,
   leftPanelOpen: true,
   rightPanelOpen: true,
@@ -931,6 +965,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     set({ robot })
     const saved = await api.updateActiveRobot(robot)
     set({ robot: saved })
+    get().refreshControlStatus().catch(() => {})
     return saved
   },
   setCatalog: (catalog) => set({ catalog }),
@@ -940,6 +975,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     set({ env })
     const saved = await api.updateActiveEnv(env)
     set({ env: saved })
+    get().refreshControlStatus().catch(() => {})
     return saved
   },
   setPresets: (presets) => set({ presets }),
@@ -954,6 +990,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       navToolActive: false,
       env: built,
     })
+    get().refreshControlStatus().catch(() => {})
     return built
   },
 
@@ -1040,10 +1077,59 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         },
       },
     })
+    get().refreshControlStatus().catch(() => {})
+    get().refreshModelCatalog().catch(() => {})
     return saved
   },
   setActiveRLJob: (activeRLJob) => set({ activeRLJob }),
   setEvalPolicy: (next) => set((s) => ({ evalPolicy: { ...s.evalPolicy, ...next } })),
+  setControlStatus: (controlStatus) => set({ controlStatus }),
+  refreshControlStatus: async () => {
+    try {
+      const controlStatus = await api.getControlStatus()
+      set({ controlStatus })
+      return controlStatus
+    } catch {
+      return null
+    }
+  },
+  refreshModelCatalog: async () => {
+    try {
+      const modelCatalog = await api.getModelCatalog()
+      set({ modelCatalog })
+      return modelCatalog
+    } catch {
+      return null
+    }
+  },
+  selectModel: async (req) => {
+    const res = await api.selectModel(req)
+    const curCatalog = get().modelCatalog
+    const curCfg = get().rlConfig
+    const nextPolicyType =
+      asValidPolicyType(res.rl_status?.policy_type) ??
+      asValidPolicyType(res.decision.model_id) ??
+      curCfg.policy_type
+    set({
+      modelCatalog: curCatalog
+        ? {
+            ...curCatalog,
+            hardware: res.hardware ?? curCatalog.hardware,
+            current_selection: res.decision,
+          }
+        : null,
+      rlConfig: {
+        ...curCfg,
+        model_selection_mode: res.selection_mode,
+        selected_model_id:
+          res.selection_mode === 'explicit' ? res.decision.model_id : null,
+        policy_type: nextPolicyType,
+      },
+    })
+    get().refreshControlStatus().catch(() => {})
+    get().refreshModelCatalog().catch(() => {})
+    return res
+  },
 
   ingestSimFrame: (frame) => {
     set((s) => {
@@ -1155,6 +1241,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       api.getDatasetSummary(),
       realworldApi.getCapabilities(),
       realworldApi.listScenes(),
+      api.getControlStatus(),
+      api.getModelCatalog(),
     ])
     const patch: Partial<DroneLabState> = { backendError: null }
     if (results[0].status === 'fulfilled') patch.health = results[0].value
@@ -1177,10 +1265,14 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     if (results[7].status === 'fulfilled' && results[7].value) patch.datasetSummary = results[7].value
     if (results[8].status === 'fulfilled' && results[8].value) patch.geoCapabilities = results[8].value
     if (results[9].status === 'fulfilled' && results[9].value) patch.recentRealWorldScenes = results[9].value
+    if (results[10].status === 'fulfilled' && results[10].value) patch.controlStatus = results[10].value
+    if (results[11].status === 'fulfilled' && results[11].value) patch.modelCatalog = results[11].value
 
     const allFailed = results.slice(0, 4).every((r) => r.status === 'rejected')
     if (allFailed && !isFixtureModeEnabled()) {
-      patch.backendError = 'Backend server unreachable on :8420 — showing local defaults.'
+      patch.backendError = API_BASE
+        ? `Backend server unreachable at ${API_BASE} — showing local defaults.`
+        : 'Backend server unreachable on :8420 — showing local defaults.'
     }
     set(patch)
 

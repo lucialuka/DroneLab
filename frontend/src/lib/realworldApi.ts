@@ -14,6 +14,7 @@ import {
   getFixtureRealWorldScene,
   getFixtureSceneSummary,
 } from '@/realworld/fixtures/demoScene'
+import { apiUrl } from '@/lib/runtimeConfig'
 import { parseRawCoordinates } from '@/realworld/geo'
 
 export function isFixtureModeEnabled(): boolean {
@@ -23,7 +24,7 @@ export function isFixtureModeEnabled(): boolean {
 }
 
 async function rwJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(apiUrl(url), {
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -218,7 +219,7 @@ export const realworldApi = {
     }
 
     try {
-      es = new EventSource(`/api/environments/realworld/jobs/${encodeURIComponent(jobId)}/events`)
+      es = new EventSource(apiUrl(`/api/environments/realworld/jobs/${encodeURIComponent(jobId)}/events`))
       es.onmessage = (evt) => {
         if (closed) return
         try {
@@ -258,7 +259,7 @@ export const realworldApi = {
     if (heightsUrl.startsWith('__fixture__')) {
       return generateFixtureTerrainF32()
     }
-    const res = await fetch(heightsUrl)
+    const res = await fetch(apiUrl(heightsUrl))
     if (!res.ok) {
       throw new Error(`Failed to fetch terrain.f32 (${res.status})`)
     }

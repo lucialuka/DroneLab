@@ -37,8 +37,10 @@ from backend.config import (
     OPENROUTER_MUSE_MODEL,
     OPENROUTER_NEMOTRON_FALLBACK,
     ROBOT_ASSETS_DIR,
+    get_cors_origins,
     get_env_key_status,
     get_workspace_paths,
+    is_public_mode,
 )
 from backend.gis import (
     fetch_real_world_environment,
@@ -276,13 +278,22 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="DroneLab Simulator API", version="1.0.0", lifespan=lifespan)
 
+_cors_origins = get_cors_origins()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials="*" not in _cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _security_headers_middleware(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
 # --- Health & static assets ---
@@ -291,20 +302,17 @@ app.add_middleware(
 async def health() -> Dict[str, Any]:
     robot: RobotSpec = app.state.active_robot
     env: EnvironmentSpec = app.state.active_env
-    workspace = get_workspace_paths()
-    return {
+    public = is_public_mode()
+    payload: Dict[str, Any] = {
         "status": "ok",
         "service": "dronelab-backend",
         "version": "1.0.0",
-        "dronelab_home": workspace["home"],
-        "models_dir": workspace["models"],
-        "datasets_dir": workspace["datasets"],
+        "public_mode": public,
         "device": "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"),
         "torch_version": torch.__version__,
         "mps_available": bool(torch.backends.mps.is_available()),
         "cuda_available": bool(torch.cuda.is_available()),
-        "workspace": workspace,
-        "env_keys": get_env_key_status(),  # masked/boolean ONLY — never raw secrets!
+        "env_keys": get_env_key_status(),  # boolean/masked ONLY — never raw secrets!
         "triad_models": {
             "nemotron_ultra": DEFAULT_NVIDIA_MODEL,
             "muse_ember": OPENROUTER_MUSE_MODEL,
@@ -315,6 +323,13 @@ async def health() -> Dict[str, Any]:
         "active_env_id": env.id,
         "rl_manager_attached": app.state.rl_manager is not None,
     }
+    if not public:
+        workspace = get_workspace_paths()
+        payload["dronelab_home"] = workspace["home"]
+        payload["models_dir"] = workspace["models"]
+        payload["datasets_dir"] = workspace["datasets"]
+        payload["workspace"] = workspace
+    return payload
 
 
 @app.get("/api/assets/robots/{filename}")

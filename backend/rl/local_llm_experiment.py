@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import math
 import os
@@ -18,7 +19,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from backend.config import DATASETS_DIR, MODELS_DIR, RUNS_DIR
-from backend.control import (
+from backend.control.dynamic_controller import (
+    ControlEngineeringConfig,
     StructuredControlCommand,
     StructuredDroneState,
     StructuredLLMControlBridge,
@@ -28,6 +30,11 @@ from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.control_mixer import _quat_to_euler
 from backend.physics.engine import PhysicsEngine
 from backend.rl.dataset import DatasetPipeline
+from backend.rl.model_registry import (
+    MAX_MODEL_PARAMS,
+    validate_hf_repo_param_cap,
+    validate_param_cap,
+)
 from backend.rl.policies import EdgeMLPPolicy
 from backend.rl.reward import compute_reward
 from backend.rl.vec_env import _default_reward_for_task
@@ -189,13 +196,30 @@ def _iter_json_candidates(text: str) -> List[str]:
     return candidates
 
 
+_THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+
+
+def _strip_thinking_tags(text: str) -> str:
+    """Remove Qwen3-style <think>...</think> reasoning blocks before JSON extraction."""
+    if not text:
+        return ""
+    cleaned = _THINK_TAG_RE.sub("", text)
+    if "<think>" in cleaned.lower():
+        # Handle unclosed <think> if JSON appears after or if truncated
+        cleaned = re.sub(r"<think>[\s\S]*?(?=\{)", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
+
+
 def extract_action_from_text(text: str) -> Tuple[np.ndarray, bool, str]:
     """Extract [throttle, roll, pitch, yaw] from LLM text; fall back safely to hover [0,0,0,0]."""
     hover = np.zeros(4, dtype=np.float32)
     if not isinstance(text, str) or not text.strip():
         return hover, False, "empty_output"
+    cleaned = _strip_thinking_tags(text)
+    if not cleaned:
+        return hover, False, "empty_output"
 
-    for cand in _iter_json_candidates(text):
+    for cand in _iter_json_candidates(cleaned):
         try:
             parsed = json.loads(cand)
         except Exception:
@@ -245,6 +269,8 @@ class HFLocalLLMRunner:
         auto_load_lora: bool = True,
     ) -> None:
         from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        validate_hf_repo_param_cap(model_id)
 
         self.model_id = model_id
         self.lora_adapter_path: Optional[str] = None
@@ -340,6 +366,17 @@ class HFLocalLLMRunner:
 
         self.load_time_s = round(time.perf_counter() - t0, 3)
         self.param_count = int(sum(p.numel() for p in self.model.parameters()))
+        try:
+            validate_param_cap(self.param_count, self.model_id)
+        except ValueError:
+            self.model = None
+            gc.collect()
+            if torch.backends.mps.is_available() and hasattr(torch.mps, "empty_cache"):
+                try:
+                    torch.mps.empty_cache()
+                except Exception:
+                    pass
+            raise
         cfg = getattr(self.model, "config", None)
         archs = getattr(cfg, "architectures", None) or []
         self.architecture = str(archs[0]) if archs else str(getattr(cfg, "model_type", "CausalLM"))
@@ -410,7 +447,7 @@ class HFLocalLLMRunner:
 
             gen_ids = out_ids[0][in_len:]
             gen_tokens = int(gen_ids.shape[0])
-            decoded = self.tokenizer.decode(gen_ids, skip_special_tokens=True)
+            decoded = _strip_thinking_tags(self.tokenizer.decode(gen_ids, skip_special_tokens=True))
             return decoded, gen_tokens, float(latency_ms)
 
         try:
@@ -519,7 +556,7 @@ def _build_transition_record(
 
 
 def run_local_1b_experiment(
-    model_id: str = DEFAULT_LOCAL_1B_MODEL_ID,
+    model_id: Optional[str] = DEFAULT_LOCAL_1B_MODEL_ID,
     preset_id: str = "urban_corridor",
     max_steps: int = 120,
     decision_stride: int = 10,
@@ -529,27 +566,49 @@ def run_local_1b_experiment(
     auto_load_lora: bool = False,
     seed: int = 42,
     device: str = "auto",
+    control_config: Optional[ControlEngineeringConfig] = None,
     report_dir: Optional[Path] = None,
     output_json: Optional[Path] = None,
     dataset_pipeline: Optional[DatasetPipeline] = None,
     model_runner: Optional[LocalLLMRunnerProtocol] = None,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Run closed-loop DroneLab experiment with a local ~1B causal LM and write JSON report."""
+    """Run closed-loop DroneLab experiment with a local <=2B causal LM and write JSON report."""
     from backend.catalog import get_default_robot
+
+    resolved_model_id = str(model_id or "").strip()
+    if not resolved_model_id or resolved_model_id.lower() == "auto":
+        if model_runner is not None:
+            resolved_model_id = str(getattr(model_runner, "model_id", DEFAULT_LOCAL_1B_MODEL_ID))
+        else:
+            try:
+                from backend.rl.hardware_selector import resolve_model_selection
+
+                sel = resolve_model_selection(selection_mode="auto", family_hint="hf_llm", requested_device=device)
+                resolved_model_id = sel.model_id
+            except ImportError:
+                resolved_model_id = (
+                    "Qwen/Qwen2.5-0.5B-Instruct"
+                    if torch.backends.mps.is_available()
+                    else "HuggingFaceTB/SmolLM2-360M-Instruct"
+                )
+
+    if model_runner is None:
+        validate_hf_repo_param_cap(resolved_model_id)
 
     rss_before_mb = get_process_rss_mb()
     rss_peak_mb = rss_before_mb
 
     if progress_cb:
-        progress_cb(5.0, f"Loading local model {model_id}...")
+        progress_cb(5.0, f"Loading local model {resolved_model_id}...")
 
     runner: LocalLLMRunnerProtocol
     if model_runner is not None:
         runner = model_runner
+        validate_param_cap(int(runner.param_count), runner.model_id)
     else:
         runner = HFLocalLLMRunner(
-            model_id=model_id,
+            model_id=resolved_model_id,
             device_pref=device,
             lora_adapter_path=lora_adapter_path,
             auto_load_lora=auto_load_lora or bool(use_control_bridge),
@@ -563,7 +622,11 @@ def run_local_1b_experiment(
     env = get_preset_by_id(preset_id) or get_default_environment()
     engine = PhysicsEngine(robot, env)
     reward_cfg: RewardConfig = _default_reward_for_task("obstacle_avoidance")
-    bridge = StructuredLLMControlBridge(control_mode=robot.control_mode) if use_control_bridge else None
+    bridge = (
+        StructuredLLMControlBridge(control_mode=robot.control_mode, config=control_config)
+        if use_control_bridge
+        else None
+    )
 
     stride = max(1, int(decision_stride))
     n_steps = max(1, int(max_steps))
@@ -776,6 +839,7 @@ def run_local_1b_experiment(
         "model_id": runner.model_id,
         "architecture": runner.architecture,
         "param_count": int(runner.param_count),
+        "within_2b_cap": int(runner.param_count) <= MAX_MODEL_PARAMS,
         "dtype": str(runner.dtype),
         "device": str(runner.device),
         "preset_id": env.id,
@@ -795,6 +859,11 @@ def run_local_1b_experiment(
         "valid_json_rate": round(valid_rate, 4),
         "structured_json_rate": round(structured_rate, 4),
         "use_control_bridge": bool(use_control_bridge),
+        "adapted_control_config": (
+            bridge.config.to_dict()
+            if bridge is not None
+            else (control_config.to_dict() if control_config is not None else None)
+        ),
         "lora_adapter_path": getattr(runner, "lora_adapter_path", None),
         "sim_steps": int(sim_steps),
         "sim_time_s": round(sim_steps * FIXED_CONTROL_DT, 4),
@@ -825,6 +894,7 @@ __all__ = [
     "DEFAULT_LOCAL_1B_MODEL_ID",
     "DEFAULT_LORA_ADAPTER_DIR",
     "HFLocalLLMRunner",
+    "MAX_MODEL_PARAMS",
     "extract_action_from_text",
     "format_telemetry_prompt",
     "get_mps_memory_mb",

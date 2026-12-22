@@ -103,11 +103,50 @@ class ModelManager:
             except OSError:
                 continue
         items.sort(key=lambda x: x["modified_at"], reverse=True)
+        hf_snapshots: List[Dict[str, Any]] = []
+        seen_dirs: set[str] = set()
+        for root in roots:
+            try:
+                for cfg_file in root.rglob("config.json"):
+                    snap_dir = cfg_file.parent.resolve()
+                    skey = str(snap_dir)
+                    if skey in seen_dirs:
+                        continue
+                    try:
+                        rel = snap_dir.relative_to(root)
+                        if len(rel.parts) > 3:
+                            continue
+                    except ValueError:
+                        continue
+                    has_weights = any(
+                        (snap_dir / wname).exists() or list(snap_dir.glob(wglob))
+                        for wname, wglob in (
+                            ("model.safetensors", "*.safetensors"),
+                            ("pytorch_model.bin", "*.bin"),
+                            ("adapter_model.safetensors", "*.safetensors"),
+                        )
+                    )
+                    if not has_weights:
+                        continue
+                    seen_dirs.add(skey)
+                    dir_name = snap_dir.name
+                    repo_guess = dir_name.replace("__", "/") if "__" in dir_name else dir_name
+                    hf_snapshots.append({
+                        "name": dir_name,
+                        "repo_id": repo_guess,
+                        "path": skey,
+                        "source_folder": str(root),
+                        "modified_at": int(snap_dir.stat().st_mtime),
+                    })
+            except OSError:
+                continue
+        hf_snapshots.sort(key=lambda x: x["modified_at"], reverse=True)
         return {
             "models_dir": str(self.default_dir),
             "connected_folders": list(self._connected_folders),
             "models": items,
             "items": items,
+            "hf_snapshots": hf_snapshots,
         }
 
     def resolve_download_file(self, filename: str) -> Path:
@@ -148,6 +187,12 @@ class ModelManager:
         repo_id = repo_id.strip()
         if not repo_id or "/" not in repo_id:
             return {"error": "Invalid Hugging Face repo_id (expected 'org/model')."}
+        try:
+            from backend.rl.model_registry import validate_hf_repo_param_cap
+
+            validate_hf_repo_param_cap(repo_id, allow_network=True)
+        except ValueError as exc:
+            return {"error": str(exc)}
         job_id = uuid.uuid4().hex[:10]
         local_name = repo_id.replace("/", "__")
         target_dir = self.default_dir / local_name

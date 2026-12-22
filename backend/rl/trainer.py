@@ -28,9 +28,18 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from backend.config import MODELS_DIR
+from backend.control.adaptive_control import (
+    AdaptiveControlSettingsManager,
+    clamp_control_config,
+)
+from backend.control.dynamic_controller import ControlEngineeringConfig
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
 from backend.rl.dataset import DatasetPipeline
+from backend.rl.hardware_selector import (
+    ModelSelectionDecision,
+    resolve_model_selection,
+)
 from backend.rl.headless_trainer import RunningMeanStd, normalize_obs_with_stats
 from backend.rl.policies import (
     BaseActorCritic,
@@ -161,15 +170,38 @@ class OnlineRLManager:
         self._obs_rms: Optional[Dict[str, np.ndarray]] = None
         self._obs_rms_tracker: Optional[RunningMeanStd] = None
         self.control_prior_active: bool = False
+        self._loaded_lidar_fov_deg: Optional[float] = None
+        self.active_model_decision: Optional[ModelSelectionDecision] = None
+        self.adaptive_ctrl: AdaptiveControlSettingsManager = AdaptiveControlSettingsManager(
+            robot=engine.robot if engine is not None else None,
+            env=engine.env if engine is not None else None,
+            task=self.config.task,
+            adaptive_enabled=bool(self.config.adaptive_control_enabled),
+        )
+        self._apply_config_control_overrides(self.config)
 
         if engine is not None:
             self.bind_engine(engine)
 
     # --- Engine / Callback Binding ---
 
+    def _apply_config_control_overrides(self, cfg: RLConfig) -> None:
+        if cfg.control_config:
+            merged = {**self.adaptive_ctrl.current_config.to_dict(), **cfg.control_config}
+            self.adaptive_ctrl.current_config = clamp_control_config(
+                ControlEngineeringConfig.from_dict(merged)
+            )
+
     def bind_engine(self, engine: PhysicsEngine) -> None:
         with self._lock:
             self.engine = engine
+            self.adaptive_ctrl.adaptive_enabled = bool(self.config.adaptive_control_enabled)
+            self.adaptive_ctrl.set_context(
+                robot=engine.robot,
+                env=engine.env,
+                task=self.config.task,
+            )
+            self._apply_config_control_overrides(self.config)
             self._rebuild_networks(engine.obs_dim, engine.action_dim)
             self._last_obs = engine.get_obs()
             self._prev_dist_goal = float(engine.get_state_dict().get("dist_goal_m", 10.0))
@@ -181,6 +213,12 @@ class OnlineRLManager:
         if self.engine is None:
             return
         with self._lock:
+            self.adaptive_ctrl.set_context(
+                robot=robot,
+                env=self.engine.env,
+                task=self.config.task,
+            )
+            self._apply_config_control_overrides(self.config)
             self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
             self._last_obs = self.engine.get_obs()
             self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
@@ -189,6 +227,16 @@ class OnlineRLManager:
         if self.engine is None:
             return
         with self._lock:
+            self.adaptive_ctrl.set_context(
+                robot=self.engine.robot,
+                env=env,
+                task=self.config.task,
+                policy=self.policy if bool(self.config.adaptive_control_enabled) else None,
+            )
+            if self.config.control_config:
+                self._apply_config_control_overrides(self.config)
+                if self.policy is not None and bool(self.config.adaptive_control_enabled):
+                    self.adaptive_ctrl._apply_to_policy(self.policy, self.adaptive_ctrl.current_config)
             self._last_obs = self.engine.get_obs()
             self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
 
@@ -212,7 +260,26 @@ class OnlineRLManager:
     def _rebuild_networks(self, obs_dim: int, action_dim: int) -> None:
         self.obs_dim = int(obs_dim)
         self.action_dim = int(action_dim)
-        self.device = select_device(self.config.device)
+
+        decision = resolve_model_selection(
+            rl_config=self.config,
+            requested_device=self.config.device,
+            target_sim_hz=int(self.config.target_sim_hz),
+            robot=self.engine.robot if self.engine is not None else None,
+        )
+        self.active_model_decision = decision
+        if decision.family in ("neural_policy", "decision_model"):
+            effective_pt = decision.model_id
+            if self.config.policy_type != effective_pt:
+                self.config.policy_type = effective_pt  # type: ignore[assignment]
+            dev_req = self.config.device
+            if dev_req == "auto":
+                dev_req = "cpu" if decision.device == "npu" else decision.device
+            self.device = select_device(dev_req)
+        else:
+            effective_pt = self.config.policy_type
+            self.device = select_device(self.config.device)
+
         torch.manual_seed(int(self.config.seed))
 
         from backend.control.dynamic_controller import is_aerial_control_robot
@@ -225,17 +292,28 @@ class OnlineRLManager:
         ctrl_mode = self.engine.robot.control_mode if self.engine is not None else "ctbr"
         lidar_max = float(self.engine.robot.sensors.lidar_max_range_m) if self.engine is not None else 25.0
         lidar_fov = float(self.engine.robot.sensors.lidar_fov_deg) if self.engine is not None else 360.0
+        res_scale = (
+            float(self.config.control_prior_residual_scale)
+            if ("control_prior_residual_scale" in self.config.model_fields_set or not self.config.adaptive_control_enabled)
+            else float(self.adaptive_ctrl.current_config.residual_scale)
+        )
+        ctrl_cfg_arg = (
+            self.adaptive_ctrl.current_config
+            if bool(self.config.adaptive_control_enabled)
+            else None
+        )
 
         self.policy = build_policy(
-            self.config.policy_type,
+            effective_pt,
             self.obs_dim,
             self.action_dim,
             hidden_dims=list(self.config.hidden_dims or [128, 128]),
             use_control_prior=use_cp,
             control_mode=ctrl_mode,
-            residual_scale=float(self.config.control_prior_residual_scale),
+            residual_scale=res_scale,
             lidar_max_range_m=lidar_max,
             lidar_fov_deg=lidar_fov,
+            control_config=ctrl_cfg_arg,
         ).to(self.device)
         self.control_prior_active = use_cp
 
@@ -267,6 +345,7 @@ class OnlineRLManager:
         self.replay = ReplayBuffer(20000)
         self.eval_policy_active = False
         self.loaded_policy_path = None
+        self._loaded_lidar_fov_deg = None
 
     def _clear_ppo_rollout(self) -> None:
         self._ppo_obs.clear()
@@ -280,13 +359,45 @@ class OnlineRLManager:
 
     def update_config(self, new_cfg: RLConfig) -> RLConfig:
         with self._lock:
+            task_changed = str(new_cfg.task) != str(self.config.task)
+            adaptive_changed = bool(new_cfg.adaptive_control_enabled) != bool(self.config.adaptive_control_enabled)
+            selection_changed = (
+                new_cfg.model_selection_mode != self.config.model_selection_mode
+                or new_cfg.selected_model_id != self.config.selected_model_id
+            )
+            keep_existing_auto_pt = (
+                self.policy is not None
+                and new_cfg.model_selection_mode == "auto"
+                and "policy_type" not in new_cfg.model_fields_set
+                and not new_cfg.selected_model_id
+                and self.config.model_selection_mode == "auto"
+                and not self.config.selected_model_id
+            )
+            target_pt = self.config.policy_type if keep_existing_auto_pt else new_cfg.policy_type
             arch_changed = (
-                new_cfg.policy_type != self.config.policy_type
+                target_pt != self.config.policy_type
+                or selection_changed
                 or list(new_cfg.hidden_dims) != list(self.config.hidden_dims)
                 or new_cfg.device != self.config.device
                 or bool(new_cfg.use_control_prior) != bool(self.config.use_control_prior)
             )
             self.config = new_cfg
+            if keep_existing_auto_pt:
+                self.config.policy_type = target_pt
+
+            self.adaptive_ctrl.adaptive_enabled = bool(new_cfg.adaptive_control_enabled)
+            if (task_changed or adaptive_changed) and self.engine is not None:
+                self.adaptive_ctrl.set_context(
+                    robot=self.engine.robot,
+                    env=self.engine.env,
+                    task=new_cfg.task,
+                    policy=(None if arch_changed else (self.policy if bool(new_cfg.adaptive_control_enabled) else None)),
+                )
+            if new_cfg.control_config:
+                self._apply_config_control_overrides(new_cfg)
+                if not arch_changed and self.policy is not None:
+                    self.adaptive_ctrl._apply_to_policy(self.policy, self.adaptive_ctrl.current_config)
+
             if arch_changed and self.engine is not None:
                 self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
             elif self.actor_opt is not None:
@@ -427,6 +538,8 @@ class OnlineRLManager:
         self.policy_loss = float(np.mean(p_losses)) if p_losses else 0.0
         self.value_loss = float(np.mean(v_losses)) if v_losses else 0.0
         self.bc_loss = float(np.mean(bc_losses)) if bc_losses else 0.0
+        if self.config.adaptive_control_enabled:
+            self.adaptive_ctrl.sync_from_policy(self.policy)
         return self.policy_loss, self.value_loss, self.bc_loss
 
     def update_sac(self) -> Tuple[float, float, float]:
@@ -505,6 +618,8 @@ class OnlineRLManager:
         self.policy_loss = float(p_loss.item())
         self.value_loss = float(q_loss.item())
         self.bc_loss = bc_val
+        if self.config.adaptive_control_enabled:
+            self.adaptive_ctrl.sync_from_policy(self.policy)
         return self.policy_loss, self.value_loss, self.bc_loss
 
     def update_td3(self) -> Tuple[float, float, float]:
@@ -562,6 +677,8 @@ class OnlineRLManager:
                 for tp, p in zip(self.target_policy.parameters(), self.policy.parameters()):
                     tp.data.mul_(0.995).add_(0.005 * p.data)
             self.policy_loss = float(p_loss.item())
+            if self.config.adaptive_control_enabled:
+                self.adaptive_ctrl.sync_from_policy(self.policy)
 
         self.value_loss = float(q_loss.item())
         self.bc_loss = bc_val
@@ -583,6 +700,8 @@ class OnlineRLManager:
         self.policy_loss = val
         self.value_loss = 0.0
         self.bc_loss = val
+        if self.config.adaptive_control_enabled:
+            self.adaptive_ctrl.sync_from_policy(self.policy)
         return self.policy_loss, self.value_loss, self.bc_loss
 
     # --- Single Sim/Train Step ---
@@ -622,6 +741,17 @@ class OnlineRLManager:
                         val_est = float(v.item())
                 control_source = "human_override"
                 self.human_bc.push(obs, act_np)
+                if self.config.adaptive_control_enabled:
+                    pre_state = self.engine.get_state_dict()
+                    self.adaptive_ctrl.apply_user_override_nudge(
+                        throttle=manual_dict["throttle"],
+                        pitch=manual_dict["pitch"],
+                        roll=manual_dict["roll"],
+                        yaw=manual_dict["yaw"],
+                        state_dict=pre_state,
+                        dt=FIXED_CONTROL_DT,
+                        policy=self.policy,
+                    )
             else:
                 manual_dict = None
                 eval_preview = (not train_enabled) and (self.mode == "preview") and self.eval_policy_active
@@ -649,7 +779,8 @@ class OnlineRLManager:
             )
             self._prev_dist_goal = float(state_dict.get("dist_goal_m", 0.0))
             crashed = bool(state_dict.get("crashed", False))
-            done = crashed or (self.episode_step + 1 >= int(self.config.max_episode_steps))
+            timeout = bool(train_enabled and (self.episode_step + 1 >= int(self.config.max_episode_steps)))
+            done = crashed or timeout
 
             self.step_count += 1
             self.episode_step += 1
@@ -709,6 +840,16 @@ class OnlineRLManager:
             self._last_obs = next_obs
             is_training = self.mode == "training"
             show_reward = train_enabled or manual_active or (self.mode == "preview" and self.eval_policy_active)
+            if timeout and not crashed:
+                self.engine._last_events.append(
+                    {
+                        "kind": "episode_timeout",
+                        "reason": "max_episode_steps",
+                        "episode": int(self.episode),
+                        "episode_step": int(self.episode_step),
+                        "max_episode_steps": int(self.config.max_episode_steps),
+                    }
+                )
             frame = self.engine.get_frame(
                 mode=self.mode,
                 control_source=control_source,
@@ -792,9 +933,47 @@ class OnlineRLManager:
                 self.policy.set_obs_normalization(obs_rms["mean"], obs_rms["std"])
             self.loaded_policy_path = str(Path(artifact_path).expanduser().resolve())
             self.eval_policy_active = True
+            self.config.use_control_prior = bool(self.control_prior_active)
             pt = str(manifest.get("policy_type") or manifest.get("architecture") or "").lower()
-            if pt in ("edge_mlp", "edge_gru", "lidar_cnn", "hf_backbone_adapter"):
+            if pt in (
+                "edge_mlp",
+                "edge_gru",
+                "lidar_cnn",
+                "hf_backbone_adapter",
+                "decision_transformer",
+                "tcn_decision",
+            ):
                 self.config.policy_type = pt  # type: ignore[assignment]
+                self.config.model_selection_mode = "explicit"
+                self.config.selected_model_id = pt
+            inferred_h = list(getattr(self.policy, "hidden_dims", []) or [])
+            if not inferred_h and isinstance(manifest.get("hidden_dims"), list) and manifest["hidden_dims"]:
+                inferred_h = [int(x) for x in manifest["hidden_dims"]]
+            if not inferred_h:
+                try:
+                    from backend.rl.policies import _infer_arch_from_state_dict
+
+                    _, _, _, arch_h = _infer_arch_from_state_dict(
+                        self.policy.state_dict(), obs_dim_hint=self.policy.obs_dim
+                    )
+                    inferred_h = [int(x) for x in arch_h]
+                except Exception:
+                    pass
+            if inferred_h:
+                self.config.hidden_dims = [int(x) for x in inferred_h]
+            raw_fov = manifest.get("lidar_fov_deg")
+            if raw_fov is None:
+                raw_fov = getattr(self.policy, "lidar_fov_deg", None)
+            self._loaded_lidar_fov_deg = float(raw_fov) if raw_fov is not None else None
+            raw_ctrl = manifest.get("control_config")
+            if isinstance(raw_ctrl, dict) and raw_ctrl:
+                self.adaptive_ctrl.current_config = clamp_control_config(
+                    ControlEngineeringConfig.from_dict(raw_ctrl)
+                )
+                if self.control_prior_active and self.config.adaptive_control_enabled:
+                    self.adaptive_ctrl._apply_to_policy(self.policy, self.adaptive_ctrl.current_config)
+            elif self.control_prior_active and hasattr(self.policy, "to_control_config"):
+                self.adaptive_ctrl.current_config = clamp_control_config(self.policy.to_control_config())
             self._clear_ppo_rollout()
         return {
             "ok": True,
@@ -848,6 +1027,15 @@ class OnlineRLManager:
             return ""
         ckpt_name = f"checkpoint_{self.config.algorithm}_{tag}_{int(time.time())}.pt"
         ckpt_path = MODELS_DIR / ckpt_name
+        fov_deg = (
+            float(self._loaded_lidar_fov_deg)
+            if (self.eval_policy_active and self._loaded_lidar_fov_deg is not None)
+            else (
+                float(self.engine.robot.sensors.lidar_fov_deg)
+                if self.engine is not None
+                else float(getattr(self.policy, "lidar_fov_deg", 360.0))
+            )
+        )
         ckpt_payload: Dict[str, Any] = {
             "algorithm": self.config.algorithm,
             "policy_type": self.config.policy_type,
@@ -856,6 +1044,8 @@ class OnlineRLManager:
             "hidden_dims": list(self.config.hidden_dims or [128, 128]),
             "use_control_prior": bool(hasattr(self.policy, "control_prior")),
             "control_mode": str(getattr(self.policy, "control_mode", "ctbr")),
+            "control_config": self.adaptive_ctrl.current_config.to_dict(),
+            "lidar_fov_deg": fov_deg,
             "step": self.step_count,
             "episode": self.episode,
             "policy_state_dict": self.policy.state_dict(),
@@ -891,6 +1081,15 @@ class OnlineRLManager:
         assert self.policy is not None
         target_dev = self.engine.robot.edge_target.device_name if self.engine is not None else "Jetson Orin Nano"
         prefix = f"{self.engine.robot.id if self.engine else 'dronelab'}_{self.config.policy_type}"
+        fov_deg = (
+            float(self._loaded_lidar_fov_deg)
+            if (self.eval_policy_active and self._loaded_lidar_fov_deg is not None)
+            else (
+                float(self.engine.robot.sensors.lidar_fov_deg)
+                if self.engine is not None
+                else float(getattr(self.policy, "lidar_fov_deg", 360.0))
+            )
+        )
         return export_edge_model(
             self.policy,
             obs_dim=self.obs_dim,
@@ -902,7 +1101,86 @@ class OnlineRLManager:
             obs_std=self._obs_rms["std"] if self._obs_rms is not None else None,
             policy_type=self.config.policy_type,
             hidden_dims=list(self.config.hidden_dims or [128, 128]),
+            control_config=self.adaptive_ctrl.current_config,
+            lidar_fov_deg=fov_deg,
         )
+
+    # --- Adaptive Control & Model Selection Helpers (for API Router) ---
+
+    def get_control_status_snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            snap = self.adaptive_ctrl.to_status_dict()
+            snap["control_prior_active"] = bool(self.control_prior_active)
+            snap["use_control_prior"] = bool(self.config.use_control_prior)
+            snap["control_mode"] = self.engine.robot.control_mode if self.engine is not None else "ctbr"
+            return snap
+
+    def apply_control_override_nudge(
+        self,
+        *,
+        throttle: float = 0.0,
+        pitch: float = 0.0,
+        roll: float = 0.0,
+        yaw: float = 0.0,
+        reset_to_context: bool = False,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            if reset_to_context:
+                self.adaptive_ctrl.reset_to_context(policy=self.policy)
+                return {"ok": True, "delta": {}, **self.get_control_status_snapshot()}
+            sd = self.engine.get_state_dict() if self.engine is not None else None
+            delta = self.adaptive_ctrl.apply_user_override_nudge(
+                throttle=throttle,
+                pitch=pitch,
+                roll=roll,
+                yaw=yaw,
+                state_dict=sd,
+                dt=None,
+                policy=self.policy,
+            )
+            return {"ok": True, "delta": delta, **self.get_control_status_snapshot()}
+
+    def reset_control_to_context(self) -> Dict[str, Any]:
+        with self._lock:
+            self.adaptive_ctrl.reset_to_context(policy=self.policy)
+            return {"ok": True, **self.get_control_status_snapshot()}
+
+    def apply_model_selection(
+        self,
+        *,
+        selection_mode: str = "auto",
+        model_id: Optional[str] = None,
+        model_family: Optional[str] = None,
+        device: str = "auto",
+        activate: bool = True,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            decision = resolve_model_selection(
+                selection_mode=selection_mode,  # type: ignore[arg-type]
+                model_id=model_id,
+                family_hint=model_family,  # type: ignore[arg-type]
+                requested_device=device,
+                target_sim_hz=int(self.config.target_sim_hz),
+                robot=self.engine.robot if self.engine is not None else None,
+                force_auto=(selection_mode == "auto" and not model_id),
+            )
+            self.active_model_decision = decision
+            if activate:
+                self.config.model_selection_mode = decision.selection_mode
+                self.config.selected_model_id = decision.model_id if decision.selection_mode == "explicit" else None
+                if device and device.lower() != "auto":
+                    self.config.device = device
+                if decision.family in ("neural_policy", "decision_model"):
+                    self.config.policy_type = decision.model_id  # type: ignore[assignment]
+                    if self.engine is not None:
+                        self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+            return {
+                "ok": True,
+                "selection_mode": decision.selection_mode,
+                "decision": decision.to_dict(),
+                "hardware": decision.hardware.to_dict(),
+                "rl_status": self.get_status(),
+            }
 
     def get_status(self) -> Dict[str, Any]:
         profile = (
@@ -939,6 +1217,9 @@ class OnlineRLManager:
             "loaded_policy_path": self.loaded_policy_path,
             "has_obs_rms": self._obs_rms is not None,
             "use_control_prior": bool(self.control_prior_active),
+            "model_selection_mode": self.config.model_selection_mode,
+            "selected_model_id": self.config.selected_model_id,
+            "adaptive_control_enabled": bool(self.config.adaptive_control_enabled),
             "edge_profile": profile,
         }
 

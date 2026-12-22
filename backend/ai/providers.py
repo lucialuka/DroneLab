@@ -177,10 +177,13 @@ class AIProviderStore:
 
     def resolve_api_key(self, provider: str) -> Tuple[str, str]:
         """Return (raw_key, source) server-side ONLY. source is 'byok', 'env', or 'none'."""
+        from backend.config import is_public_mode
+
         p = provider.lower()
-        entry = self.get_provider_entry(p)
-        if entry["api_key"]:
-            return entry["api_key"], "byok"
+        if not is_public_mode():
+            entry = self.get_provider_entry(p)
+            if entry["api_key"]:
+                return entry["api_key"], "byok"
         env_key = get_env_api_key(p)
         if env_key:
             return env_key, "env"
@@ -318,6 +321,9 @@ class AIProviderStore:
 
     def get_public_status(self, oauth_status: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Return safe status payload containing ONLY booleans and masked hints."""
+        from backend.config import is_public_mode
+
+        public = is_public_mode()
         env_status = get_env_key_status()
         providers_out: Dict[str, Dict[str, Any]] = {}
         for p, defaults in BYOK_DEFAULTS.items():
@@ -328,23 +334,27 @@ class AIProviderStore:
                 # Local Ollama may not need a key
                 configured = bool(self._state.get("providers", {}).get("ollama", {}).get("base_url"))
             providers_out[p] = {
-                "configured": configured,
-                "masked": mask_secret(raw_key) if raw_key else "",
+                "configured": configured if not public else bool(get_env_api_key(p)),
+                "masked": "" if public else (mask_secret(raw_key) if raw_key else ""),
                 "model": entry["model"],
-                "base_url": entry["base_url"],
-                "source": src if src != "none" else env_status.get(p, {}).get("source", "none"),
+                "base_url": defaults["base_url"] if public else entry["base_url"],
+                "source": ("env" if get_env_api_key(p) else "none") if public else (src if src != "none" else env_status.get(p, {}).get("source", "none")),
                 "label": defaults["label"],
             }
 
+        mode = "triad" if public else self.get_mode()
         return {
-            "mode": self.get_mode(),
-            "active_provider": self.get_active_provider(),
-            "active_model": self.get_active_model() or (
-                DEFAULT_NVIDIA_MODEL if self.get_mode() == "triad" else providers_out.get(self.get_active_provider(), {}).get("model")
+            "mode": mode,
+            "public_mode": public,
+            "active_provider": "triad" if public else self.get_active_provider(),
+            "active_model": (
+                DEFAULT_NVIDIA_MODEL
+                if mode == "triad"
+                else (self.get_active_model() or providers_out.get(self.get_active_provider(), {}).get("model"))
             ),
             "triad": self.build_triad_routes(),
             "providers": providers_out,
-            "oauth": oauth_status or {},
+            "oauth": {} if public else (oauth_status or {}),
             "fallback_available": True,
         }
 
@@ -380,8 +390,13 @@ async def chat_completion(
     entry = store.get_provider_entry(p)
     defaults = BYOK_DEFAULTS.get(p, BYOK_DEFAULTS["custom"])
 
+    from backend.config import is_public_mode
+
     eff_model = (model or entry["model"] or defaults["model"]).strip()
-    eff_base = (base_url or entry["base_url"] or defaults["base_url"]).strip().rstrip("/")
+    if is_public_mode() and p in ("nvidia", "openrouter"):
+        eff_base = defaults["base_url"].rstrip("/")
+    else:
+        eff_base = (base_url or entry["base_url"] or defaults["base_url"]).strip().rstrip("/")
     protocol = defaults["protocol"]
 
     if oauth_bearer:

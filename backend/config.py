@@ -50,7 +50,40 @@ for _d in (
 
 # Server settings
 BACKEND_HOST = os.getenv("BACKEND_HOST", "127.0.0.1")
-BACKEND_PORT = int(os.getenv("BACKEND_PORT", "8420"))
+BACKEND_PORT = int(os.getenv("PORT") or os.getenv("BACKEND_PORT") or "8420")
+
+# Public hosted mode (e.g. api.dronelab.lucaf.me serving https://dronelab.lucaf.me)
+# Locks down admin/key-mutating/SSH/filesystem endpoints and adds AI rate limiting.
+PUBLIC_MODE = os.getenv("DRONELAB_PUBLIC_MODE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+_DEFAULT_PUBLIC_CORS_ORIGINS = [
+    "https://dronelab.lucaf.me",
+    "https://lucialuka.github.io",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+]
+
+
+def get_cors_origins() -> list[str]:
+    """Return allowed CORS origins; restricted in PUBLIC_MODE unless overridden."""
+    raw = (os.getenv("CORS_ORIGINS") or "").strip()
+    if raw:
+        items = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+        if items:
+            return items
+    return list(_DEFAULT_PUBLIC_CORS_ORIGINS) if is_public_mode() else ["*"]
+
+
+def is_public_mode() -> bool:
+    """Dynamically evaluate DRONELAB_PUBLIC_MODE so tests can toggle it safely."""
+    return os.getenv("DRONELAB_PUBLIC_MODE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+# AI public-mode guardrails (per client IP)
+AI_RATE_LIMIT_PER_MIN = max(1, int(os.getenv("AI_RATE_LIMIT_PER_MIN", "12")))
+AI_RATE_LIMIT_PER_DAY = max(1, int(os.getenv("AI_RATE_LIMIT_PER_DAY", "120")))
+AI_TEST_RATE_LIMIT_PER_MIN = max(1, int(os.getenv("AI_TEST_RATE_LIMIT_PER_MIN", "6")))
+AI_MAX_PROMPT_CHARS = max(256, int(os.getenv("AI_MAX_PROMPT_CHARS", "6000")))
 
 # Default AI Triad models (free collaborative triad)
 DEFAULT_NVIDIA_MODEL = os.getenv(
@@ -107,13 +140,14 @@ def mask_secret(value: str | None) -> str:
 
 def get_env_key_status() -> Dict[str, Dict[str, object]]:
     """Return boolean/masked status of env API keys without exposing raw secrets."""
+    public = is_public_mode()
     status: Dict[str, Dict[str, object]] = {}
     for provider, env_name in _KEY_ENV_MAP.items():
         val = (os.getenv(env_name) or "").strip()
         status[provider] = {
             "env_var": env_name,
             "configured": bool(val),
-            "masked": mask_secret(val) if val else "",
+            "masked": "" if public else (mask_secret(val) if val else ""),
             "source": "env" if val else "none",
         }
     return status

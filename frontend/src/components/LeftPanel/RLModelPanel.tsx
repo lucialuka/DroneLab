@@ -20,11 +20,15 @@ import { DEFAULT_DOMAIN_RANDOMIZATION, useDroneLabStore } from '@/store/useDrone
 import type {
   DatasetFormat,
   DomainRandomizationConfig,
+  HardwareCapabilities,
   HFDownloadJob,
   HFModelItem,
   JobStatusResponse,
   Local1BExperimentReport,
   LocalModelItem,
+  ModelCatalogEntry,
+  ModelSelectionMode,
+  MultiModelEvalReport,
   PolicyEvalResponse,
   PolicyType,
   PrecisionType,
@@ -45,6 +49,8 @@ const POLICY_OPTIONS = [
   { value: 'edge_gru', label: 'Edge GRU (Recurrent Memory)' },
   { value: 'lidar_cnn', label: '1D LiDAR CNN + MLP' },
   { value: 'hf_backbone_adapter', label: 'HF Backbone Adapter' },
+  { value: 'decision_transformer', label: 'Decision Transformer (Sequence)' },
+  { value: 'tcn_decision', label: 'TCN Decision Net (Multi-Scale)' },
 ]
 
 const FORMAT_OPTIONS = [
@@ -69,11 +75,163 @@ const TASK_OPTIONS: { value: RLTaskType; label: string }[] = [
 ]
 
 const MODEL_1B_PRESETS = [
-  'Qwen/Qwen2.5-1.5B-Instruct',
-  'Qwen/Qwen3-1.7B',
-  'HuggingFaceTB/SmolLM2-1.7B-Instruct',
-  'Qwen/Qwen3-0.6B',
+  { id: 'auto', label: 'Auto (Hardware Default)' },
+  { id: 'Qwen/Qwen2.5-0.5B-Instruct', label: 'Qwen2.5-0.5B (<1B)' },
+  { id: 'HuggingFaceTB/SmolLM2-360M-Instruct', label: 'SmolLM2-360M (<1B)' },
+  { id: 'Qwen/Qwen3-0.6B', label: 'Qwen3-0.6B (<1B)' },
+  { id: 'Qwen/Qwen2.5-1.5B-Instruct', label: 'Qwen2.5-1.5B' },
+  { id: 'Qwen/Qwen3-1.7B', label: 'Qwen3-1.7B' },
 ]
+
+const FALLBACK_CATALOG_MODELS: ModelCatalogEntry[] = [
+  {
+    model_id: 'HuggingFaceTB/SmolLM2-360M-Instruct',
+    display_name: 'SmolLM2 360M Instruct',
+    family: 'hf_llm',
+    architecture: 'llama',
+    param_count: 361_821_120,
+    within_2b_cap: true,
+    min_ram_gb: 2.5,
+    preferred_devices: ['mps', 'cuda', 'cpu'],
+    requires_hf_download: true,
+    description: 'Compact <1B HF instruction model',
+  },
+  {
+    model_id: 'Qwen/Qwen2.5-0.5B-Instruct',
+    display_name: 'Qwen2.5 0.5B Instruct',
+    family: 'hf_llm',
+    architecture: 'qwen2',
+    param_count: 494_032_768,
+    within_2b_cap: true,
+    min_ram_gb: 3.0,
+    preferred_devices: ['mps', 'cuda', 'cpu'],
+    requires_hf_download: true,
+    description: 'Fast <1B Qwen chat & JSON control bridge model',
+  },
+  {
+    model_id: 'Qwen/Qwen3-0.6B',
+    display_name: 'Qwen3 0.6B',
+    family: 'hf_llm',
+    architecture: 'qwen3',
+    param_count: 751_632_384,
+    within_2b_cap: true,
+    min_ram_gb: 3.5,
+    preferred_devices: ['mps', 'cuda', 'cpu'],
+    requires_hf_download: true,
+    description: 'Compact Qwen3 <1B model',
+  },
+  {
+    model_id: 'Qwen/Qwen2.5-1.5B-Instruct',
+    display_name: 'Qwen2.5 1.5B Instruct',
+    family: 'hf_llm',
+    architecture: 'qwen2',
+    param_count: 1_543_714_304,
+    within_2b_cap: true,
+    min_ram_gb: 6.0,
+    preferred_devices: ['mps', 'cuda'],
+    requires_hf_download: false,
+    description: '1.5B local HF model (LoRA compatible)',
+  },
+  {
+    model_id: 'edge_mlp',
+    display_name: 'Edge MLP Policy',
+    family: 'neural_policy',
+    architecture: 'edge_mlp',
+    param_count: 35_000,
+    within_2b_cap: true,
+    min_ram_gb: 0.2,
+    preferred_devices: ['cpu', 'npu', 'mps', 'cuda'],
+    requires_hf_download: false,
+    description: 'Ultra-low-latency feedforward policy',
+  },
+  {
+    model_id: 'edge_gru',
+    display_name: 'Edge GRU Policy',
+    family: 'neural_policy',
+    architecture: 'edge_gru',
+    param_count: 110_000,
+    within_2b_cap: true,
+    min_ram_gb: 0.3,
+    preferred_devices: ['cpu', 'mps', 'cuda'],
+    requires_hf_download: false,
+    description: 'Recurrent GRU policy for partial observability',
+  },
+  {
+    model_id: 'lidar_cnn',
+    display_name: '1D LiDAR CNN Policy',
+    family: 'neural_policy',
+    architecture: 'lidar_cnn',
+    param_count: 68_000,
+    within_2b_cap: true,
+    min_ram_gb: 0.3,
+    preferred_devices: ['cpu', 'mps', 'cuda'],
+    requires_hf_download: false,
+    description: '1D Conv LiDAR spatial encoder',
+  },
+  {
+    model_id: 'hf_backbone_adapter',
+    display_name: 'HF Backbone Adapter',
+    family: 'neural_policy',
+    architecture: 'hf_backbone_adapter',
+    param_count: 120_000,
+    within_2b_cap: true,
+    min_ram_gb: 0.3,
+    preferred_devices: ['cpu', 'mps', 'cuda'],
+    requires_hf_download: false,
+    description: 'Residual LayerNorm/SiLU adapter network',
+  },
+  {
+    model_id: 'decision_transformer',
+    display_name: 'Decision Transformer',
+    family: 'decision_model',
+    architecture: 'decision_transformer',
+    param_count: 185_000,
+    within_2b_cap: true,
+    min_ram_gb: 0.5,
+    preferred_devices: ['mps', 'cuda', 'cpu'],
+    requires_hf_download: false,
+    description: 'Causal sequence Transformer decision model',
+  },
+  {
+    model_id: 'tcn_decision',
+    display_name: 'TCN Decision Net',
+    family: 'decision_model',
+    architecture: 'tcn_decision',
+    param_count: 140_000,
+    within_2b_cap: true,
+    min_ram_gb: 0.4,
+    preferred_devices: ['cpu', 'mps', 'cuda'],
+    requires_hf_download: false,
+    description: 'Multi-scale dilated TCN + GLU decision model',
+  },
+]
+
+const ADAPTIVE_GAIN_FIELDS: { key: string; label: string; digits?: number }[] = [
+  { key: 'kp_pos', label: 'kp_pos', digits: 2 },
+  { key: 'kp_vel', label: 'kp_vel', digits: 2 },
+  { key: 'kp_att', label: 'kp_att', digits: 2 },
+  { key: 'k_wind', label: 'k_wind', digits: 2 },
+  { key: 'max_speed_mps', label: 'max_spd', digits: 2 },
+  { key: 'max_tilt_rad', label: 'max_tilt', digits: 2 },
+  { key: 'cbf_safety_dist_m', label: 'cbf_dist', digits: 2 },
+  { key: 'agl_floor_gain', label: 'agl_gain', digits: 2 },
+  { key: 'residual_scale', label: 'res_scale', digits: 2 },
+]
+
+function formatHardwarePill(hw: HardwareCapabilities | undefined | null): string {
+  if (!hw) return 'Detecting hardware...'
+  const cpuLabel = hw.cpu_brand?.trim() || hw.machine || 'Host'
+  const devLabel = String(hw.effective_device || hw.gpu_backend || 'cpu').toUpperCase()
+  const ramLabel = `${Math.round(hw.total_ram_gb)} GB`
+  const npuTag = hw.npu_available
+    ? hw.npu_backend === 'apple_ane'
+      ? ' · ANE'
+      : hw.npu_backend
+        ? ` · ${hw.npu_backend.toUpperCase()}`
+        : ' · NPU'
+    : ''
+  return `${cpuLabel} · ${devLabel} · ${ramLabel}${npuTag}`
+}
 
 function formatParams(n: number | undefined): string {
   if (!n || !Number.isFinite(n)) return '—'
@@ -94,6 +252,14 @@ export function RLModelPanel() {
   const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
   const refreshDatasetSummary = useDroneLabStore((s) => s.refreshDatasetSummary)
   const checkDatasetIntegrity = useDroneLabStore((s) => s.checkDatasetIntegrity)
+  const controlStatus = useDroneLabStore((s) => s.controlStatus)
+  const setControlStatus = useDroneLabStore((s) => s.setControlStatus)
+  const refreshControlStatus = useDroneLabStore((s) => s.refreshControlStatus)
+  const modelCatalog = useDroneLabStore((s) => s.modelCatalog)
+  const refreshModelCatalog = useDroneLabStore((s) => s.refreshModelCatalog)
+  const selectModelInStore = useDroneLabStore((s) => s.selectModel)
+  const robot = useDroneLabStore((s) => s.robot)
+  const env = useDroneLabStore((s) => s.env)
 
   const [subTab, setSubTab] = useState<'rl' | 'parallel' | 'models' | 'reward' | 'ssh'>('rl')
   const [saving, setSaving] = useState(false)
@@ -113,12 +279,27 @@ export function RLModelPanel() {
   const [trainResult, setTrainResult] = useState<Record<string, unknown> | null>(null)
   const [collectResult, setCollectResult] = useState<Record<string, unknown> | null>(null)
   const [exp1BResult, setExp1BResult] = useState<Local1BExperimentReport | null>(null)
-  const [exp1BModelId, setExp1BModelId] = useState('Qwen/Qwen2.5-1.5B-Instruct')
+  const [exp1BModelId, setExp1BModelId] = useState('auto')
   const [exp1BPresetId, setExp1BPresetId] = useState('urban_corridor')
   const [exp1BMaxSteps, setExp1BMaxSteps] = useState(120)
   const [exp1BStride, setExp1BStride] = useState(10)
   const [exp1BBcDistill, setExp1BBcDistill] = useState(true)
   const [exp1BUseBridge, setExp1BUseBridge] = useState(true)
+
+  // Model Selection & Adaptive Control UI state
+  const [selMode, setSelMode] = useState<ModelSelectionMode>(
+    rlConfig.model_selection_mode ?? 'auto',
+  )
+  const [selectedCatalogId, setSelectedCatalogId] = useState<string>(
+    rlConfig.selected_model_id ?? 'decision_transformer',
+  )
+  const [modelSelectBusy, setModelSelectBusy] = useState(false)
+  const [ctrlBusy, setCtrlBusy] = useState(false)
+
+  // Multi-Model Eval Suite state
+  const [suitePresetId, setSuitePresetId] = useState('urban_corridor')
+  const [suiteMaxSteps, setSuiteMaxSteps] = useState(90)
+  const [evalSuiteReport, setEvalSuiteReport] = useState<MultiModelEvalReport | null>(null)
 
   // Local models
   const [modelsDir, setModelsDir] = useState('~/DroneLab_Workspace/models')
@@ -164,11 +345,45 @@ export function RLModelPanel() {
     }
   }
 
+  const loadEvalReports = async () => {
+    try {
+      const res = await api.getEvalReports()
+      const mmReport = res.multi_model_eval ?? res.latest_multi_model
+      if (mmReport) {
+        setEvalSuiteReport(mmReport)
+      }
+    } catch {
+      // backend might be warming up
+    }
+  }
+
   useEffect(() => {
     if (subTab === 'models' || subTab === 'parallel' || subTab === 'rl') loadLocalModels()
+    if (subTab === 'rl') {
+      refreshModelCatalog().catch(() => {})
+      refreshControlStatus().catch(() => {})
+    }
+    if (subTab === 'parallel') {
+      loadEvalReports()
+    }
   }, [subTab])
 
-  // Poll active headless train / parallel collect / 1B experiment job
+  useEffect(() => {
+    if (rlConfig.model_selection_mode) {
+      setSelMode(rlConfig.model_selection_mode)
+    }
+    if (rlConfig.selected_model_id) {
+      setSelectedCatalogId(rlConfig.selected_model_id)
+    } else if (modelCatalog?.current_selection?.model_id) {
+      setSelectedCatalogId(modelCatalog.current_selection.model_id)
+    }
+  }, [
+    rlConfig.model_selection_mode,
+    rlConfig.selected_model_id,
+    modelCatalog?.current_selection?.model_id,
+  ])
+
+  // Poll active headless train / parallel collect / 1B experiment / eval suite job
   useEffect(() => {
     if (
       !activeRLJob ||
@@ -184,13 +399,14 @@ export function RLModelPanel() {
         setActiveRLJob(next)
         if (next.status === 'completed') {
           const res = (next.result ?? {}) as Record<string, unknown>
-          if (next.kind === 'headless_train') {
+          if (next.kind === 'headless_train' || next.kind === 'train_headless') {
             setTrainResult(res)
             const ckpt = typeof res.checkpoint_path === 'string' ? res.checkpoint_path : ''
             if (ckpt) setArtifactPath(ckpt)
             setNotice({ kind: 'success', text: 'Headless parallel RL training completed' })
             loadLocalModels()
-          } else if (next.kind === 'parallel_collect') {
+            refreshControlStatus().catch(() => {})
+          } else if (next.kind === 'parallel_collect' || next.kind === 'collect_parallel') {
             setCollectResult(res)
             refreshDatasetSummary()
             checkDatasetIntegrity().catch(() => {})
@@ -204,6 +420,13 @@ export function RLModelPanel() {
             setNotice({
               kind: 'success',
               text: `Local ~1B experiment completed · ${String(res.model_id ?? exp1BModelId)}`,
+            })
+          } else if (next.kind === 'evaluate_suite') {
+            setEvalSuiteReport(res as unknown as MultiModelEvalReport)
+            loadEvalReports()
+            setNotice({
+              kind: 'success',
+              text: `Multi-model evaluation suite completed · ${Array.isArray(res.models) ? res.models.length : 0} models`,
             })
           } else {
             setNotice({ kind: 'success', text: 'Background RL job completed' })
@@ -219,7 +442,7 @@ export function RLModelPanel() {
       }
     }, 650)
     return () => window.clearInterval(timer)
-  }, [activeRLJob, setActiveRLJob, refreshDatasetSummary, checkDatasetIntegrity, exp1BModelId])
+  }, [activeRLJob, setActiveRLJob, refreshDatasetSummary, checkDatasetIntegrity, exp1BModelId, refreshControlStatus])
 
   useEffect(() => {
     if (!dlJob || dlJob.status === 'completed' || dlJob.status === 'failed' || dlJob.status === 'done') {
@@ -381,9 +604,14 @@ export function RLModelPanel() {
 
   const handleStartLocal1B = async () => {
     setNotice(null)
+    const rawModel = exp1BModelId.trim()
+    const isAuto = !rawModel || rawModel.toLowerCase() === 'auto'
+    const mode: ModelSelectionMode = isAuto ? 'auto' : 'explicit'
+    const modelIdPayload = isAuto ? null : rawModel
     try {
       const { job_id, status } = await api.startLocal1BExperiment({
-        model_id: exp1BModelId.trim() || 'Qwen/Qwen2.5-1.5B-Instruct',
+        model_id: modelIdPayload,
+        selection_mode: mode,
         preset_id: exp1BPresetId.trim() || 'urban_corridor',
         max_steps: exp1BMaxSteps,
         decision_stride: exp1BStride,
@@ -396,13 +624,102 @@ export function RLModelPanel() {
         kind: 'local_1b_experiment',
         status: (status as JobStatusResponse['status']) || 'queued',
         progress_pct: 0,
-        message: `Running ${exp1BModelId} closed-loop sim...`,
+        message: isAuto
+          ? 'Running hardware-aware default HF model closed-loop sim...'
+          : `Running ${rawModel} closed-loop sim...`,
       })
-      setNotice({ kind: 'success', text: `Local ~1B experiment started · ${exp1BModelId}` })
+      setNotice({
+        kind: 'success',
+        text: isAuto
+          ? 'Local <1B–2B experiment started · Auto (Hardware Default)'
+          : `Local <1B–2B experiment started · ${rawModel}`,
+      })
     } catch (err) {
       setNotice({
         kind: 'error',
         text: `Local ~1B launch failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    }
+  }
+
+  const catalogModels = modelCatalog?.models?.length ? modelCatalog.models : FALLBACK_CATALOG_MODELS
+  const hfCatalogModels = catalogModels.filter((m) => m.family === 'hf_llm')
+  const neuralCatalogModels = catalogModels.filter((m) => m.family === 'neural_policy')
+  const decisionCatalogModels = catalogModels.filter((m) => m.family === 'decision_model')
+  const activeCatalogEntry = catalogModels.find((m) => m.model_id === selectedCatalogId)
+
+  const handleApplyModelSelection = async (overrideMode?: ModelSelectionMode) => {
+    const mode = overrideMode ?? selMode
+    setModelSelectBusy(true)
+    setNotice(null)
+    try {
+      const entry = catalogModels.find((m) => m.model_id === selectedCatalogId)
+      const res = await selectModelInStore({
+        selection_mode: mode,
+        model_id: mode === 'explicit' ? selectedCatalogId : null,
+        model_family: mode === 'explicit' ? (entry?.family ?? null) : null,
+        device: 'auto',
+        activate: true,
+      })
+      setSelMode(res.selection_mode)
+      setSelectedCatalogId(res.decision.model_id)
+      setNotice({
+        kind: 'success',
+        text: `Model active (${res.selection_mode}): ${res.decision.model_id} · ${res.decision.device.toUpperCase()} (${res.decision.reason})`,
+      })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `Model selection failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setModelSelectBusy(false)
+    }
+  }
+
+  const handleResetControlContext = async () => {
+    setCtrlBusy(true)
+    setNotice(null)
+    try {
+      const res = await api.nudgeControlSettings({ reset_to_context: true })
+      setControlStatus(res)
+      setNotice({ kind: 'success', text: 'Adaptive control settings reset to context baseline' })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `Control reset failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setCtrlBusy(false)
+    }
+  }
+
+  const handleStartMultiModelEval = async () => {
+    setNotice(null)
+    try {
+      const { job_id, status } = await api.startMultiModelEval({
+        include_hardware_default: true,
+        preset_id: suitePresetId.trim() || 'urban_corridor',
+        max_steps: suiteMaxSteps,
+        decision_stride: 15,
+        seed: rlConfig.seed ?? 42,
+        save_to_workspace: true,
+      })
+      setActiveRLJob({
+        job_id,
+        kind: 'evaluate_suite',
+        status: (status as JobStatusResponse['status']) || 'queued',
+        progress_pct: 0,
+        message: 'Queued multi-architecture evaluation suite...',
+      })
+      setNotice({
+        kind: 'success',
+        text: `Multi-model eval suite started on ${suitePresetId.trim() || 'urban_corridor'}`,
+      })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `Multi-model eval launch failed: ${err instanceof Error ? err.message : String(err)}`,
       })
     }
   }
@@ -633,7 +950,17 @@ export function RLModelPanel() {
             className="w-full"
             value={rlConfig.policy_type}
             onValueChange={(val) => {
-              if (val) setRLConfig({ ...rlConfig, policy_type: val as PolicyType })
+              if (val) {
+                const pt = val as PolicyType
+                setSelMode('explicit')
+                setSelectedCatalogId(pt)
+                setRLConfig({
+                  ...rlConfig,
+                  policy_type: pt,
+                  model_selection_mode: 'explicit',
+                  selected_model_id: pt,
+                })
+              }
             }}
             options={POLICY_OPTIONS}
           />
@@ -646,6 +973,231 @@ export function RLModelPanel() {
             }}
             options={TASK_OPTIONS}
           />
+
+          <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                Model Selection &amp; Hardware Default
+              </span>
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] text-emerald-200">
+                CAP ≤ 2B
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 font-mono text-[10px] text-cyan-200">
+              {formatHardwarePill(modelCatalog?.hardware)}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-black/30 p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelMode('auto')
+                  setRLConfig({
+                    ...rlConfig,
+                    model_selection_mode: 'auto',
+                    selected_model_id: null,
+                  })
+                }}
+                className={`h-7 cursor-pointer rounded-md px-2 text-[10px] font-medium transition-colors ${
+                  selMode === 'auto'
+                    ? 'bg-[#3291ff] text-white'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Auto (Hardware Default)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelMode('explicit')
+                  setRLConfig({
+                    ...rlConfig,
+                    model_selection_mode: 'explicit',
+                    selected_model_id: selectedCatalogId,
+                  })
+                }}
+                className={`h-7 cursor-pointer rounded-md px-2 text-[10px] font-medium transition-colors ${
+                  selMode === 'explicit'
+                    ? 'bg-[#3291ff] text-white'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Explicit Selection
+              </button>
+            </div>
+
+            {modelCatalog?.default_selection && (
+              <div className="rounded-lg border border-white/8 bg-white/[0.02] px-2.5 py-1.5 text-[10px] text-neutral-300">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-400">Recommended:</span>
+                  <span className="truncate font-mono font-semibold text-emerald-300">
+                    {modelCatalog.default_selection.model_id}
+                  </span>
+                </div>
+                <div className="mt-0.5 flex items-center justify-between gap-2 text-[9px] text-neutral-400">
+                  <span>
+                    {modelCatalog.default_selection.family} ·{' '}
+                    {modelCatalog.default_selection.device.toUpperCase()} (
+                    {modelCatalog.default_selection.dtype})
+                  </span>
+                  <span className="truncate font-mono text-cyan-300">
+                    {(modelCatalog.current_selection ?? modelCatalog.default_selection).reason}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <label className="flex flex-col gap-1 text-[10px] text-neutral-400">
+              <div className="flex items-center justify-between">
+                <span>Model / Architecture</span>
+                {activeCatalogEntry && (
+                  <span className="font-mono text-[9px] text-amber-300">
+                    {formatParams(activeCatalogEntry.param_count)} ·{' '}
+                    {activeCatalogEntry.within_2b_cap ? '≤ 2B OK' : '> 2B'}
+                  </span>
+                )}
+              </div>
+              <select
+                value={selectedCatalogId}
+                disabled={selMode === 'auto'}
+                onChange={(e) => {
+                  const id = e.target.value
+                  setSelectedCatalogId(id)
+                  setRLConfig({
+                    ...rlConfig,
+                    model_selection_mode: 'explicit',
+                    selected_model_id: id,
+                  })
+                }}
+                className="studio-input h-8 text-[11px] disabled:opacity-55"
+              >
+                <optgroup label="Small HF LLMs (<1B–2B)">
+                  {hfCatalogModels.map((m) => (
+                    <option key={m.model_id} value={m.model_id}>
+                      {m.display_name} ({formatParams(m.param_count)})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Non-LLM Neural Policies">
+                  {neuralCatalogModels.map((m) => (
+                    <option key={m.model_id} value={m.model_id}>
+                      {m.display_name} ({formatParams(m.param_count)})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Sequence / Decision Models">
+                  {decisionCatalogModels.map((m) => (
+                    <option key={m.model_id} value={m.model_id}>
+                      {m.display_name} ({formatParams(m.param_count)})
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
+
+            <div className="flex items-center gap-2">
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={modelSelectBusy}
+                onClick={() => handleApplyModelSelection()}
+                className="flex-1 bg-[#1e2636] text-white"
+              >
+                {modelSelectBusy ? 'Applying…' : 'Apply Selection'}
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={modelSelectBusy}
+                onClick={() => refreshModelCatalog()}
+                className="bg-white/[0.06] text-neutral-300"
+              >
+                Refresh
+              </GlassButton>
+            </div>
+          </div>
+
+          <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold tracking-wider text-emerald-300 uppercase">
+                Adaptive Control Engineering
+              </span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] text-neutral-300">
+                {controlStatus?.adaptation_stats?.last_adaptation_source ?? 'context_init'}
+              </span>
+            </div>
+
+            <Switch
+              size="sm"
+              label="RL-Adaptive Control Settings"
+              description="Adapt gains & limits to drone, env, task & overrides"
+              checked={
+                controlStatus?.adaptive_control_enabled ??
+                rlConfig.adaptive_control_enabled ??
+                true
+              }
+              onChange={(checked) => {
+                const next = { ...rlConfig, adaptive_control_enabled: checked }
+                setRLConfig(next)
+                saveRLConfig(next).catch(() => {})
+              }}
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-white/8 bg-black/35 px-2 py-1 font-mono text-[9px] text-neutral-400">
+              <span className="truncate" title={controlStatus?.adaptation_stats?.context_key}>
+                Ctx:{' '}
+                <strong className="text-neutral-200">
+                  {controlStatus?.adaptation_stats?.context_key ??
+                    `${robot.id}|${env.id}|${rlConfig.task ?? 'obstacle_avoidance'}`}
+                </strong>
+              </span>
+              <span className="shrink-0 text-cyan-300">
+                RL:{controlStatus?.adaptation_stats?.rl_update_count ?? 0} · Nudge:
+                {controlStatus?.adaptation_stats?.override_nudge_count ?? 0}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-white/8 bg-black/45 p-2 font-mono text-[9px]">
+              {ADAPTIVE_GAIN_FIELDS.map(({ key, label, digits = 2 }) => {
+                const val = controlStatus?.adapted_control_config?.[key]
+                const baseVal = controlStatus?.base_control_config?.[key]
+                const changed =
+                  typeof val === 'number' &&
+                  typeof baseVal === 'number' &&
+                  Math.abs(val - baseVal) > 1e-4
+                return (
+                  <div key={key} className="flex flex-col">
+                    <span className="text-neutral-500">{label}</span>
+                    <span className={changed ? 'font-semibold text-emerald-300' : 'text-neutral-200'}>
+                      {typeof val === 'number' ? val.toFixed(digits) : '—'}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={ctrlBusy}
+                onClick={handleResetControlContext}
+                className="flex-1 bg-[#1e2636] text-white"
+              >
+                {ctrlBusy ? 'Resetting…' : 'Reset Context'}
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={ctrlBusy}
+                onClick={() => refreshControlStatus()}
+                className="bg-white/[0.06] text-neutral-300"
+              >
+                Refresh
+              </GlassButton>
+            </div>
+          </div>
 
           <div className="studio-section rounded-xl p-3">
             <Switch
@@ -740,7 +1292,7 @@ export function RLModelPanel() {
                   type="number"
                   value={rlConfig.max_episode_steps}
                   onChange={(e) =>
-                    setRLConfig({ ...rlConfig, max_episode_steps: Number(e.target.value) || 500 })
+                    setRLConfig({ ...rlConfig, max_episode_steps: Number(e.target.value) || 1500 })
                   }
                   className="studio-input h-8 text-[11px]"
                 />
@@ -1300,31 +1852,31 @@ export function RLModelPanel() {
             )}
           </div>
 
-          {/* Local ~1B Open-Source Model Experiment */}
+          {/* Local <1B–2B Open-Source Model Experiment */}
           <div className="studio-section flex flex-col gap-2 rounded-xl border border-amber-500/25 p-3">
             <div className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
-              Local ~1B Model Experiment
+              Local &lt;1B–2B Model Experiment
             </div>
             <input
               type="text"
               value={exp1BModelId}
               onChange={(e) => setExp1BModelId(e.target.value)}
-              placeholder="Qwen/Qwen2.5-1.5B-Instruct"
+              placeholder="auto (hardware-aware) or HF repo ID"
               className="studio-input h-8 font-mono text-[10px]"
             />
             <div className="flex flex-wrap gap-1">
-              {MODEL_1B_PRESETS.map((mid) => (
+              {MODEL_1B_PRESETS.map((preset) => (
                 <button
-                  key={mid}
+                  key={preset.id}
                   type="button"
-                  onClick={() => setExp1BModelId(mid)}
+                  onClick={() => setExp1BModelId(preset.id)}
                   className={`cursor-pointer rounded-full border px-2 py-0.5 font-mono text-[9px] transition ${
-                    exp1BModelId === mid
+                    exp1BModelId.trim().toLowerCase() === preset.id.toLowerCase()
                       ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
                       : 'border-white/10 bg-white/[0.03] text-neutral-400 hover:text-white'
                   }`}
                 >
-                  {mid.split('/')[1]}
+                  {preset.label}
                 </button>
               ))}
             </div>
@@ -1412,6 +1964,99 @@ export function RLModelPanel() {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* Multi-Architecture Evaluation Suite */}
+          <div className="studio-section flex flex-col gap-2 rounded-xl border border-cyan-500/25 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                Multi-Architecture Eval Suite
+              </span>
+              <button
+                type="button"
+                onClick={loadEvalReports}
+                className="cursor-pointer font-mono text-[9px] text-neutral-400 hover:text-white"
+              >
+                Reload
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Env Preset
+                <input
+                  type="text"
+                  value={suitePresetId}
+                  onChange={(e) => setSuitePresetId(e.target.value)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[9px] text-neutral-400">
+                Max Steps
+                <input
+                  type="number"
+                  min={20}
+                  value={suiteMaxSteps}
+                  onChange={(e) => setSuiteMaxSteps(Number(e.target.value) || 90)}
+                  className="studio-input h-7 px-1.5 text-[10px]"
+                />
+              </label>
+            </div>
+            <GlassButton
+              size="md"
+              material="tinted"
+              disabled={jobRunning}
+              onClick={handleStartMultiModelEval}
+              className="w-full bg-[#0891b2] text-white"
+            >
+              Run Multi-Model Eval Suite
+            </GlassButton>
+
+            {evalSuiteReport && evalSuiteReport.models?.length > 0 && (
+              <div className="overflow-x-auto rounded-lg border border-white/10 bg-black/50 p-1.5">
+                <div className="mb-1 flex items-center justify-between px-1 font-mono text-[9px] text-neutral-400">
+                  <span>{evalSuiteReport.preset_id}</span>
+                  <span>{evalSuiteReport.max_steps} steps</span>
+                </div>
+                <table className="w-full border-collapse text-left font-mono text-[9px] text-neutral-200">
+                  <thead>
+                    <tr className="border-b border-white/10 text-neutral-400">
+                      <th className="py-1 pr-1.5">Model</th>
+                      <th className="py-1 pr-1.5">Family</th>
+                      <th className="py-1 pr-1.5">Params</th>
+                      <th className="py-1 pr-1.5">Lat</th>
+                      <th className="py-1 pr-1.5">Rew</th>
+                      <th className="py-1">Coll</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {evalSuiteReport.models.map((m) => (
+                      <tr key={m.model_id} className="border-b border-white/5 last:border-b-0">
+                        <td className="max-w-[96px] truncate py-1 pr-1.5 text-cyan-200" title={m.model_id}>
+                          {m.model_id.includes('/') ? m.model_id.split('/').pop() : m.model_id}
+                        </td>
+                        <td className="py-1 pr-1.5 text-neutral-400">
+                          {m.family === 'decision_model'
+                            ? 'decision'
+                            : m.family === 'neural_policy'
+                              ? 'neural'
+                              : m.family}
+                        </td>
+                        <td className="py-1 pr-1.5">{formatParams(m.param_count)}</td>
+                        <td className="py-1 pr-1.5">{formatNum(m.mean_latency_ms, 1)}ms</td>
+                        <td
+                          className={`py-1 pr-1.5 ${
+                            m.total_reward >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                          }`}
+                        >
+                          {formatNum(m.total_reward, 1)}
+                        </td>
+                        <td className="py-1">{m.collisions}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

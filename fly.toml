@@ -1,0 +1,33 @@
+# Fly.io configuration for DroneLab API (set secrets via `fly secrets set`)
+app = "dronelab-api"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DRONELAB_PUBLIC_MODE = "1"
+  PORT = "8420"
+  CORS_ORIGINS = "https://dronelab.lucaf.me,https://lucialuka.github.io"
+  AI_RATE_LIMIT_PER_MIN = "12"
+  AI_RATE_LIMIT_PER_DAY = "120"
+
+[http_service]
+  internal_port = 8420
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "25s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/api/health"
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1
