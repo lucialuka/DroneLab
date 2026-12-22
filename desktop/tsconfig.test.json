@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist-test",
+    "noEmit": false
+  },
+  "include": [
+    "src/shared/**/*.ts",
+    "src/main/compat.ts",
+    "src/main/config-store.ts",
+    "src/main/services/env-path.ts",
+    "src/main/services/dep-hash.ts",
+    "test/**/*.ts"
+  ]
+}

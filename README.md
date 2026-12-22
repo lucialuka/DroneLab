@@ -2,6 +2,24 @@
 
 DroneLab is a full-stack robotics and drone RL simulation studio featuring a 6-DoF RK4 multi-domain physics engine, 25+ real-world robot models, CAD/URDF/SDF/MJCF/manual import, AWS Terrarium + OpenStreetMap 3D terrain loading, dynamic physical incidents, online PyTorch RL training with live human-in-the-loop keyboard override (BC/DAgger), remote SSH training, and a collaborative AI triad copilot wrapped in a pure black Liquid Glass workbench.
 
+## Download Desktop App (macOS)
+
+DroneLab ships as a native macOS desktop app for **Apple Silicon** and **Mac Intel** (macOS 12+). Download, drag to *Applications*, open — it has its own window, native menu and control panel, and stays in sync with the local DroneLab server.
+
+| Mac | Download |
+| --- | --- |
+| Apple Silicon (M1/M2/M3/M4) | [**DroneLab-macOS-arm64.dmg**](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| Mac Intel | [**DroneLab-macOS-x64.dmg**](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+
+All versions, checksums and release notes: [GitHub Releases](https://github.com/lucialuka/DroneLab/releases).
+
+- **Attach, managed or cloud**: attach to a server you already started with `./start.sh`, let the app set up and run its own local workspace, or open the hosted studio.
+- **Live status**: the side panel shows UI/API health, latency and logs, and auto-loads the studio as soon as the server is up.
+- **Easy updates**: the studio content updates with a `git pull` from the app (no new `.dmg`); the app shell itself updates via GitHub Releases.
+- First launch of an unsigned build: right-click the app → **Open**, or run `xattr -dr com.apple.quarantine /Applications/DroneLab.app`.
+
+Details: [`docs/DESKTOP.md`](docs/DESKTOP.md). Source: [`desktop/`](desktop/).
+
 ## Quick Start
 
 ```bash
@@ -16,6 +34,7 @@ chmod +x start.sh
 
 ## Architecture
 
+- **`desktop/`** (Electron + TypeScript, macOS `.dmg` for arm64 + x64): native shell with its own control panel that attaches to / manages the local server above. See [`docs/DESKTOP.md`](docs/DESKTOP.md).
 - **`backend/`** (FastAPI + Python 3.10 + PyTorch MPS/CUDA/CPU)
   - `physics/`: 6-DoF RK4 engine, full 3x3 inertia tensor, automatic wrench allocation matrix mixer, BLDC motor lag, ground effect, vortex ring damping, ISA air density, Dryden wind turbulence, fixed-wing polars, water buoyancy, heightfield terrain friction, 3D LiDAR raycaster, and 7 physical incident types.
   - `catalog/`: 25 open-source/real-world robots across multirotors, VTOL, fixed-wing, UGV rovers, quadrupeds, humanoids, and underwater AUVs; CAD/mesh/URDF/SDF/MJCF/STEP/USD/AirSim/PX4 importer; URDF exporter; PDF/TXT manual extractor.

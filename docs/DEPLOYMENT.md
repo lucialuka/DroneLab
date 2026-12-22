@@ -104,3 +104,9 @@ After deploying, verify:
 - [ ] `curl -X PUT https://api.dronelab.lucaf.me/api/ai/config -H 'Content-Type: application/json' -d '{}'` returns `403`.
 - [ ] Opening `https://dronelab.lucaf.me` shows `ENV OK` next to **Nemotron Ultra**, **Meta Muse Ember 1.1**, and **DeepSeek-V4.1-Flash**, with no BYOK/OAuth tabs.
 - [ ] WebSocket telemetry connects over `wss://api.dronelab.lucaf.me/ws/sim`.
+
+---
+
+## Desktop App (macOS)
+
+Prefer a native app over the browser? Download the `.dmg` for [Apple Silicon](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) or [Mac Intel](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg). It can attach to a local `./start.sh` server, manage its own local workspace, or open the hosted studio at `https://dronelab.lucaf.me`. See [DESKTOP.md](DESKTOP.md).

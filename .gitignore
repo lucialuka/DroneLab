@@ -13,3 +13,10 @@ __pycache__/
 *.log
 DroneLab_Workspace/
 
+
+# Desktop app (built separately, see docs/DESKTOP.md)
+desktop/node_modules/
+desktop/dist/
+desktop/dist-test/
+desktop/release/
+desktop/build/icon.icns

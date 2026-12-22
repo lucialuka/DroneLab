@@ -18,3 +18,5 @@ DroneLab_Workspace
 *.log
 .DS_Store
 docs
+desktop
+DroneLab_DesktopApp

@@ -1,0 +1,6 @@
+{
+  "name": "DroneLab Desktop",
+  "description": "macOS Apple Silicon and Intel (.dmg) desktop shell, local-port panel host, and scalable release builder for github.com/lucialuka/DroneLab.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

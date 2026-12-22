@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>DroneLab Desktop</title>
+  <link rel="stylesheet" href="./shell.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Collapsible Native Control Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-drag-header">
+        <div class="brand-row">
+          <div class="brand-mark" title="DroneLab">DL</div>
+          <div class="brand-text">
+            <span class="brand-title">DroneLab</span>
+            <span id="shell-version-badge" class="version-pill">v1.0.0</span>
+          </div>
+          <button id="btn-toggle-sidebar" class="icon-btn" title="Toggle Side Panel (⌘B)" aria-label="Toggle Side Panel">
+            <span id="sidebar-toggle-icon">⟨</span>
+          </button>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-item" data-view="panel" title="DroneLab Studio (⌘1)">
+          <span class="nav-icon">◈</span>
+          <span class="nav-label">Studio Panel</span>
+        </button>
+        <button class="nav-item active" data-view="launcher" title="Control Launcher (⌘2)">
+          <span class="nav-icon">⌘</span>
+          <span class="nav-label">Launcher</span>
+        </button>
+        <button class="nav-item" data-view="wizard" title="Workspace Setup Wizard (⌘3)">
+          <span class="nav-icon">✦</span>
+          <span class="nav-label">Setup Wizard</span>
+        </button>
+        <button class="nav-item" data-view="settings" title="Settings (⌘,)">
+          <span class="nav-icon">⚙</span>
+          <span class="nav-label">Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="section-label">Workspace Profile</div>
+        <select id="profile-select" class="glass-select" aria-label="Workspace Profile"></select>
+        <div id="profile-mode-desc" class="muted-caption"></div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="section-label">Live Telemetry</div>
+        <div class="status-grid">
+          <div class="status-row">
+            <span class="status-key">Studio UI</span>
+            <span class="status-val">
+              <span id="dot-ui" class="dot offline"></span>
+              <span id="text-ui">Checking...</span>
+            </span>
+          </div>
+          <div class="status-row">
+            <span class="status-key">FastAPI</span>
+            <span class="status-val">
+              <span id="dot-api" class="dot offline"></span>
+              <span id="text-api">Checking...</span>
+            </span>
+          </div>
+          <div class="status-row">
+            <span class="status-key">Mode</span>
+            <span id="text-mode-badge" class="mini-pill">attach</span>
+          </div>
+          <div class="status-row" id="row-backend-ver" hidden>
+            <span class="status-key">Backend</span>
+            <span id="text-backend-ver" class="mono-dim">—</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-section sidebar-actions">
+        <button id="btn-sidebar-open" class="btn primary full">Open Studio</button>
+        <div class="btn-row">
+          <button id="btn-sidebar-start" class="btn secondary">Start</button>
+          <button id="btn-sidebar-stop" class="btn secondary">Stop</button>
+          <button id="btn-sidebar-reload" class="btn secondary" title="Reload Panel (⌘R)">↻</button>
+        </div>
+        <button id="btn-sidebar-sync" class="btn ghost full">Pull Latest Repo</button>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="btn-sidebar-update" class="footer-pill" title="Check for Updates">
+          <span id="dot-update" class="dot neutral"></span>
+          <span id="text-update-pill">Up to date</span>
+        </button>
+        <button id="btn-sidebar-logs" class="icon-btn" title="Open Logs Folder">Logs</button>
+      </div>
+    </aside>
+
+    <!-- Right Main Stage (covered by WebContentsView when viewMode === 'panel') -->
+    <main id="stage" class="stage">
+      <div class="stage-drag-strip"></div>
+
+      <!-- Global Banners -->
+      <div id="banner-compat" class="banner warn" hidden>
+        <div class="banner-body">
+          <strong id="banner-compat-title">Compatibility Notice</strong>
+          <span id="banner-compat-msg"></span>
+        </div>
+        <button id="btn-compat-releases" class="btn small secondary">Download Update</button>
+      </div>
+
+      <div id="banner-update" class="banner info" hidden>
+        <div class="banner-body">
+          <strong id="banner-update-title">Update Available</strong>
+          <span id="banner-update-msg"></span>
+        </div>
+        <button id="btn-banner-update-action" class="btn small primary">Download</button>
+      </div>
+
+      <div id="banner-failure" class="banner danger" hidden>
+        <div class="banner-body">
+          <strong>Studio Panel Disconnected</strong>
+          <span id="banner-failure-msg"></span>
+        </div>
+        <button id="btn-failure-retry" class="btn small secondary">Retry Now</button>
+      </div>
+
+      <!-- View: Panel Placeholder (visible briefly while WebContentsView loads) -->
+      <section id="view-panel" class="stage-view" hidden>
+        <div class="center-card">
+          <div class="spinner"></div>
+          <h2>Connecting to DroneLab Studio…</h2>
+          <p id="panel-loading-url" class="muted-caption"></p>
+        </div>
+      </section>
+
+      <!-- View: Control Launcher -->
+      <section id="view-launcher" class="stage-view">
+        <div class="view-header">
+          <div>
+            <h1>DroneLab Control Center</h1>
+            <p class="subtitle">Native macOS desktop shell for local &amp; cloud drone simulation workspaces.</p>
+          </div>
+          <div class="header-actions">
+            <button id="btn-launcher-open" class="btn primary">Launch Studio Panel</button>
+            <button id="btn-launcher-wizard" class="btn secondary">Setup Wizard</button>
+          </div>
+        </div>
+
+        <div class="card-grid two-col">
+          <div class="glass-card">
+            <div class="card-title-row">
+              <h3>Active Profile</h3>
+              <span id="launcher-profile-pill" class="mini-pill">attach</span>
+            </div>
+            <div id="launcher-profile-name" class="card-big-value">Local Running Service</div>
+            <p id="launcher-profile-desc" class="muted-caption"></p>
+            <div class="kv-list">
+              <div class="kv-item">
+                <span>UI Endpoint</span>
+                <code id="launcher-ui-url">http://127.0.0.1:5173</code>
+              </div>
+              <div class="kv-item">
+                <span>Health Endpoint</span>
+                <code id="launcher-health-url">http://127.0.0.1:8420/api/health</code>
+              </div>
+              <div class="kv-item">
+                <span>Workspace Repo</span>
+                <code id="launcher-repo-path">Not configured</code>
+              </div>
+            </div>
+            <div class="card-actions">
+              <button id="btn-launcher-start" class="btn secondary">Start Local Stack</button>
+              <button id="btn-launcher-stop" class="btn secondary">Stop Managed Stack</button>
+              <button id="btn-launcher-sync" class="btn ghost">Pull Latest Code</button>
+            </div>
+            <div id="launcher-repo-warning" class="inline-note warn" hidden></div>
+          </div>
+
+          <div class="glass-card">
+            <div class="card-title-row">
+              <h3>Real-Time Sync Status</h3>
+              <span id="launcher-checked-at" class="mono-dim">—</span>
+            </div>
+            <div class="metric-row">
+              <div class="metric-box">
+                <div class="metric-label">Studio Frontend</div>
+                <div id="metric-ui" class="metric-value">Offline</div>
+                <div id="metric-ui-latency" class="mono-dim">—</div>
+              </div>
+              <div class="metric-box">
+                <div class="metric-label">Backend API</div>
+                <div id="metric-api" class="metric-value">Offline</div>
+                <div id="metric-api-latency" class="mono-dim">—</div>
+              </div>
+            </div>
+            <div class="kv-list">
+              <div class="kv-item">
+                <span>Process Ownership</span>
+                <span id="launcher-ownership">—</span>
+              </div>
+              <div class="kv-item">
+                <span>Backend Version</span>
+                <span id="launcher-backend-ver">—</span>
+              </div>
+              <div class="kv-item">
+                <span>Last Error</span>
+                <span id="launcher-last-error" class="text-danger">None</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card log-card">
+          <div class="card-title-row">
+            <h3>Runtime Console</h3>
+            <div class="btn-row">
+              <button id="btn-open-logs-folder" class="btn small ghost">Open Logs Folder</button>
+            </div>
+          </div>
+          <div id="log-viewer" class="log-viewer" role="log" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- View: First-Run Workspace Setup Wizard -->
+      <section id="view-wizard" class="stage-view" hidden>
+        <div class="view-header">
+          <div>
+            <h1>Workspace Setup Wizard</h1>
+            <p class="subtitle">Check macOS runtime prerequisites and provision a managed local DroneLab workspace in one click.</p>
+          </div>
+          <div class="header-actions">
+            <button id="btn-recheck-deps" class="btn secondary">Re-check Dependencies</button>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-title-row">
+            <h3>1. System Prerequisites</h3>
+            <span id="deps-summary-pill" class="mini-pill">Checking…</span>
+          </div>
+          <div id="deps-list" class="deps-list"></div>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-title-row">
+            <h3>2. Automated Workspace Provisioning</h3>
+            <span id="wizard-state-pill" class="mini-pill">Idle</span>
+          </div>
+          <p class="muted-caption">
+            Idempotently clones <code>lucialuka/DroneLab</code>, creates <code>backend/.venv</code>, installs Python requirements, and installs frontend npm packages. Existing steps are safely skipped.
+          </p>
+          <div class="form-row">
+            <label for="wizard-target-dir">Target Directory (leave empty for default Application Support workspace)</label>
+            <div class="input-group">
+              <input id="wizard-target-dir" class="glass-input" type="text" placeholder="Default: ~/Library/Application Support/DroneLab/workspace/DroneLab" />
+              <button id="btn-wizard-choose-dir" class="btn secondary">Browse…</button>
+            </div>
+          </div>
+
+          <div id="wizard-steps" class="wizard-steps">
+            <div class="wizard-step" data-step="clone">
+              <span class="step-badge">1</span>
+              <div class="step-body">
+                <div class="step-title">Clone Repository</div>
+                <div class="step-msg muted-caption">Pending</div>
+              </div>
+              <span class="step-status mini-pill">pending</span>
+            </div>
+            <div class="wizard-step" data-step="venv">
+              <span class="step-badge">2</span>
+              <div class="step-body">
+                <div class="step-title">Create Python Virtual Environment</div>
+                <div class="step-msg muted-caption">Pending</div>
+              </div>
+              <span class="step-status mini-pill">pending</span>
+            </div>
+            <div class="wizard-step" data-step="pip">
+              <span class="step-badge">3</span>
+              <div class="step-body">
+                <div class="step-title">Install Backend Python Dependencies</div>
+                <div class="step-msg muted-caption">Pending</div>
+              </div>
+              <span class="step-status mini-pill">pending</span>
+            </div>
+            <div class="wizard-step" data-step="npm">
+              <span class="step-badge">4</span>
+              <div class="step-body">
+                <div class="step-title">Install Frontend npm Packages</div>
+                <div class="step-msg muted-caption">Pending</div>
+              </div>
+              <span class="step-status mini-pill">pending</span>
+            </div>
+          </div>
+
+          <div id="wizard-error" class="inline-note danger" hidden></div>
+
+          <div class="card-actions">
+            <button id="btn-wizard-start" class="btn primary">Start Setup</button>
+            <button id="btn-wizard-cancel" class="btn secondary" disabled>Cancel</button>
+          </div>
+        </div>
+
+        <div class="glass-card log-card compact">
+          <div class="card-title-row">
+            <h3>Setup Output</h3>
+          </div>
+          <div id="wizard-log-viewer" class="log-viewer"></div>
+        </div>
+      </section>
+
+      <!-- View: Settings -->
+      <section id="view-settings" class="stage-view" hidden>
+        <div class="view-header">
+          <div>
+            <h1>Desktop Settings</h1>
+            <p class="subtitle">Configure local repository paths, startup behavior, and dual-layer update channels.</p>
+          </div>
+          <div class="header-actions">
+            <button id="btn-settings-save" class="btn primary">Save Changes</button>
+          </div>
+        </div>
+
+        <div class="card-grid two-col">
+          <div class="glass-card">
+            <h3>Local Repository &amp; Startup</h3>
+            <div class="form-row">
+              <label for="setting-repo-path">Local DroneLab Repository Path</label>
+              <div class="input-group">
+                <input id="setting-repo-path" class="glass-input" type="text" placeholder="/path/to/DroneLab" />
+                <button id="btn-setting-browse" class="btn secondary">Browse…</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="setting-repo-branch">Git Branch</label>
+              <input id="setting-repo-branch" class="glass-input" type="text" placeholder="main" />
+            </div>
+            <label class="checkbox-row">
+              <input id="setting-autostart" type="checkbox" />
+              <span>Auto-start local stack on launch (Managed mode only)</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="setting-autocheck" type="checkbox" />
+              <span>Automatically check for shell &amp; upstream updates on launch</span>
+            </label>
+            <div id="settings-saved-note" class="inline-note success" hidden>Settings saved.</div>
+          </div>
+
+          <div class="glass-card">
+            <h3>Updates &amp; Compatibility</h3>
+            <div class="form-row">
+              <label for="setting-channel">Desktop Shell Update Channel</label>
+              <select id="setting-channel" class="glass-select">
+                <option value="stable">Stable Releases</option>
+                <option value="beta">Beta / Pre-releases</option>
+              </select>
+            </div>
+            <div class="kv-list">
+              <div class="kv-item">
+                <span>Shell Version</span>
+                <code id="setting-shell-ver">1.0.0</code>
+              </div>
+              <div class="kv-item">
+                <span>Update Status</span>
+                <span id="setting-update-status">idle</span>
+              </div>
+              <div class="kv-item">
+                <span>Auto-Install Capable</span>
+                <span id="setting-auto-install">Checking…</span>
+              </div>
+              <div class="kv-item">
+                <span>Upstream Repo HEAD</span>
+                <span id="setting-upstream-commit">—</span>
+              </div>
+              <div class="kv-item">
+                <span>Compatibility</span>
+                <span id="setting-compat-status">—</span>
+              </div>
+            </div>
+            <div class="card-actions">
+              <button id="btn-setting-check-update" class="btn secondary">Check for Updates</button>
+              <button id="btn-setting-releases" class="btn ghost">Open Releases Page</button>
+              <button id="btn-setting-logs" class="btn ghost">Open Logs Folder</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./shell.js"></script>
+</body>
+</html>

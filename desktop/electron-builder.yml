@@ -1,0 +1,54 @@
+appId: com.lucialuka.dronelab.desktop
+productName: DroneLab
+copyright: Copyright © 2026 lucialuka
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - dist/**
+  - package.json
+
+asar: true
+
+mac:
+  artifactName: ${productName}-${version}-${arch}-mac.${ext}
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    LSMinimumSystemVersion: "12.0.0"
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  title: DroneLab ${version}
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  contents:
+    - x: 140
+      y: 180
+      type: file
+    - x: 400
+      y: 180
+      type: link
+      path: /Applications
+  window:
+    width: 540
+    height: 360
+
+publish:
+  - provider: github
+    owner: lucialuka
+    repo: DroneLab
+    releaseType: release
