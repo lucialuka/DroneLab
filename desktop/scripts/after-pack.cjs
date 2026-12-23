@@ -13,9 +13,12 @@ exports.default = async function afterPack(context) {
     }
   }
   if (!mac) return;
+  const appPath = path.resolve(resources, '..', '..');
+  // iCloud Desktop and Finder copies stamp FinderInfo, and codesign refuses that.
+  execFileSync('xattr', ['-cr', appPath], { stdio: 'inherit' });
   // Ad-hoc signature so unsigned builds still open on Apple Silicon. A Developer ID
   // identity, when configured, re-signs over this afterwards.
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', path.resolve(resources, '..', '..')], {
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], {
     stdio: 'inherit',
   });
 };
