@@ -1037,16 +1037,16 @@ export function GlassSlideToConfirm({
       data-glass-host=""
       data-state={state}
       data-disabled={disabled ? '' : undefined}
-      className={`relative isolate block w-full cursor-grab touch-pan-y [-webkit-tap-highlight-color:transparent] rounded-full font-medium whitespace-nowrap text-neutral-600 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-2 aria-disabled:cursor-default data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 dark:text-neutral-300 ${s.host} ${className}`}
+      className={`relative isolate block w-full cursor-grab touch-pan-y [-webkit-tap-highlight-color:transparent] rounded-full font-medium whitespace-nowrap text-[#525252] outline-none select-none focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-2 aria-disabled:cursor-default data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 dark:text-[#d4d4d4] ${s.host} ${className}`}
     >
       <GlassStyles />
       <canvas ref={canvasRef} aria-hidden style={{ position: 'absolute', zIndex: 30, maxWidth: 'none', pointerEvents: 'none', width: 0, height: 0 }} />
       {/* The track. Once confirmed its left edge retreats into the thumb, carrying the status text. */}
       <span aria-hidden data-glass-slide="track" className="absolute inset-y-0 right-0 left-0">
-        <span data-glass-slide="bed" className="absolute inset-x-0 -inset-y-2 rounded-full bg-black/[0.06] dark:bg-white/[0.1]" style={{ clipPath: REST }} />
+        <span data-glass-slide="bed" className="absolute inset-x-0 -inset-y-2 rounded-full bg-[#000]/[0.06] dark:bg-[#fff]/[0.1]" style={{ clipPath: REST }} />
         {/* The success disc is rounded, not clipped: a clip-path leaves a dark seam on its edge. */}
         <span data-glass-slide="done" className={`absolute inset-0 rounded-full opacity-0 ${fillClassName}`} />
-        <span data-glass-slide="status" className="absolute top-0 right-full flex h-full items-center pr-3 text-neutral-900 opacity-0 dark:text-white">
+        <span data-glass-slide="status" className="absolute top-0 right-full flex h-full items-center pr-3 text-[#171717] opacity-0 dark:text-[#fff]">
           <span key={lastStatus.current} {...swap}>
             {lastStatus.current}
           </span>
@@ -1057,8 +1057,8 @@ export function GlassSlideToConfirm({
           // The label dim, and over it the same label lit, under a mask shaped like the band of light.
           // Both wait a band's way off to the left until the shimmer runs (and stay there with reduced motion, where the label is plain).
           <span className="relative">
-            <span className="motion-safe:text-neutral-400 dark:motion-safe:text-neutral-500">{text}</span>
-            <span data-glass-slide="band" className="absolute inset-0 [transform:translateX(-75%)] text-black motion-reduce:hidden dark:text-white" style={bandOf(text.length)}>
+            <span className="motion-safe:text-[#a3a3a3] dark:motion-safe:text-[#737373]">{text}</span>
+            <span data-glass-slide="band" className="absolute inset-0 [transform:translateX(-75%)] text-[#000] motion-reduce:hidden dark:text-[#fff]" style={bandOf(text.length)}>
               <span className="absolute inset-0 [transform:translateX(75%)]">{text}</span>
             </span>
           </span>
@@ -1079,7 +1079,7 @@ export function GlassSlideToConfirm({
       <span
         aria-hidden
         data-glass-slide="thumb"
-        className={`absolute top-1 left-1 z-40 flex items-center justify-center text-neutral-900 transition-colors duration-150 ${fill ? '[[data-glass-traveling]_&]:text-[color:var(--glass-slide-ink)]' : 'dark:[[data-glass-traveling]_&]:text-white'} [&_svg]:shrink-0 ${s.thumb}`}
+        className={`absolute top-1 left-1 z-40 flex items-center justify-center text-[#171717] transition-colors duration-150 ${fill ? '[[data-glass-traveling]_&]:text-[color:var(--glass-slide-ink)]' : 'dark:[[data-glass-traveling]_&]:text-[#fff]'} [&_svg]:shrink-0 ${s.thumb}`}
       >
         <span
           data-glass-slide="disc"

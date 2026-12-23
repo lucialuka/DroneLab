@@ -196,9 +196,9 @@ function InteractiveGlobeView({
       .pointRadius((d: object) => ((d as GlobePointItem).isCustom ? 0.55 : 0.34))
       .pointLabel((d: object) => {
         const p = d as GlobePointItem
-        return `<div style="background:rgba(10,10,10,0.92);border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:6px 10px;font-family:var(--font-sans);color:#F5F4F0;box-shadow:0 8px 24px rgba(0,0,0,0.65);">
+        return `<div style="background:color-mix(in srgb, var(--color-panel) 94%, transparent);border:1px solid var(--border-subtle);border-radius:10px;padding:6px 10px;font-family:var(--font-sans);color:var(--color-ink);box-shadow:0 8px 24px rgba(0,0,0,0.28);">
           <div style="font-family:var(--font-serif);font-size:13px;font-weight:500;">${p.name}</div>
-          <div style="font-size:10px;color:#A3A19C;margin-top:2px;">${p.country} · <span style="color:#D97757;">${p.tag}</span></div>
+          <div style="font-size:10px;color:var(--color-muted);margin-top:2px;">${p.country} · <span style="color:var(--color-accent);">${p.tag}</span></div>
         </div>`
       })
       .ringsData([])
@@ -264,7 +264,7 @@ function InteractiveGlobeView({
   }, [pointData, droppedPin])
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#000000]">
+    <div className="relative h-full w-full overflow-hidden bg-canvas">
       <div ref={hostRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
       <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-full border border-white/12 bg-black/65 px-3 py-1 text-[11px] font-medium text-cyan-200 backdrop-blur-md">
         <span className="h-2 w-2 rounded-full bg-cyan-400" />
@@ -567,7 +567,7 @@ function SatelliteMapView({
     )
   }, [bbox, bboxKey])
 
-  return <div ref={containerRef} className="h-full w-full bg-[#000000]" />
+  return <div ref={containerRef} className="h-full w-full bg-canvas" />
 }
 
 export function GlobeMapPicker({
@@ -843,14 +843,14 @@ export function GlobeMapPicker({
   const activeStageIdx = BUILD_STAGES.findIndex((s) => s.id === realWorldBuildJob?.stage)
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#000000] text-[#F5F4F0]">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-canvas text-ink">
       {/* Top 48px Header + Autocomplete Search Bar */}
-      <div className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-[#0a0a0a] px-3">
+      <div className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-panel px-3">
         <div className="flex shrink-0 items-center gap-2">
           <GlassButton
             size="sm"
             material="tinted"
-            className="bg-[#1f1f1f] text-white"
+            className="bg-raised text-white"
             onClick={() => {
               if (isBuilding) cancelRealWorldBuildJob()
               onClose()
@@ -873,7 +873,7 @@ export function GlobeMapPicker({
               type="button"
               onClick={() => setViewMode('globe')}
               className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                viewMode === 'globe' ? 'bg-[#F5F4F0] text-black' : 'text-neutral-400 hover:text-white'
+                viewMode === 'globe' ? 'bg-ink text-black' : 'text-neutral-400 hover:text-white'
               }`}
             >
               3D Globe
@@ -882,7 +882,7 @@ export function GlobeMapPicker({
               type="button"
               onClick={() => setViewMode('map')}
               className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                viewMode === 'map' ? 'bg-[#F5F4F0] text-black' : 'text-neutral-400 hover:text-white'
+                viewMode === 'map' ? 'bg-ink text-black' : 'text-neutral-400 hover:text-white'
               }`}
             >
               Satellite Map
@@ -925,7 +925,7 @@ export function GlobeMapPicker({
           )}
 
           {dropdownOpen && dropdownItems.length > 0 && (
-            <div className="absolute top-9 right-0 left-0 z-50 max-h-72 overflow-y-auto rounded-xl border border-white/12 bg-[#141414]/98 p-1 shadow-lg backdrop-blur-md">
+            <div className="absolute top-9 right-0 left-0 z-50 max-h-72 overflow-y-auto rounded-xl border border-white/12 bg-panel/98 p-1 shadow-lg backdrop-blur-md">
               {!searchQuery.trim() && (
                 <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-neutral-500 uppercase">
                   Recent Searches
@@ -966,7 +966,7 @@ export function GlobeMapPicker({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Curated Sidebar */}
         {sidebarOpen && (
-          <aside className="flex w-[268px] shrink-0 flex-col border-r border-white/10 bg-[#080808]">
+          <aside className="flex w-[268px] shrink-0 flex-col border-r border-white/10 bg-panel">
             {/* Recent Cached Scenes */}
             {recentRealWorldScenes.length > 0 && (
               <div className="border-b border-white/10 p-2.5">
@@ -1022,7 +1022,7 @@ export function GlobeMapPicker({
                     onClick={() => setRegionFilter(chip)}
                     className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
                       regionFilter === chip
-                        ? 'bg-[#F5F4F0] text-black'
+                        ? 'bg-ink text-black'
                         : 'border border-white/10 bg-white/[0.03] text-neutral-400 hover:text-white'
                     }`}
                   >
@@ -1074,7 +1074,7 @@ export function GlobeMapPicker({
 
               {/* Floating Dropped Pin Action Card */}
               {droppedPin && (
-                <div className="absolute right-4 bottom-4 left-4 z-20 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-xl border border-white/12 bg-[#0a0a0a]/94 px-4 py-3 backdrop-blur-md">
+                <div className="absolute right-4 bottom-4 left-4 z-20 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-3 rounded-xl border border-white/12 bg-panel/94 px-4 py-3 backdrop-blur-md">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="h-2 w-2 rounded-full bg-emerald-400" />
@@ -1089,7 +1089,7 @@ export function GlobeMapPicker({
                   <GlassButton
                     size="sm"
                     material="tinted"
-                    className="bg-[#1f3b2b] text-[#E6F7EC]"
+                    className="bg-go text-go-ink"
                     onClick={() => openAreaOnMap(droppedPin.lat, droppedPin.lon, droppedPin.label, 1000)}
                   >
                     Select Area Here →
@@ -1104,7 +1104,7 @@ export function GlobeMapPicker({
                 <GlassButton
                   size="sm"
                   material="tinted"
-                  className="bg-[#1f1f1f] text-white"
+                  className="bg-raised text-white"
                   onClick={() => setViewMode('globe')}
                 >
                   ← Back to 3D Globe
@@ -1115,7 +1115,7 @@ export function GlobeMapPicker({
                     type="button"
                     onClick={() => setDrawTool('select')}
                     className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                      drawTool === 'select' ? 'bg-[#1f3b2b] text-[#E6F7EC]' : 'text-neutral-300 hover:text-white'
+                      drawTool === 'select' ? 'bg-go text-go-ink' : 'text-neutral-300 hover:text-white'
                     }`}
                   >
                     Move / Resize
@@ -1124,7 +1124,7 @@ export function GlobeMapPicker({
                     type="button"
                     onClick={() => setDrawTool('rectangle')}
                     className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                      drawTool === 'rectangle' ? 'bg-[#F5F4F0] text-black' : 'text-neutral-300 hover:text-white'
+                      drawTool === 'rectangle' ? 'bg-ink text-black' : 'text-neutral-300 hover:text-white'
                     }`}
                   >
                     Draw Box
@@ -1183,7 +1183,7 @@ export function GlobeMapPicker({
               </div>
 
               {/* Bottom Action & Readout Bar */}
-              <div className="z-20 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-[#0a0a0a] px-4 py-2.5">
+              <div className="z-20 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-panel px-4 py-2.5">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
                   <div className="font-semibold text-white">{placeName}</div>
                   <div className="font-mono text-neutral-300">
@@ -1206,7 +1206,7 @@ export function GlobeMapPicker({
                   material="tinted"
                   disabled={areaExceeded || isBuilding}
                   onClick={handleStartBuild}
-                  className={areaExceeded ? 'bg-[#2a1517] text-rose-200' : 'bg-[#1f3b2b] text-[#E6F7EC]'}
+                  className={areaExceeded ? 'bg-danger-soft text-rose-200' : 'bg-go text-go-ink'}
                 >
                   {isBuilding ? 'Building 3D World…' : 'Load Real-World 3D Environment'}
                 </GlassButton>
@@ -1232,7 +1232,7 @@ export function GlobeMapPicker({
           )}
 
           {/* Attribution Footer */}
-          <div className="flex shrink-0 items-center justify-between border-t border-white/8 bg-[#000000] px-3 py-1 text-[10px] text-neutral-500">
+          <div className="flex shrink-0 items-center justify-between border-t border-white/8 bg-canvas px-3 py-1 text-[10px] text-neutral-500">
             <span>© OpenStreetMap contributors (ODbL) · Imagery © Esri · Terrain: AWS Terrain Tiles</span>
             <span className="font-mono">Max area: {maxAreaKm2} km²</span>
           </div>
@@ -1240,7 +1240,7 @@ export function GlobeMapPicker({
           {/* Live SSE Build Progress / Error Overlay */}
           {(isBuilding || buildError) && (
             <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/82 p-6 backdrop-blur-md">
-              <div className="w-full max-w-md rounded-xl border border-white/12 bg-[#0a0a0a] p-5">
+              <div className="w-full max-w-md rounded-xl border border-white/12 bg-panel p-5">
                 {buildError ? (
                   <>
                     <div className="flex items-center gap-2 text-rose-400">
@@ -1257,7 +1257,7 @@ export function GlobeMapPicker({
                       <GlassButton
                         size="sm"
                         material="tinted"
-                        className="bg-[#1f1f1f] text-white"
+                        className="bg-raised text-white"
                         onClick={() => {
                           setInlineError(null)
                           cancelRealWorldBuildJob()
@@ -1268,7 +1268,7 @@ export function GlobeMapPicker({
                       <GlassButton
                         size="sm"
                         material="tinted"
-                        className="bg-[#F5F4F0] text-black"
+                        className="bg-ink text-black"
                         onClick={handleStartBuild}
                       >
                         Retry Build
@@ -1336,7 +1336,7 @@ export function GlobeMapPicker({
                       <GlassButton
                         size="sm"
                         material="tinted"
-                        className="bg-[#1f1f1f] text-white"
+                        className="bg-raised text-white"
                         onClick={cancelRealWorldBuildJob}
                       >
                         Cancel

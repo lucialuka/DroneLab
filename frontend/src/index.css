@@ -2,41 +2,90 @@
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
-  --font-serif: "Anthropic Serif", "Newsreader", "Tiempos Headline", "Copernicus", "Iowan Old Style", Georgia, "Times New Roman", serif;
-  --font-sans: "Anthropic Sans", "Styrene B", "Styrene A", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-  --font-mono: "Anthropic Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-serif: "Anthropic Serif", "Source Serif 4 Variable", "Tiempos Headline", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --font-sans: "Anthropic Sans", "Styrene B", "Hanken Grotesk Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: "Anthropic Mono", "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, monospace;
+
+  --color-canvas: #000000;
+  --color-panel: #0a0a0a;
+  --color-raised: #1f1f1f;
+  --color-ink: #f5f4f0;
+  --color-muted: #a3a19c;
+  --color-faint: #6f6e6a;
+  --color-accent: #d97757;
+  --color-go: #1f3b2b;
+  --color-go-ink: #e6f7ec;
+  --color-danger-soft: #241416;
 }
 
 @layer base {
   :root {
     color-scheme: dark;
-
-    /* Pure black neutral system (zero dark-blue tint) */
-    --surface-base: #000000;
-    --surface-panel: #080808;
-    --surface-elevated: #111111;
-    --surface-popover: #141414;
     --border-subtle: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.14);
-
-    /* Anthropic warm ivory neutrals on pure black */
-    --text-primary: #F5F4F0;
-    --text-secondary: #A3A19C;
-    --text-tertiary: #6F6E6A;
-
-    /* Restrained accent & Apple system semantic colors */
-    --accent-primary: #D97757;
-    --accent-blue: #F5F4F0;
-    --accent-emerald: #30D158;
-    --accent-amber: #FF9F0A;
-    --accent-rose: #FF453A;
-
-    /* Anthropic series typography (100% offline-ready on macOS) */
-    --font-serif: "Anthropic Serif", "Newsreader", "Tiempos Headline", "Copernicus", "Iowan Old Style", Georgia, "Times New Roman", serif;
-    --font-sans: "Anthropic Sans", "Styrene B", "Styrene A", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-    --font-mono: "Anthropic Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-
+    --text-secondary: #a3a19c;
     --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /*
+   * Light beige. Components are written against the dark palette, so light mode
+   * remaps the palette itself: "white" becomes ink, "black" becomes beige, the
+   * neutral ramp flips and pastel accents deepen for contrast.
+   */
+  :root[data-theme='light'] {
+    color-scheme: light;
+    --border-subtle: rgba(31, 29, 26, 0.11);
+    --text-secondary: #5f5a51;
+
+    --color-canvas: #f3eee3;
+    --color-panel: #f8f4ea;
+    --color-raised: #fffcf5;
+    --color-ink: #1f1d1a;
+    --color-muted: #5f5a51;
+    --color-faint: #7d776b;
+    --color-accent: #c4633f;
+    --color-go: #d9ead8;
+    --color-go-ink: #14532d;
+    --color-danger-soft: #f7ded9;
+
+    --color-white: #1f1d1a;
+    --color-black: #f3eee3;
+
+    --color-neutral-100: #27241f;
+    --color-neutral-200: #35312b;
+    --color-neutral-300: #45413a;
+    --color-neutral-400: #5f5a51;
+    --color-neutral-500: #787265;
+    --color-neutral-600: #948d7f;
+    --color-neutral-700: #cbc4b4;
+    --color-neutral-800: #e2dccc;
+    --color-neutral-900: #ebe5d8;
+    --color-neutral-950: #f3eee3;
+    --color-zinc-300: #45413a;
+    --color-zinc-400: #5f5a51;
+    --color-zinc-500: #787265;
+
+    --color-cyan-100: #164e63;
+    --color-cyan-200: #155e75;
+    --color-cyan-300: #0e7490;
+    --color-cyan-400: #0891b2;
+    --color-sky-200: #075985;
+    --color-sky-300: #0369a1;
+    --color-sky-400: #0284c7;
+    --color-emerald-100: #064e3b;
+    --color-emerald-200: #065f46;
+    --color-emerald-300: #047857;
+    --color-emerald-400: #059669;
+    --color-amber-100: #78350f;
+    --color-amber-200: #92400e;
+    --color-amber-300: #a44f09;
+    --color-amber-400: #c2660a;
+    --color-rose-100: #881337;
+    --color-rose-200: #9f1239;
+    --color-rose-300: #be123c;
+    --color-rose-400: #e11d48;
+    --color-red-200: #991b1b;
+    --color-red-300: #b91c1c;
+    --color-red-400: #dc2626;
   }
 
   html,
@@ -46,9 +95,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background: #000000;
-    color: var(--text-primary);
-    color-scheme: dark;
+    background: var(--color-canvas);
+    color: var(--color-ink);
     font-family: var(--font-sans);
     letter-spacing: -0.005em;
     line-height: 1.45;
@@ -93,18 +141,26 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--color-white) 16%, transparent);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: color-mix(in srgb, var(--color-white) 28%, transparent);
 }
 
-input,
-textarea,
-select {
-  color-scheme: dark;
+/* The Mac app has no title bar: the top bar drags the window and clears the traffic lights. */
+[data-desktop] .app-titlebar {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+[data-desktop] .app-titlebar :is(button, input, select, a, [role='tablist'], [role='tab'], [role='group']) {
+  -webkit-app-region: no-drag;
+}
+
+[data-desktop='darwin']:not([data-fullscreen]) .app-titlebar {
+  padding-left: 84px;
 }
 
 /* Tactile Apple Design press feedback on buttons */
@@ -115,25 +171,25 @@ button:active:not(:disabled) {
 
 @layer components {
   .studio-panel {
-    background: var(--surface-panel);
+    background: var(--color-panel);
     border: 1px solid var(--border-subtle);
     transition: border-color 180ms var(--ease-spring), opacity 180ms ease;
   }
 
   .studio-section {
-    background: rgba(255, 255, 255, 0.025);
-    border: 1px solid rgba(255, 255, 255, 0.075);
+    background: color-mix(in srgb, var(--color-white) 2.5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-white) 7.5%, transparent);
     transition: border-color 150ms ease, background-color 150ms ease;
   }
 
   .studio-section:hover {
-    border-color: rgba(255, 255, 255, 0.12);
+    border-color: color-mix(in srgb, var(--color-white) 12%, transparent);
   }
 
   .studio-input {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: var(--text-primary);
+    background: color-mix(in srgb, var(--color-white) 4%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-white) 10%, transparent);
+    color: var(--color-ink);
     border-radius: 8px;
     padding: 0 10px;
     height: 36px;
@@ -143,18 +199,18 @@ button:active:not(:disabled) {
   }
 
   .studio-input:hover {
-    border-color: rgba(255, 255, 255, 0.16);
+    border-color: color-mix(in srgb, var(--color-white) 16%, transparent);
   }
 
   .studio-input:focus {
-    border-color: var(--accent-primary);
-    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-white) 6%, transparent);
   }
 
   .studio-textarea {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: var(--text-primary);
+    background: color-mix(in srgb, var(--color-white) 4%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-white) 10%, transparent);
+    color: var(--color-ink);
     border-radius: 8px;
     padding: 8px 10px;
     font-size: 13px;
@@ -164,12 +220,12 @@ button:active:not(:disabled) {
   }
 
   .studio-textarea:hover {
-    border-color: rgba(255, 255, 255, 0.16);
+    border-color: color-mix(in srgb, var(--color-white) 16%, transparent);
   }
 
   .studio-textarea:focus {
-    border-color: var(--accent-primary);
-    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-white) 6%, transparent);
   }
 }
 
@@ -188,15 +244,13 @@ button:active:not(:disabled) {
 
 @media (prefers-reduced-transparency: reduce) {
   .studio-panel {
-    background: #0A0A0A;
+    background: var(--color-panel);
     backdrop-filter: none;
   }
 }
 
 @media (prefers-contrast: more) {
   :root {
-    --border-subtle: rgba(255, 255, 255, 0.24);
-    --border-strong: rgba(255, 255, 255, 0.42);
-    --text-secondary: #D4D2CC;
+    --border-subtle: color-mix(in srgb, var(--color-white) 30%, transparent);
   }
 }

@@ -21,11 +21,11 @@ import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { DatasetFormat, EpisodeRow, TransitionRow } from '@/types/dronelab'
 
 const EXPORT_FORMATS: { id: DatasetFormat; label: string; bg: string }[] = [
-  { id: 'jsonl', label: 'JSONL', bg: 'bg-[#1c1c1c] text-white' },
-  { id: 'csv', label: 'CSV', bg: 'bg-[#161f1a] text-white' },
-  { id: 'parquet', label: 'Parquet', bg: 'bg-[#1e1b22] text-white' },
-  { id: 'npz', label: 'NPZ', bg: 'bg-[#221d15] text-white' },
-  { id: 'lerobot_zip', label: 'LeRobot ZIP', bg: 'bg-white/14 text-[#F5F4F0]' },
+  { id: 'jsonl', label: 'JSONL', bg: 'bg-raised text-white' },
+  { id: 'csv', label: 'CSV', bg: 'bg-raised text-white' },
+  { id: 'parquet', label: 'Parquet', bg: 'bg-raised text-white' },
+  { id: 'npz', label: 'NPZ', bg: 'bg-raised text-white' },
+  { id: 'lerobot_zip', label: 'LeRobot ZIP', bg: 'bg-white/14 text-ink' },
 ]
 
 const SCHEMA_FIELDS = [
@@ -266,7 +266,7 @@ export function DatasetExplorer() {
       }))
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto bg-[#000000] p-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto bg-canvas p-4">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -307,7 +307,7 @@ export function DatasetExplorer() {
             material="tinted"
             disabled={checkingIntegrity}
             onClick={handleCheckIntegrity}
-            className="bg-[#F5F4F0] text-black"
+            className="bg-ink text-black"
           >
             {checkingIntegrity ? 'Checking…' : 'Run Integrity Check'}
           </GlassButton>
@@ -317,7 +317,7 @@ export function DatasetExplorer() {
             aria-label="Refresh dataset"
             disabled={refreshing}
             onClick={loadData}
-            className="bg-[#1f1f1f] text-white"
+            className="bg-raised text-white"
             icon={<HugeiconsIcon icon={RefreshIcon} />}
             iconPosition="start"
           >
@@ -328,7 +328,7 @@ export function DatasetExplorer() {
             material="tinted"
             disabled={exporting === 'edge'}
             onClick={handleExportEdge}
-            className="bg-[#1f3b2b] text-[#E6F7EC]"
+            className="bg-go text-go-ink"
             icon={<HugeiconsIcon icon={Download01Icon} />}
             iconPosition="start"
           >
@@ -338,7 +338,7 @@ export function DatasetExplorer() {
             size="sm"
             material="tinted"
             onClick={handleClear}
-            className="bg-[#be123c] text-white"
+            className="bg-[#be123c] text-[#fff]"
             icon={<HugeiconsIcon icon={Delete02Icon} />}
             iconPosition="start"
           >
@@ -439,13 +439,13 @@ export function DatasetExplorer() {
           <div className="h-44 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={rewardSeries}>
-                <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
-                <XAxis dataKey="step" stroke="#666" fontSize={10} />
-                <YAxis stroke="#666" fontSize={10} />
+                <CartesianGrid stroke="var(--border-subtle)" strokeDasharray="3 3" />
+                <XAxis dataKey="step" stroke="var(--color-faint)" fontSize={10} />
+                <YAxis stroke="var(--color-faint)" fontSize={10} />
                 <Tooltip
                   contentStyle={{
-                    background: '#0b0d12',
-                    border: '1px solid rgba(255,255,255,0.12)',
+                    background: 'var(--color-raised)',
+                    border: '1px solid var(--border-subtle)',
                     borderRadius: 10,
                     fontSize: 11,
                   }}
@@ -488,13 +488,13 @@ export function DatasetExplorer() {
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={secondaryChartData}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
-                  <XAxis dataKey={hasLossData ? 'step' : 'episode'} stroke="#666" fontSize={10} />
-                  <YAxis stroke="#666" fontSize={10} />
+                  <CartesianGrid stroke="var(--border-subtle)" strokeDasharray="3 3" />
+                  <XAxis dataKey={hasLossData ? 'step' : 'episode'} stroke="var(--color-faint)" fontSize={10} />
+                  <YAxis stroke="var(--color-faint)" fontSize={10} />
                   <Tooltip
                     contentStyle={{
-                      background: '#0b0d12',
-                      border: '1px solid rgba(255,255,255,0.12)',
+                      background: 'var(--color-raised)',
+                      border: '1px solid var(--border-subtle)',
                       borderRadius: 10,
                       fontSize: 11,
                     }}
@@ -743,7 +743,7 @@ export function DatasetExplorer() {
               material="tinted"
               disabled={page <= 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="bg-[#1f1f1f] text-white"
+              className="bg-raised text-white"
             >
               Prev
             </GlassButton>
@@ -752,7 +752,7 @@ export function DatasetExplorer() {
               material="tinted"
               disabled={page + 1 >= totalPages}
               onClick={() => setPage((p) => p + 1)}
-              className="bg-[#1f1f1f] text-white"
+              className="bg-raised text-white"
             >
               Next
             </GlassButton>

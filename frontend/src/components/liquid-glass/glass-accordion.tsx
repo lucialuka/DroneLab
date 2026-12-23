@@ -177,7 +177,7 @@ const TILE =
 // The look before the glass draws (first paint, and the permanent look without WebGL2).
 // Text follows the glass's own tone once it draws, so it reads on any backdrop.
 const FALLBACK =
-  'border border-black/8 bg-white/(--glass-accordion-tint) text-neutral-900 backdrop-blur-(--glass-accordion-blur) backdrop-saturate-150 dark:border-white/8 dark:bg-black/(--glass-accordion-tint) dark:text-white data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900'
+  'border border-[#000]/8 bg-[#fff]/(--glass-accordion-tint) text-[#171717] backdrop-blur-(--glass-accordion-blur) backdrop-saturate-150 dark:border-[#fff]/8 dark:bg-[#000]/(--glass-accordion-tint) dark:text-[#fff] data-[glass-tone=dark]:text-[#fff] data-[glass-tone=light]:text-[#171717]'
 /** The answer clears as it comes: 0.3 s, from a 2 px blur and nothing to sharp, and back as it goes. */
 const ANSWER =
   'transition-[opacity,filter] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-data-[closed]/panel:opacity-0 group-data-[closed]/panel:blur-[2px] group-data-[starting-style]/panel:opacity-0 group-data-[starting-style]/panel:blur-[2px] motion-reduce:blur-none! motion-reduce:transition-none'
@@ -190,7 +190,7 @@ const ANSWER =
  */
 const PILL = 'group/item w-fit rounded-[28px]'
 const FROST =
-  'bg-white/(--glass-accordion-tint) text-neutral-900 ring-1 ring-black/8 backdrop-blur-(--glass-accordion-blur) backdrop-saturate-150 dark:bg-black/(--glass-accordion-tint) dark:text-white dark:ring-white/8 data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900'
+  'bg-[#fff]/(--glass-accordion-tint) text-[#171717] ring-1 ring-[#000]/8 backdrop-blur-(--glass-accordion-blur) backdrop-saturate-150 dark:bg-[#000]/(--glass-accordion-tint) dark:text-[#fff] dark:ring-[#fff]/8 data-[glass-tone=dark]:text-[#fff] data-[glass-tone=light]:text-[#171717]'
 const HEADING = 'flex rounded-[inherit] group-data-[open]/item:absolute group-data-[open]/item:start-0 group-data-[open]/item:top-0'
 /** The label gets out of the way at once (and out of the tab order as it has gone), and returns only after the card has mostly shrunk back, so it never spills over the card. */
 const LABEL =

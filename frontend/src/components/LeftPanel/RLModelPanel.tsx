@@ -903,7 +903,7 @@ export function RLModelPanel() {
             onClick={() => setSubTab(id)}
             className={`h-7 cursor-pointer rounded-lg px-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
               subTab === id
-                ? 'bg-[#F5F4F0] text-black'
+                ? 'bg-ink text-black'
                 : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
@@ -1001,7 +1001,7 @@ export function RLModelPanel() {
                 }}
                 className={`h-7 cursor-pointer rounded-md px-2 text-[10px] font-medium transition-colors ${
                   selMode === 'auto'
-                    ? 'bg-[#F5F4F0] text-black'
+                    ? 'bg-ink text-black'
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
@@ -1019,7 +1019,7 @@ export function RLModelPanel() {
                 }}
                 className={`h-7 cursor-pointer rounded-md px-2 text-[10px] font-medium transition-colors ${
                   selMode === 'explicit'
-                    ? 'bg-[#F5F4F0] text-black'
+                    ? 'bg-ink text-black'
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
@@ -1102,7 +1102,7 @@ export function RLModelPanel() {
                 material="tinted"
                 disabled={modelSelectBusy}
                 onClick={() => handleApplyModelSelection()}
-                className="flex-1 bg-[#1f1f1f] text-white"
+                className="flex-1 bg-raised text-white"
               >
                 {modelSelectBusy ? 'Applying…' : 'Apply Selection'}
               </GlassButton>
@@ -1183,7 +1183,7 @@ export function RLModelPanel() {
                 material="tinted"
                 disabled={ctrlBusy}
                 onClick={handleResetControlContext}
-                className="flex-1 bg-[#1f1f1f] text-white"
+                className="flex-1 bg-raised text-white"
               >
                 {ctrlBusy ? 'Resetting…' : 'Reset Context'}
               </GlassButton>
@@ -1341,7 +1341,7 @@ export function RLModelPanel() {
             material="tinted"
             disabled={saving}
             onClick={commitRL}
-            className="w-full bg-[#F5F4F0] text-black"
+            className="w-full bg-ink text-black"
           >
             {saving ? 'Saving...' : 'Save RL Config'}
           </GlassButton>
@@ -1364,7 +1364,7 @@ export function RLModelPanel() {
                 material="tinted"
                 disabled={exportingEdge}
                 onClick={handleExportEdge}
-                className="bg-emerald-600 text-white"
+                className="bg-emerald-600 text-[#fff]"
                 icon={<HugeiconsIcon icon={Download01Icon} />}
                 iconPosition="start"
               >
@@ -1383,7 +1383,7 @@ export function RLModelPanel() {
                 size="lg"
                 material="tinted"
                 onClick={handleExportDatasetQuick}
-                className="bg-[#1f1f1f] text-white"
+                className="bg-raised text-white"
               >
                 Export
               </GlassButton>
@@ -1665,7 +1665,7 @@ export function RLModelPanel() {
               material="tinted"
               disabled={jobRunning}
               onClick={handleStartHeadlessTrain}
-              className="w-full bg-[#1f3b2b] text-[#E6F7EC]"
+              className="w-full bg-go text-go-ink"
             >
               Run Headless Parallel Train
             </GlassButton>
@@ -1764,7 +1764,7 @@ export function RLModelPanel() {
               material="tinted"
               disabled={jobRunning}
               onClick={handleStartParallelCollect}
-              className="w-full bg-[#F5F4F0] text-black"
+              className="w-full bg-ink text-black"
             >
               Collect Parallel Dataset
             </GlassButton>
@@ -1836,7 +1836,7 @@ export function RLModelPanel() {
                 material="tinted"
                 disabled={evalBusy}
                 onClick={() => handleEvaluatePolicy()}
-                className="bg-[#1f1f1f] text-white"
+                className="bg-raised text-white"
               >
                 {evalBusy ? 'Evaluating…' : 'Evaluate Policy'}
               </GlassButton>
@@ -1845,7 +1845,7 @@ export function RLModelPanel() {
                 material="tinted"
                 disabled={loadBusy || !artifactPath.trim()}
                 onClick={() => handleLoadPolicyIn3D()}
-                className="bg-[#F5F4F0] text-black"
+                className="bg-ink text-black"
               >
                 {loadBusy ? 'Loading…' : 'Load in 3D'}
               </GlassButton>
@@ -1936,7 +1936,7 @@ export function RLModelPanel() {
               material="tinted"
               disabled={jobRunning}
               onClick={handleStartLocal1B}
-              className="w-full bg-amber-600 text-white"
+              className="w-full bg-amber-600 text-[#fff]"
             >
               Run Local ~1B Experiment
             </GlassButton>
@@ -2016,7 +2016,7 @@ export function RLModelPanel() {
               material="tinted"
               disabled={jobRunning}
               onClick={handleStartMultiModelEval}
-              className="w-full bg-[#F5F4F0] text-black"
+              className="w-full bg-ink text-black"
             >
               Run Multi-Model Eval Suite
             </GlassButton>
@@ -2107,7 +2107,7 @@ export function RLModelPanel() {
                 size="md"
                 material="tinted"
                 onClick={handleConnectFolder}
-                className="bg-[#1f1f1f] text-white"
+                className="bg-raised text-white"
               >
                 Connect
               </GlassButton>
@@ -2165,7 +2165,7 @@ export function RLModelPanel() {
                 material="tinted"
                 disabled={hfSearching}
                 onClick={handleHFSearch}
-                className="bg-amber-600 text-white"
+                className="bg-amber-600 text-[#fff]"
               >
                 {hfSearching ? '...' : 'Search'}
               </GlassButton>
@@ -2204,7 +2204,7 @@ export function RLModelPanel() {
                       size="sm"
                       material="tinted"
                       onClick={() => handleHFDownload(repo)}
-                      className="bg-[#1f1f1f] text-white"
+                      className="bg-raised text-white"
                       icon={<HugeiconsIcon icon={Download01Icon} />}
                       iconPosition="start"
                     >
@@ -2343,7 +2343,7 @@ export function RLModelPanel() {
             material="tinted"
             disabled={saving}
             onClick={commitRL}
-            className="w-full bg-[#F5F4F0] text-black"
+            className="w-full bg-ink text-black"
           >
             {saving ? 'Applying...' : 'Apply Reward Function'}
           </GlassButton>
@@ -2359,7 +2359,7 @@ export function RLModelPanel() {
               onClick={() => setComputeHost('local')}
               className={`flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-[12px] font-medium ${
                 computeHost === 'local'
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-emerald-600 text-[#fff]'
                   : 'text-neutral-400 hover:text-white'
               }`}
             >
@@ -2371,7 +2371,7 @@ export function RLModelPanel() {
               onClick={() => setComputeHost('ssh')}
               className={`flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-[12px] font-medium ${
                 computeHost === 'ssh'
-                  ? 'bg-[#F5F4F0] text-black'
+                  ? 'bg-ink text-black'
                   : 'text-neutral-400 hover:text-white'
               }`}
             >
@@ -2492,7 +2492,7 @@ export function RLModelPanel() {
                   material="tinted"
                   disabled={sshBusy}
                   onClick={handleSSHTest}
-                  className="flex-1 bg-[#1f1f1f] text-white"
+                  className="flex-1 bg-raised text-white"
                 >
                   Test &amp; Probe GPU
                 </GlassButton>
@@ -2501,7 +2501,7 @@ export function RLModelPanel() {
                   material="tinted"
                   disabled={sshBusy}
                   onClick={handleSSHRun}
-                  className="flex-1 bg-[#F5F4F0] text-black"
+                  className="flex-1 bg-ink text-black"
                 >
                   Sync &amp; Run
                 </GlassButton>
@@ -2524,7 +2524,7 @@ export function RLModelPanel() {
                       })
                     }
                   }}
-                  className="flex-1 bg-[#e11d48] text-white"
+                  className="flex-1 bg-[#e11d48] text-[#fff]"
                   icon={<HugeiconsIcon icon={StopIcon} />}
                   iconPosition="start"
                 >
@@ -2547,7 +2547,7 @@ export function RLModelPanel() {
                       })
                     }
                   }}
-                  className="flex-1 bg-[#1f3b2b] text-[#E6F7EC]"
+                  className="flex-1 bg-go text-go-ink"
                   icon={<HugeiconsIcon icon={Download01Icon} />}
                   iconPosition="start"
                 >

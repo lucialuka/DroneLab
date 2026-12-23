@@ -40,6 +40,7 @@ export interface WorldRig {
   terrainMat: THREE.ShaderMaterial | null
   waterMeshes: THREE.Mesh[]
   waterMats: THREE.ShaderMaterial[]
+  lidarLines: THREE.LineSegments
   windField: WindFieldSystem
   waypointGroup: THREE.Group
   collisionOverlayGroup: THREE.Group
@@ -996,6 +997,7 @@ export function buildWorldRig(
     terrainMat,
     waterMeshes,
     waterMats,
+    lidarLines,
     windField,
     waypointGroup,
     collisionOverlayGroup,

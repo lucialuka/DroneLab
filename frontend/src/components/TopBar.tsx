@@ -7,12 +7,14 @@ import {
   DroneIcon,
   GameController01Icon,
   Globe02Icon,
+  Moon02Icon,
   PauseIcon,
   PlayIcon,
   RotateLeft01Icon,
   SidebarLeft01Icon,
   SidebarRight01Icon,
   StopIcon,
+  Sun03Icon,
 } from '@hugeicons/core-free-icons'
 import {
   GlassButton,
@@ -21,7 +23,9 @@ import {
   GlassButtonGroupSeparator,
   GlassTabs,
 } from '@/components/liquid-glass'
+import { DroneLabMark } from '@/components/DroneLabMark'
 import { api } from '@/lib/api'
+import { setTheme, useTheme } from '@/lib/theme'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { StageId } from '@/types/dronelab'
 
@@ -48,6 +52,7 @@ export function TopBar() {
   const setLeftPanelOpen = useDroneLabStore((s) => s.setLeftPanelOpen)
   const setRightPanelOpen = useDroneLabStore((s) => s.setRightPanelOpen)
 
+  const theme = useTheme()
   const [rlBusy, setRlBusy] = useState(false)
   const [inlineError, setInlineError] = useState<string | null>(null)
 
@@ -114,7 +119,7 @@ export function TopBar() {
   }
 
   return (
-    <header className="flex h-13 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-white/[0.08] bg-black px-3">
+    <header className="app-titlebar flex h-13 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-white/[0.08] bg-black px-3">
       {/* Leading: Brand + Left panel toggle */}
       <div className="flex min-w-0 shrink-0 items-center gap-2">
         <GlassButton
@@ -122,24 +127,24 @@ export function TopBar() {
           material="tinted"
           aria-label="Toggle left inspector panel"
           onClick={() => setLeftPanelOpen(!leftPanelOpen)}
-          className={`w-8 !px-0 ${leftPanelOpen ? 'bg-white/[0.12] text-[#F5F4F0]' : 'bg-white/[0.04] text-[#A3A19C]'}`}
+          className={`w-8 !px-0 ${leftPanelOpen ? 'bg-white/[0.12] text-ink' : 'bg-white/[0.04] text-muted'}`}
         >
           <HugeiconsIcon icon={SidebarLeft01Icon} />
         </GlassButton>
 
         <div className="flex items-center gap-2 pl-0.5 pr-1">
-          <div className="relative flex size-7 items-center justify-center rounded-lg border border-white/12 bg-white/[0.06] text-[#F5F4F0]">
-            <HugeiconsIcon icon={DroneIcon} className="size-4" />
+          <div className="relative flex size-7 items-center justify-center rounded-lg bg-[#000] text-[#fff]">
+            <DroneLabMark className="size-[22px]" />
           </div>
           <div className="hidden leading-tight sm:block">
             <div className="flex items-center gap-1.5">
-              <span className="font-serif-display text-[15px] tracking-tight text-[#F5F4F0]">DroneLab</span>
+              <span className="font-serif-display text-[15px] tracking-tight text-ink">DroneLab</span>
               <span
                 title={wsConnected ? 'Live WebSocket connected' : 'WebSocket reconnecting'}
                 className={`size-1.5 rounded-full ${wsConnected ? 'bg-[#30D158]' : 'bg-[#FF9F0A]'}`}
               />
             </div>
-            <div className="font-mono text-[9.5px] tracking-wider text-[#6F6E6A] uppercase">
+            <div className="font-mono text-[9.5px] tracking-wider text-faint uppercase">
               Studio · {mode}
             </div>
           </div>
@@ -163,7 +168,7 @@ export function TopBar() {
           <span
             role="status"
             title={inlineError}
-            className="hidden max-w-[180px] truncate rounded-md border border-[#FF453A]/30 bg-[#FF453A]/10 px-2 py-1 text-[11px] font-medium text-[#FFA099] xl:inline-block"
+            className="hidden max-w-[180px] truncate rounded-md border border-[#FF453A]/30 bg-[#FF453A]/10 px-2 py-1 text-[11px] font-medium text-rose-300 xl:inline-block"
           >
             {inlineError}
           </span>
@@ -173,7 +178,7 @@ export function TopBar() {
           aria-label="Simulation transport"
           size="md"
           material="tinted"
-          className="bg-white/[0.04] text-[#F5F4F0]"
+          className="bg-white/[0.04] text-ink"
         >
           <GlassButtonGroupItem
             aria-label="Reset episode"
@@ -241,8 +246,8 @@ export function TopBar() {
           iconPosition="start"
           className={
             isTraining || isPaused
-              ? 'border-[#FF453A]/40 bg-[#FF453A] text-white'
-              : 'border-[#F5F4F0] bg-[#F5F4F0] text-black'
+              ? 'border-[#FF453A]/40 bg-[#FF453A] text-[#fff]'
+              : 'border-ink bg-ink text-black'
           }
         >
           {rlBusy
@@ -257,9 +262,19 @@ export function TopBar() {
         <GlassButton
           size="md"
           material="tinted"
-          aria-label="Toggle AI assistant panel"
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          className="w-8 !px-0 bg-white/[0.04] text-muted"
+        >
+          <HugeiconsIcon icon={theme === 'dark' ? Sun03Icon : Moon02Icon} />
+        </GlassButton>
+
+        <GlassButton
+          size="md"
+          material="tinted"
+          aria-label="Toggle Lucia panel"
           onClick={() => setRightPanelOpen(!rightPanelOpen)}
-          className={`w-8 !px-0 ${rightPanelOpen ? 'bg-white/[0.12] text-[#F5F4F0]' : 'bg-white/[0.04] text-[#A3A19C]'}`}
+          className={`w-8 !px-0 ${rightPanelOpen ? 'bg-white/[0.12] text-ink' : 'bg-white/[0.04] text-muted'}`}
         >
           <HugeiconsIcon icon={SidebarRight01Icon} />
         </GlassButton>
