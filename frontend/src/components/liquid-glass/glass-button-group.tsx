@@ -117,7 +117,7 @@ export function GlassButtonGroup({
     )
   }
 
-  const defaultBg = material === 'tinted' && !/(^|\s)!?bg-/.test(className) ? 'bg-white/[0.06] text-[#F5F4F0]' : ''
+  const defaultBg = material === 'tinted' && !/(^|\s)!?bg-/.test(className) ? 'bg-white/[0.06] text-ink' : ''
   const corners = /(^|\s)!?rounded-/.test(className) ? '' : bodies[size].corners
 
   return (

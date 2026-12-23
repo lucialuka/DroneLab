@@ -864,16 +864,16 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               className="pointer-events-none mr-[2px] mb-[2px] flex shrink-0 flex-col justify-between overflow-hidden rounded-xl border border-cyan-400/50"
               style={{ width: 'clamp(168px, 27%, 260px)', aspectRatio: '1 / 0.62' }}
             >
-              <div className="flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent px-2 py-1 font-mono text-[9px] text-cyan-300">
+              <div className="flex items-center justify-between bg-gradient-to-b from-[#000]/70 to-transparent px-2 py-1 font-mono text-[9px] text-[#67e8f9]">
                 <span>FPV CAM · {robot.sensors?.camera_fov_deg ?? 90}°</span>
                 <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
               </div>
               <div className="flex items-center justify-center opacity-50">
-                <div className="h-px w-8 bg-cyan-300" />
-                <div className="mx-1 h-2 w-2 rounded-full border border-cyan-300" />
-                <div className="h-px w-8 bg-cyan-300" />
+                <div className="h-px w-8 bg-[#67e8f9]" />
+                <div className="mx-1 h-2 w-2 rounded-full border border-[#67e8f9]" />
+                <div className="h-px w-8 bg-[#67e8f9]" />
               </div>
-              <div className="flex justify-between bg-gradient-to-t from-black/70 to-transparent px-2 py-0.5 font-mono text-[9px] text-white/70">
+              <div className="flex justify-between bg-gradient-to-t from-[#000]/70 to-transparent px-2 py-0.5 font-mono text-[9px] text-[#fff]/70">
                 <span>{alt.toFixed(1)}m</span>
                 <span>{speed.toFixed(1)}m/s</span>
               </div>

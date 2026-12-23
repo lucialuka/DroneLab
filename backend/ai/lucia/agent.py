@@ -242,8 +242,13 @@ class LuciaRun:
             touched = set()
 
         self.results.append({"tool": name, "ok": result["ok"], "summary": result["summary"], "data": result.get("data"), "planned": planned})
-        yield _sse({"type": "tool_result", "call_id": call_id, "tool": name, "ok": result["ok"],
-                    "summary": result["summary"], "planned": planned, "changes": self._changes(touched)})
+        payload: Dict[str, Any] = {"type": "tool_result", "call_id": call_id, "tool": name, "ok": result["ok"],
+                                  "summary": result["summary"], "planned": planned, "changes": self._changes(touched)}
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        download = data.get("download") or data.get("download_url")
+        if isinstance(download, str) and download.startswith("/"):
+            payload["download"] = download
+        yield _sse(payload)
 
     # -- reasoning -----------------------------------------------------------
 
@@ -477,6 +482,7 @@ class LuciaRun:
         yield _sse({"type": "run", "run_id": self.run_id, "mode": "bypass", "effort": self.effort_name, "connection": "plan"})
         if steps is None:
             yield _sse({"type": "error", "text": "That plan is no longer available."})
+            yield self._done()
             return
         for step in steps:
             async for item in self.execute(step, approved=True):

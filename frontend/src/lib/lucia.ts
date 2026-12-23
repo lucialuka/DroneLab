@@ -57,6 +57,7 @@ export interface LuciaEvent {
   summary?: string
   ok?: boolean
   planned?: boolean
+  download?: string
   changes?: Record<string, unknown>
   changed?: string[]
   can_undo?: boolean

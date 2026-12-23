@@ -13,6 +13,7 @@ import {
   TaskDaily01Icon,
 } from '@hugeicons/core-free-icons'
 import { DroneLabMark } from '@/components/DroneLabMark'
+import { apiUrl } from '@/lib/runtimeConfig'
 import { EFFORT_OPTIONS, MODE_OPTIONS, type LuciaEffort, type LuciaMode, type LuciaStatus } from '@/lib/lucia'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import { useLuciaStore, type TimelineItem, type Turn } from '@/store/useLuciaStore'
@@ -57,9 +58,15 @@ function ToolRow({ turnId, item }: { turnId: string; item: Extract<TimelineItem,
       {item.summary && item.state !== 'planned' && (
         <div className="mt-0.5 pl-[22px] text-[11px] leading-snug break-words text-neutral-400">{item.summary}</div>
       )}
+      {item.download && item.state === 'ok' && (
+        <a href={apiUrl(item.download)} className="mt-0.5 ml-[22px] inline-block text-[11px] text-accent underline" download>
+          Download
+        </a>
+      )}
       {item.state === 'approval' && item.approvalId && (
         <div className="mt-1.5 flex flex-col gap-1.5 pl-[22px]">
           {describeArgs(item.args) && <div className="font-mono text-[10px] break-words text-neutral-400">{describeArgs(item.args)}</div>}
+          {item.risk === 'danger' && <div className="text-[10.5px] text-amber-300">This cannot be undone.</div>}
           <div className="flex gap-2">
             <button
               type="button"

@@ -209,7 +209,7 @@ export function GlassSlideToConfirm({
   shimmer = true,
   icon,
   size = 'md',
-  fillClassName = 'bg-[#3291FF] text-white',
+  fillClassName = 'bg-[#3291FF] text-[#fff]',
   fill = true,
   mirror = false,
   disabled = false,

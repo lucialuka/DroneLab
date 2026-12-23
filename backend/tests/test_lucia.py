@@ -199,6 +199,26 @@ def test_unsupported_attachment_is_rejected(client):
     assert res.status_code == 400
 
 
+def test_expired_plan_is_rejected(client):
+    res = client.post("/api/lucia/plan/execute", json={"session_id": "missing", "plan_id": "gone", "effort": "medium"})
+    assert res.status_code == 404
+    assert "no longer available" in res.json()["detail"]
+
+
+def test_plan_removed_during_execute_still_finishes(client):
+    session = agent.get_session("race")
+    session.plans["gone"] = []
+    run = agent.LuciaRun(app, session, mode="bypass", effort="medium")
+    session.plans.pop("gone")
+
+    async def collect():
+        return [event async for event in run.run_plan("gone")]
+
+    kinds = [json.loads(frame[6:])["type"] for frame in asyncio.run(collect()) if frame.startswith("data: ")]
+    assert "error" in kinds
+    assert kinds[-1] == "done"
+
+
 def test_yaml_manual_is_accepted_and_survives_a_registry_reset(client):
     from backend.ai.lucia import attachments
 

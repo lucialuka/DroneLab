@@ -25,6 +25,8 @@ export type TimelineItem =
       state: ToolState
       summary: string
       approvalId?: string
+      risk?: string
+      download?: string
     }
 
 export interface Turn {
@@ -178,6 +180,7 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
               args: event.args ?? {},
               state: 'running',
               summary: '',
+              risk: event.risk,
             }),
           }))
           break
@@ -202,6 +205,7 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
                     state: event.planned ? 'planned' : event.ok ? 'ok' : 'failed',
                     summary: event.summary ?? '',
                     approvalId: undefined,
+                    download: event.ok && !event.planned ? event.download : undefined,
                   }
                 : i,
             ),
@@ -295,17 +299,20 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
     },
 
     addFiles: async (files) => {
+      const errors: string[] = []
+      set({ notice: '' })
       for (const file of Array.from(files)) {
-        set((s) => ({ uploading: s.uploading + 1, notice: '' }))
+        set((s) => ({ uploading: s.uploading + 1 }))
         try {
           const attachment = await luciaApi.upload(file)
           set((s) => ({ files: [...s.files, attachment] }))
         } catch (err) {
-          set({ notice: `${file.name}: ${err instanceof Error ? err.message : String(err)}` })
+          errors.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`)
         } finally {
           set((s) => ({ uploading: s.uploading - 1 }))
         }
       }
+      if (errors.length) set({ notice: errors.join(' ') })
     },
     removeFile: (id) => set((s) => ({ files: s.files.filter((f) => f.id !== id) })),
 
