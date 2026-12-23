@@ -19,3 +19,4 @@ onnx>=1.15.0
 onnxscript>=0.1.0
 gymnasium>=0.29.0
 lxml>=5.1.0
+safetensors>=0.4.0

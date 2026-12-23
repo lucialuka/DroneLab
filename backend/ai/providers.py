@@ -369,6 +369,26 @@ def get_provider_store() -> AIProviderStore:
     return _store_singleton
 
 
+_THINKING_BUDGET = {"medium": 2048, "high": 6144, "xhigh": 12288, "max": 24576}
+
+# Effort levels each OpenRouter model accepts (from /api/v1/models). Others accept all four.
+_MODEL_EFFORTS = {
+    "deepseek/deepseek-v4.1-flash": ("low", "high", "max"),
+    "nvidia/nemotron-3-ultra-550b-a55b": ("medium", "high"),
+    "nvidia/nemotron-3-ultra-550b-a55b:free": ("medium", "high"),
+}
+
+
+def clamp_effort(model: str, effort: str) -> str:
+    supported = _MODEL_EFFORTS.get(model)
+    if not supported or effort in supported:
+        return effort
+    order = ["low", "medium", "high", "xhigh", "max"]
+    want = order.index(effort) if effort in order else 2
+    higher = [e for e in supported if order.index(e) >= want]
+    return higher[0] if higher else supported[-1]
+
+
 async def chat_completion(
     *,
     provider: str,
@@ -380,8 +400,13 @@ async def chat_completion(
     temperature: float = 0.25,
     max_tokens: int = 1800,
     timeout_s: float = 35.0,
+    history: Optional[List[Dict[str, str]]] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Perform a single unified async chat call via httpx.
+
+    `history` is earlier {"role": "user"|"assistant", "content"} turns. `reasoning_effort`
+    (medium|high|xhigh|max) is sent in each provider's own shape and dropped on a 400.
 
     Returns dict: {"ok": bool, "text": str, "model": str, "provider": str, "latency_ms": float, "error": str}
     """
@@ -415,6 +440,20 @@ async def chat_completion(
             "error": f"No API key or OAuth token configured for {p}.",
         }
 
+    turns = [
+        {"role": t["role"], "content": str(t.get("content") or "")}
+        for t in (history or [])
+        if t.get("role") in ("user", "assistant") and t.get("content")
+    ]
+    turns.append({"role": "user", "content": user_prompt})
+
+    async def _post(client: httpx.AsyncClient, url: str, payload: Dict[str, Any], extra: Dict[str, Any], **kwargs: Any) -> httpx.Response:
+        resp = await client.post(url, json={**payload, **extra}, **kwargs)
+        if extra and resp.status_code in (400, 422):
+            resp = await client.post(url, json=payload, **kwargs)
+        resp.raise_for_status()
+        return resp
+
     t0 = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=timeout_s) as client:
@@ -430,10 +469,13 @@ async def chat_completion(
                     "max_tokens": max_tokens,
                     "temperature": temperature,
                     "system": system_prompt,
-                    "messages": [{"role": "user", "content": user_prompt}],
+                    "messages": turns,
                 }
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
+                extra: Dict[str, Any] = {}
+                if reasoning_effort:
+                    budget = min(_THINKING_BUDGET.get(reasoning_effort, 4096), max(1024, max_tokens - 1024))
+                    extra = {"thinking": {"type": "enabled", "budget_tokens": budget}, "temperature": 1}
+                resp = await _post(client, url, payload, extra, headers=headers)
                 data = resp.json()
                 blocks = data.get("content", [])
                 text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict))
@@ -452,11 +494,21 @@ async def chat_completion(
                     params = {"key": api_key}
                 payload = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
-                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                    "contents": [
+                        {"role": "model" if t["role"] == "assistant" else "user", "parts": [{"text": t["content"]}]}
+                        for t in turns
+                    ],
                     "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
                 }
-                resp = await client.post(url, headers=headers, params=params, json=payload)
-                resp.raise_for_status()
+                extra = {}
+                if reasoning_effort:
+                    extra = {
+                        "generationConfig": {
+                            **payload["generationConfig"],
+                            "thinkingConfig": {"thinkingBudget": _THINKING_BUDGET.get(reasoning_effort, 4096)},
+                        }
+                    }
+                resp = await _post(client, url, payload, extra, headers=headers, params=params)
                 data = resp.json()
                 cands = data.get("candidates", [])
                 parts = cands[0].get("content", {}).get("parts", []) if cands else []
@@ -473,15 +525,17 @@ async def chat_completion(
                     headers["X-Title"] = "DroneLab Robotics Workbench"
                 payload = {
                     "model": eff_model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
+                    "messages": [{"role": "system", "content": system_prompt}, *turns],
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                 }
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
+                extra = {}
+                if reasoning_effort:
+                    if p == "openrouter":
+                        extra = {"reasoning": {"effort": clamp_effort(eff_model, reasoning_effort)}}
+                    elif p in ("openai", "deepseek"):
+                        extra = {"reasoning_effort": "high" if reasoning_effort in ("xhigh", "max") else reasoning_effort}
+                resp = await _post(client, url, payload, extra, headers=headers)
                 data = resp.json()
                 choices = data.get("choices", [])
                 msg = choices[0].get("message", {}) if choices else {}

@@ -8,7 +8,6 @@ import logging
 import math
 import re
 import time
-import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -61,6 +60,7 @@ from backend.schemas.models import (
     TerrainData,
     TreeSpec,
 )
+from backend.sim_state import apply_manual_patch, apply_world_asset, sync_rl_env, sync_rl_robot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("dronelab.main")
@@ -144,30 +144,6 @@ def _try_load_rl_manager(engine: PhysicsEngine) -> Any:
     except Exception as exc:
         logger.warning("OnlineRLManager not attached yet (running preview fallback): %s", exc)
         return None
-
-
-def _sync_rl_robot(mgr: Any, robot: RobotSpec, engine: PhysicsEngine) -> None:
-    if mgr is None:
-        return
-    try:
-        if hasattr(mgr, "on_robot_changed"):
-            mgr.on_robot_changed(robot)
-        elif hasattr(mgr, "bind_engine"):
-            mgr.bind_engine(engine)
-    except Exception as exc:
-        logger.warning("Failed syncing robot to RL manager: %s", exc)
-
-
-def _sync_rl_env(mgr: Any, env: EnvironmentSpec, engine: PhysicsEngine) -> None:
-    if mgr is None:
-        return
-    try:
-        if hasattr(mgr, "on_env_changed"):
-            mgr.on_env_changed(env)
-        elif hasattr(mgr, "bind_engine"):
-            mgr.bind_engine(engine)
-    except Exception as exc:
-        logger.warning("Failed syncing env to RL manager: %s", exc)
 
 
 hub = WSConnectionHub()
@@ -287,7 +263,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 @app.middleware("http")
 async def _security_headers_middleware(request, call_next):
     response = await call_next(request)
@@ -370,7 +345,7 @@ async def set_active_robot(payload: Dict[str, Any]) -> Dict[str, Any]:
     robot = robot.model_copy(update={"derived_metrics": compute_derived_metrics(robot)})
     app.state.active_robot = robot
     app.state.physics_engine.set_robot(robot)
-    _sync_rl_robot(app.state.rl_manager, robot, app.state.physics_engine)
+    sync_rl_robot(app.state.rl_manager, robot, app.state.physics_engine)
     return robot.model_dump()
 
 
@@ -389,7 +364,7 @@ async def upload_robot_cad(file: UploadFile = File(...)) -> Dict[str, Any]:
     robot = RobotSpec(**result["robot"])
     app.state.active_robot = robot
     app.state.physics_engine.set_robot(robot)
-    _sync_rl_robot(app.state.rl_manager, robot, app.state.physics_engine)
+    sync_rl_robot(app.state.rl_manager, robot, app.state.physics_engine)
     notes = result.get("notes") or []
     return {
         **result,
@@ -414,37 +389,8 @@ async def upload_robot_manual(
     patch = parsed.get("extracted_patch") or {}
     c_list = parsed.get("citations") or []
     citations_map = {str(c["field"]): str(c.get("citation", c.get("raw_match", ""))) for c in c_list if "field" in c}
-    applied_fields: List[str] = []
+    applied_fields: List[str] = apply_manual_patch(app, patch) if apply and isinstance(patch, dict) and patch else []
     robot: RobotSpec = app.state.active_robot
-
-    if apply and isinstance(patch, dict) and patch:
-        updates: Dict[str, Any] = {}
-        if "mass_kg" in patch:
-            updates["mass_kg"] = max(0.02, float(patch["mass_kg"]))
-            applied_fields.append("mass_kg")
-        if "wheelbase_m" in patch:
-            updates["wheelbase_m"] = max(0.05, float(patch["wheelbase_m"]))
-            applied_fields.append("wheelbase_m")
-        if "dimensions_m" in patch and isinstance(patch["dimensions_m"], list) and len(patch["dimensions_m"]) == 3:
-            updates["dimensions_m"] = [max(0.03, float(v)) for v in patch["dimensions_m"]]
-            applied_fields.append("dimensions_m")
-        if "battery" in patch and isinstance(patch["battery"], dict):
-            batt = robot.battery.model_copy(update={k: v for k, v in patch["battery"].items() if hasattr(robot.battery, k)})
-            updates["battery"] = batt
-            applied_fields.extend(f"battery.{k}" for k in patch["battery"].keys() if hasattr(robot.battery, k))
-        if "kv_rpm_per_v" in patch:
-            kv = float(patch["kv_rpm_per_v"])
-            updates["actuators"] = [
-                a.model_copy(update={"kv_rpm_per_v": kv}) if a.type in ("rotor", "thruster") else a
-                for a in robot.actuators
-            ]
-            applied_fields.append("actuators.kv_rpm_per_v")
-        if updates:
-            robot = robot.model_copy(update=updates)
-            robot = robot.model_copy(update={"derived_metrics": compute_derived_metrics(robot)})
-            app.state.active_robot = robot
-            app.state.physics_engine.set_robot(robot)
-            _sync_rl_robot(app.state.rl_manager, robot, app.state.physics_engine)
 
     return {
         "extracted": patch,
@@ -508,7 +454,7 @@ async def set_active_environment(payload: Dict[str, Any]) -> Dict[str, Any]:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     app.state.active_env = env
-    _sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
+    sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
     return env.model_dump()
 
 
@@ -531,7 +477,7 @@ async def fetch_geo_environment(req: FetchGeoRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"Real-world GIS fetch failed (no synthetic fallback): {exc}")
     app.state.active_env = env
     app.state.physics_engine.set_environment(env)
-    _sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
+    sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
     return env.model_dump()
 
 
@@ -540,23 +486,7 @@ async def upload_environment_3d(file: UploadFile = File(...)) -> Dict[str, Any]:
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded 3D world file is empty.")
-    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(file.filename or "scene.glb").name)
-    stored_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
-    stored_path = ENV_ASSETS_DIR / stored_name
-    stored_path.write_bytes(content)
-
-    env: EnvironmentSpec = app.state.active_env
-    updated = env.model_copy(
-        update={
-            "source": "imported_3d",
-            "world_asset_url": f"/api/assets/environments/{stored_name}",
-            "source_metadata": {**env.source_metadata, "imported_file": stored_name},
-        }
-    )
-    app.state.active_env = updated
-    app.state.physics_engine.set_environment(updated)
-    _sync_rl_env(app.state.rl_manager, updated, app.state.physics_engine)
-    return updated.model_dump()
+    return apply_world_asset(app, file.filename or "scene.glb", content).model_dump()
 
 
 def _sample_course_terrain(terrain: TerrainData, x: float, y: float) -> float:
@@ -848,7 +778,7 @@ async def build_environment_course(req: CourseBuildRequest) -> Dict[str, Any]:
     env = _build_procedural_course(req, current_env)
     app.state.active_env = env
     app.state.physics_engine.set_environment(env)
-    _sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
+    sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
     return env.model_dump()
 
 
@@ -955,6 +885,12 @@ try:
 except Exception as exc:
     logger.warning("rl_router not mounted yet: %s", exc)
 
+from backend.ai.lucia.router import lucia_router
+from backend.ai.relay import relay_router
+
+app.include_router(lucia_router)
+app.include_router(relay_router)
+
 try:
     from backend.gis.realworld.router import realworld_router
 
@@ -962,3 +898,4 @@ try:
     logger.info("Mounted realworld_router (/api/geo/*, /api/environments/realworld/*)")
 except Exception as exc:
     logger.warning("realworld_router not mounted yet: %s", exc)
+
