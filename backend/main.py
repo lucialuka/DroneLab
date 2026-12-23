@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 import re
 import time
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ import torch
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.catalog import (
@@ -60,6 +62,7 @@ from backend.schemas.models import (
     TerrainData,
     TreeSpec,
 )
+from backend.local_security import LocalAppGuard
 from backend.sim_state import apply_manual_patch, apply_world_asset, sync_rl_env, sync_rl_robot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -262,6 +265,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_app_token = os.getenv("DRONELAB_APP_TOKEN", "").strip()
+if _app_token:
+    app.add_middleware(LocalAppGuard, token=_app_token, port=int(os.getenv("PORT") or BACKEND_PORT))
+
 
 @app.middleware("http")
 async def _security_headers_middleware(request, call_next):
@@ -899,3 +907,8 @@ try:
 except Exception as exc:
     logger.warning("realworld_router not mounted yet: %s", exc)
 
+
+# The desktop app serves the built UI from this process. Mounted last so it never shadows the API.
+_ui_dir = os.getenv("DRONELAB_UI_DIR", "").strip()
+if _ui_dir and (Path(_ui_dir) / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=_ui_dir, html=True), name="ui")
