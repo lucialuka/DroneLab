@@ -199,6 +199,20 @@ def test_unsupported_attachment_is_rejected(client):
     assert res.status_code == 400
 
 
+def test_yaml_manual_is_accepted_and_survives_a_registry_reset(client):
+    from backend.ai.lucia import attachments
+
+    res = client.post("/api/lucia/attachments", files={"file": ("motors.yaml", b"kv: 920\n", "text/yaml")})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["kind"] == "manual"
+    attachments._REGISTRY.clear()
+    restored = attachments.get_attachment(body["id"])
+    assert restored is not None
+    assert restored.name == "motors.yaml"
+    assert restored.path.read_bytes() == b"kv: 920\n"
+
+
 def test_relay_is_off_unless_this_is_a_server(client):
     body = {"role": "builder", "messages": [{"role": "user", "content": "hi"}]}
     assert client.post("/api/relay/v1/chat", json=body).status_code == 404

@@ -45,8 +45,8 @@ export function GlassSelect({
       name={name}
     >
       <div className={`flex w-64 flex-col gap-1.5 ${className}`}>
-        <SelectLabel className="text-xs font-medium text-neutral-300">{label}</SelectLabel>
-        <SelectTrigger className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg border border-white/12 bg-white/[0.05] pr-3 pl-3.5 text-[13px] font-medium text-white outline-none select-none transition-colors duration-150 hover:border-white/20 hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-1 focus-visible:ring-offset-black disabled:cursor-not-allowed disabled:opacity-40">
+        <SelectLabel className="text-xs font-medium text-muted">{label}</SelectLabel>
+        <SelectTrigger className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg border border-white/12 bg-white/[0.05] pr-3 pl-3.5 text-[13px] font-medium text-ink outline-none select-none transition-colors duration-150 hover:border-white/20 hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-1 focus-visible:ring-offset-canvas disabled:cursor-not-allowed disabled:opacity-40">
           <SelectValue />
           <svg
             aria-hidden
@@ -64,7 +64,7 @@ export function GlassSelect({
       </div>
       <SelectContent
         sideOffset={6}
-        className="z-50 min-w-[var(--trigger-width,12rem)] rounded-xl border border-white/[0.12] bg-[#141414]/95 p-1 text-[13px] text-[#F5F4F0] shadow-lg backdrop-blur-xl outline-none"
+        className="z-50 min-w-[var(--trigger-width,12rem)] rounded-xl border border-white/[0.12] bg-raised/95 p-1 text-[13px] text-ink shadow-lg backdrop-blur-xl outline-none"
       >
         <SelectList className="max-h-72 overflow-y-auto rounded-lg outline-none">
           {options.map((o) => (
@@ -72,7 +72,7 @@ export function GlassSelect({
               key={o.value}
               value={o.value}
               disabled={o.disabled}
-              className="relative flex h-8 cursor-pointer items-center rounded-md px-2.5 font-medium text-neutral-200 outline-none select-none transition-colors duration-150 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 data-[highlighted]:bg-white/10 data-[highlighted]:text-white data-[selected]:bg-white/12 data-[selected]:font-semibold data-[selected]:text-white"
+              className="relative flex h-8 cursor-pointer items-center rounded-md px-2.5 font-medium text-ink outline-none select-none transition-colors duration-150 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 data-[highlighted]:bg-white/10 data-[highlighted]:text-ink data-[selected]:bg-white/12 data-[selected]:font-semibold data-[selected]:text-ink"
             >
               {o.label}
             </SelectItem>

@@ -17,7 +17,7 @@ ROBOT_EXTS = {
     ".3mf", ".step", ".stp", ".igs", ".iges", ".usd", ".usda", ".json", ".param",
 }
 MESH_EXTS = {".stl", ".obj", ".dae", ".gltf", ".glb", ".ply", ".3mf"}
-MANUAL_EXTS = {".pdf", ".txt", ".md", ".csv"}
+MANUAL_EXTS = {".pdf", ".txt", ".md", ".csv", ".yaml", ".yml"}
 
 
 @dataclass
@@ -61,7 +61,21 @@ def save_attachment(filename: str, content: bytes) -> Attachment:
 
 
 def get_attachment(att_id: str) -> Optional[Attachment]:
-    return _REGISTRY.get(str(att_id))
+    key = str(att_id)
+    found = _REGISTRY.get(key)
+    if found:
+        return found
+    # The engine can restart while the studio still holds an attachment id.
+    if not key or not ATTACHMENTS_DIR.is_dir():
+        return None
+    matches = sorted(ATTACHMENTS_DIR.glob(f"{key}_*"))
+    if len(matches) != 1 or not matches[0].is_file():
+        return None
+    path = matches[0]
+    name = path.name.split("_", 1)[1]
+    attachment = Attachment(id=key, name=name, path=path, size=path.stat().st_size, kind=classify(name))
+    _REGISTRY[key] = attachment
+    return attachment
 
 
 def resolve_many(ids: List[str]) -> List[Attachment]:
