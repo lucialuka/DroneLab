@@ -4,7 +4,7 @@ import { CompatReport, DesktopCompatSpec, HealthPayload } from '../shared/types'
 
 export const DEFAULT_COMPAT_SPEC: DesktopCompatSpec = {
   minShellVersion: '1.0.0',
-  recommendedShellVersion: '1.0.0',
+  recommendedShellVersion: '1.0.1',
   apiHealthPath: '/api/health',
   uiPort: 5173,
   apiPort: 8420,

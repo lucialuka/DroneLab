@@ -1,21 +1,21 @@
 # DroneLab
 
-DroneLab is a full-stack robotics and drone RL simulation studio featuring a 6-DoF RK4 multi-domain physics engine, 25+ real-world robot models, CAD/URDF/SDF/MJCF/manual import, AWS Terrarium + OpenStreetMap 3D terrain loading, dynamic physical incidents, online PyTorch RL training with live human-in-the-loop keyboard override (BC/DAgger), remote SSH training, and a collaborative AI triad copilot wrapped in a pure black Liquid Glass workbench.
+DroneLab (`v1.0.1`) is a full-stack robotics and drone RL simulation studio featuring a 6-DoF RK4 multi-domain physics engine, 25+ real-world robot models, CAD/URDF/SDF/MJCF/manual import, AWS Terrarium + OpenStreetMap 3D terrain loading, dynamic physical incidents, online PyTorch RL training with live human-in-the-loop keyboard override (BC/DAgger), remote SSH training, and a collaborative AI triad copilot wrapped in a pure black Liquid Glass workbench with unified Anthropic series typography (`Anthropic Serif`, `Anthropic Sans`, `Anthropic Mono`).
 
-## Download Desktop App (macOS)
+## Download Desktop App (macOS — v1.0.1)
 
-DroneLab ships as a native macOS desktop app for **Apple Silicon** and **Mac Intel** (macOS 12+). Download, drag to *Applications*, open — it has its own window, native menu and control panel, and stays in sync with the local DroneLab server.
+DroneLab ships as a native macOS desktop app (`v1.0.1`) for both **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)** (macOS 12+). Download, drag to *Applications*, open — it has its own window, native menu, Anthropic series typography matching the local server studio, and stays in sync with the local DroneLab server.
 
-| Mac | Download |
+| Mac | Latest Download (`v1.0.1`) |
 | --- | --- |
-| Apple Silicon (M1/M2/M3/M4) | [**DroneLab-macOS-arm64.dmg**](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
-| Mac Intel | [**DroneLab-macOS-x64.dmg**](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+| Apple Silicon (M1/M2/M3/M4, `arm64`) | [**DroneLab-macOS-arm64.dmg**](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| Mac Intel (`x64`) | [**DroneLab-macOS-x64.dmg**](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
 
-All versions, checksums and release notes: [GitHub Releases](https://github.com/lucialuka/DroneLab/releases).
+All versions (`desktop-v1.0.1`), checksums (`SHA256SUMS.txt`), and release notes: [GitHub Releases](https://github.com/lucialuka/DroneLab/releases).
 
 - **Attach, managed or cloud**: attach to a server you already started with `./start.sh`, let the app set up and run its own local workspace, or open the hosted studio.
-- **Live status**: the side panel shows UI/API health, latency and logs, and auto-loads the studio as soon as the server is up.
-- **Easy updates**: the studio content updates with a `git pull` from the app (no new `.dmg`); the app shell itself updates via GitHub Releases.
+- **Live status**: the unified top bar and launcher show UI/API health, latency and logs, and auto-load the studio as soon as the server is up.
+- **Easy updates**: the studio content updates with a `git pull` from the app (no new `.dmg`); the app shell itself updates via GitHub Releases (`desktop-v1.0.1`).
 - First launch of an unsigned build: right-click the app → **Open**, or run `xattr -dr com.apple.quarantine /Applications/DroneLab.app`.
 
 Details: [`docs/DESKTOP.md`](docs/DESKTOP.md). Source: [`desktop/`](desktop/).

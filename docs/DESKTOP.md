@@ -1,10 +1,10 @@
-# DroneLab Desktop (macOS)
+# DroneLab Desktop (macOS — v1.0.1)
 
-Native Electron app for **Apple Silicon (arm64)** and **Mac Intel (x64)**, macOS 12+. It is a thin shell: the studio itself is always served by the DroneLab server (`frontend/` on `:5173`, `backend/` on `:8420`), so the local serving stack (`start.sh`) keeps working exactly as before.
+Native Electron app (`v1.0.1`, release tag `desktop-v1.0.1`) for both **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)**, macOS 12+. It is a thin shell: the studio itself is always served by the DroneLab server (`frontend/` on `:5173`, `backend/` on `:8420`), so the local serving stack (`start.sh`) keeps working exactly as before.
 
-**Download**
-- Apple Silicon: <https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg>
-- Mac Intel: <https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg>
+**Download (`v1.0.1`)**
+- Apple Silicon (`arm64`): <https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg>
+- Mac Intel (`x64`): <https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg>
 - All releases + `SHA256SUMS.txt`: <https://github.com/lucialuka/DroneLab/releases>
 
 ## Install
@@ -20,7 +20,7 @@ Native Electron app for **Apple Silicon (arm64)** and **Mac Intel (x64)**, macOS
 | **Managed Local Workspace** (`local-managed`) | The app starts/stops backend + frontend from a local repo. First run offers a setup wizard that clones the repo into the app's user-data folder, creates `backend/.venv`, and installs pip + npm dependencies (needs `git`, `python3 ≥ 3.10`, `node`/`npm`). |
 | **DroneLab Cloud** (`cloud-hosted`) | Opens the hosted studio; no local dependencies. |
 
-Layout: pure black (`#000000`) with a minimal 42 px unified macOS top toolbar (wordmark, centered `Studio / Launcher / Setup / Settings` segmented control, live UI/API status dots, profile switcher, reload & logs — no left sidebar). In Studio mode the embedded `WebContentsView` fills 100% of the window width below the toolbar. The main process polls UI and `/api/health` every ~2 s, auto-loads the studio when it comes up, falls back to the launcher when it goes down, and recovers on restart without interrupting Setup or Settings. Menu: `Cmd+1` studio, `Cmd+2` launcher, `Cmd+3` setup wizard, `Cmd+Shift+T` toggle compact toolbar, `Cmd+Shift+S` start stack, `Cmd+,` settings.
+Layout & Typography: pure black (`#000000`) with warm ivory (`#F5F4F0`) neutrals, unified **Anthropic series typography** (`Anthropic Serif` for headings/wordmark, `Anthropic Sans` for UI text & controls, `Anthropic Mono` for telemetry/logs — matching the local server studio), and a minimal 42 px unified macOS top toolbar (wordmark, centered `Studio / Launcher / Setup / Settings` segmented control, live UI/API status dots, profile switcher, reload & logs — no left sidebar). In Studio mode the embedded `WebContentsView` fills 100% of the window width below the toolbar. The main process polls UI and `/api/health` every ~2 s, auto-loads the studio when it comes up, falls back to the launcher when it goes down, and recovers on restart without interrupting Setup or Settings. Menu: `Cmd+1` studio, `Cmd+2` launcher, `Cmd+3` setup wizard, `Cmd+Shift+T` toggle compact toolbar, `Cmd+Shift+S` start stack, `Cmd+,` settings.
 
 ## Updates (two layers)
 
@@ -30,7 +30,7 @@ Layout: pure black (`#000000`) with a minimal 42 px unified macOS top toolbar (w
 ### Compatibility contract
 `desktop/src/main/compat.ts` reads an optional `desktop-compat.json` in the workspace root (sample: `desktop/desktop-compat.example.json`) and `/api/health`:
 ```json
-{ "minShellVersion": "1.0.0", "recommendedShellVersion": "1.1.0", "apiHealthPath": "/api/health", "uiPort": 5173, "apiPort": 8420 }
+{ "minShellVersion": "1.0.0", "recommendedShellVersion": "1.0.1", "apiHealthPath": "/api/health", "uiPort": 5173, "apiPort": 8420 }
 ```
 If the shell is older than `minShellVersion` the panel asks the user to upgrade. Missing file ⇒ defaults. Add the file to the repo root only when upstream needs to force a shell upgrade.
 
