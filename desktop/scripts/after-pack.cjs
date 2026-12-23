@@ -15,11 +15,19 @@ exports.default = async function afterPack(context) {
   }
   if (!mac) return;
   const appPath = path.resolve(resources, '..', '..');
-  // iCloud Desktop and Finder copies stamp FinderInfo, and codesign refuses that.
-  execFileSync('xattr', ['-cr', appPath], { stdio: 'inherit' });
-  // Ad-hoc signature so unsigned builds still open on Apple Silicon. A Developer ID
-  // identity, when configured, re-signs over this afterwards.
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], {
-    stdio: 'inherit',
-  });
+  // iCloud Desktop re-stamps FinderInfo as soon as it is cleared, and codesign
+  // refuses that. Sign a copy in the temp folder, which File Provider does not watch.
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-sign-'));
+  const staged = path.join(stage, path.basename(appPath));
+  try {
+    execFileSync('ditto', [appPath, staged], { stdio: 'inherit' });
+    execFileSync('xattr', ['-cr', staged], { stdio: 'inherit' });
+    // Ad-hoc signature so unsigned builds still open on Apple Silicon. A Developer ID
+    // identity, when configured, re-signs over this afterwards.
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', staged], { stdio: 'inherit' });
+    fs.rmSync(appPath, { recursive: true, force: true });
+    execFileSync('ditto', [staged, appPath], { stdio: 'inherit' });
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
 };
