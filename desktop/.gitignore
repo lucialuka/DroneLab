@@ -6,3 +6,5 @@ build/icon.icns
 build/*.iconset/
 .DS_Store
 *.log
+engine/
+.cache/

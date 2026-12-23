@@ -19,4 +19,6 @@ desktop/node_modules/
 desktop/dist/
 desktop/dist-test/
 desktop/release/
+desktop/engine/
+desktop/.cache/
 desktop/build/icon.icns

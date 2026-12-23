@@ -12,10 +12,17 @@ files:
 
 asar: true
 
+# The private Python runtime, backend and UI staged by scripts/build-engine.mjs.
+extraResources:
+  - from: engine/${arch}
+    to: engine
+
+afterPack: scripts/after-pack.cjs
+
 mac:
   artifactName: ${productName}-${version}-${arch}-mac.${ext}
   category: public.app-category.developer-tools
-  icon: build/icon.icns
+  icon: build/icon.png
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
