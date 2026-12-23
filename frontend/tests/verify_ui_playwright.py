@@ -8,7 +8,7 @@ Covers SPEC.md §1-§4:
 - R2: Zero top-left wave/distortion overlays ([data-glass-gather], [data-sweep-band]).
 - R3: Pre/post functional parity across all 4 stages (Device, World, Train, Dataset),
       all subtabs, TopBar controls, HudOverlay toggles, GlobeMapPicker,
-      AIConnectionPanel, keyboard shortcuts (M, H, R, B), and ?rwfixture=1
+      Lucia panel, keyboard shortcuts (M, H, R, B), and ?rwfixture=1
       (including no duplicate Collision Wireframe Overlay switch in EnvironmentPanel).
 - Runtime health: Zero uncaught pageerror and zero console.error messages.
 
@@ -609,6 +609,16 @@ def install_mock_routes(page: Page, state: MockBackendState) -> None:
         elif path == "/api/dataset/clear":
             state.transitions_cleared = True
             json_ok({"ok": True})
+        elif path == "/api/lucia/status":
+            json_ok({
+                "name": "Lucia",
+                "connection": "relay",
+                "provider": "",
+                "models": ["Nemotron 3 Ultra", "Muse Ember 1.1", "DeepSeek"],
+                "modes": ["plan", "auto", "bypass"],
+                "efforts": ["medium", "high", "xhigh", "max"],
+                "public_mode": False,
+            })
         elif path == "/api/ai/status":
             json_ok(state.ai_status)
         elif path == "/api/ai/config":
@@ -758,7 +768,7 @@ def run_suite(base_url: str, mock_api: bool) -> tuple[list[CheckResult], list[st
         header = page.locator("header")
         topbar_checks = [
             header.get_by_label("Toggle left inspector panel").is_visible(),
-            header.get_by_label("Toggle AI assistant panel").is_visible(),
+            header.get_by_label("Toggle Lucia panel").is_visible(),
             header.get_by_text("Device", exact=True).is_visible(),
             header.get_by_text("World", exact=True).is_visible(),
             header.get_by_text("Train", exact=True).is_visible(),
@@ -921,7 +931,7 @@ def run_suite(base_url: str, mock_api: bool) -> tuple[list[CheckResult], list[st
             dr_switch = left_aside.get_by_role("switch", name="Domain Randomization")
             dr_switch.click()
             parallel_ok = left_aside.get_by_role("button", name="Run Headless Parallel Train").is_visible()
-            preset_1b_ok = left_aside.get_by_role("button", name="Qwen2.5-1.5B-Instruct").is_visible()
+            preset_1b_ok = left_aside.get_by_role("button", name="Qwen2.5-1.5B").is_visible()
 
             left_aside.get_by_role("button", name="Models", exact=True).click()
             hf_ok = left_aside.get_by_role("button", name="Search", exact=True).is_visible()
@@ -961,29 +971,32 @@ def run_suite(base_url: str, mock_api: bool) -> tuple[list[CheckResult], list[st
         except Exception as exc:
             record("Stage 4 DatasetExplorer (KPIs, charts, export, tables)", False, str(exc))
 
-        # 8. RightPanel: AIConnectionPanel (Free Triad, BYOK, OAuth, quick chips, composer)
-        log("-> RightPanel AIConnectionPanel")
+        # 8. RightPanel: Lucia (modes, efforts, connection settings, composer)
+        log("-> RightPanel Lucia")
         right_aside = page.locator("main > aside").last
         try:
-            right_aside.get_by_label("Configure AI connections").click()
+            lucia_ok = right_aside.get_by_role("heading", name="Lucia").is_visible()
+            mode_ok = right_aside.get_by_label("Permission mode").is_visible()
+            effort_ok = right_aside.get_by_label("Reasoning effort").is_visible()
+            modes = right_aside.get_by_label("Permission mode").locator("option").all_text_contents()
+            efforts = right_aside.get_by_label("Reasoning effort").locator("option").all_text_contents()
+            right_aside.get_by_label("Lucia connection settings").click()
             page.wait_for_timeout(100)
-            right_aside.get_by_role("button", name="Free Triad", exact=True).click()
-            right_aside.get_by_role("button", name="Test", exact=True).click()
-            page.wait_for_timeout(100)
-
-            right_aside.get_by_role("button", name="BYOK", exact=True).click()
-            byok_ok = right_aside.get_by_role("button", name="Save & Use").is_visible()
-
-            right_aside.get_by_role("button", name="OAuth", exact=True).click()
-            oauth_ok = right_aside.get_by_text("OpenAI ChatGPT / Codex").is_visible() and right_aside.get_by_text("Google Gemini CLI").is_visible()
-
-            right_aside.get_by_label("Configure AI connections").click()
-            chips_ok = all(right_aside.get_by_role("button", name=c, exact=True).is_visible() for c in ("Design Drone", "Build World", "Add Incidents", "Tune Reward"))
-            right_aside.get_by_role("button", name="Design Drone", exact=True).click()
-            page.wait_for_timeout(200)
-            record("RightPanel AIConnectionPanel (Triad, BYOK, OAuth, chips)", byok_ok and oauth_ok and chips_ok)
+            right_aside.get_by_role("tab", name="My key").click()
+            byok_ok = right_aside.get_by_role("button", name="Save and use").is_visible()
+            right_aside.get_by_role("tab", name="Sign in").click()
+            oauth_ok = right_aside.get_by_text("ChatGPT / Codex").is_visible() and right_aside.get_by_text("Google Gemini CLI").is_visible()
+            right_aside.get_by_label("Lucia connection settings").click()
+            chips_ok = right_aside.get_by_role("button", name="Build a slalom course with 20 obstacles").is_visible()
+            composer_ok = right_aside.get_by_label("Message Lucia").is_visible()
+            record(
+                "RightPanel Lucia (modes, efforts, key, sign-in, composer)",
+                lucia_ok and mode_ok and effort_ok and byok_ok and oauth_ok and chips_ok and composer_ok
+                and modes == ["Plan", "Auto", "Without permission"]
+                and efforts == ["Medium", "High", "Extra high", "Max"],
+            )
         except Exception as exc:
-            record("RightPanel AIConnectionPanel (Triad, BYOK, OAuth, chips)", False, str(exc))
+            record("RightPanel Lucia (modes, efforts, key, sign-in, composer)", False, str(exc))
 
         # 9. Global Keyboard Shortcuts (M, H, R, B)
         log("-> Keyboard shortcuts")
