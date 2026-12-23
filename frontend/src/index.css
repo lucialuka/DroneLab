@@ -1,21 +1,42 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
+@theme {
+  --font-serif: "Anthropic Serif", "Newsreader", "Tiempos Headline", "Copernicus", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --font-sans: "Anthropic Sans", "Styrene B", "Styrene A", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-mono: "Anthropic Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
+
+    /* Pure black neutral system (zero dark-blue tint) */
     --surface-base: #000000;
-    --surface-panel: #08090c;
-    --surface-elevated: #0f1116;
-    --surface-popover: #111318;
-    --border-subtle: rgba(255, 255, 255, 0.1);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --text-primary: #f5f5f7;
-    --text-secondary: #9a9da6;
-    --accent-blue: #3291ff;
-    --accent-emerald: #10b981;
-    --accent-amber: #f59e0b;
-    --accent-rose: #f43f5e;
+    --surface-panel: #080808;
+    --surface-elevated: #111111;
+    --surface-popover: #141414;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+
+    /* Anthropic warm ivory neutrals on pure black */
+    --text-primary: #F5F4F0;
+    --text-secondary: #A3A19C;
+    --text-tertiary: #6F6E6A;
+
+    /* Restrained accent & Apple system semantic colors */
+    --accent-primary: #D97757;
+    --accent-blue: #F5F4F0;
+    --accent-emerald: #30D158;
+    --accent-amber: #FF9F0A;
+    --accent-rose: #FF453A;
+
+    /* Anthropic series typography (100% offline-ready on macOS) */
+    --font-serif: "Anthropic Serif", "Newsreader", "Tiempos Headline", "Copernicus", "Iowan Old Style", Georgia, "Times New Roman", serif;
+    --font-sans: "Anthropic Sans", "Styrene B", "Styrene A", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --font-mono: "Anthropic Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   html,
@@ -26,14 +47,42 @@
     margin: 0;
     padding: 0;
     background: #000000;
-    color: #f5f5f7;
+    color: var(--text-primary);
     color-scheme: dark;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-sans);
+    letter-spacing: -0.005em;
+    line-height: 1.45;
     overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: var(--font-sans);
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-serif-display {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+    letter-spacing: -0.02em;
+    font-weight: 500;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom sleek dark scrollbars for internal scrolling panels */
+/* Custom sleek neutral scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -52,33 +101,39 @@
   background: rgba(255, 255, 255, 0.24);
 }
 
-/* Ensure native select/input/textarea inherit crisp dark styling */
 input,
 textarea,
 select {
   color-scheme: dark;
 }
 
+/* Tactile Apple Design press feedback on buttons */
+button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition: transform 90ms ease-out;
+}
+
 @layer components {
   .studio-panel {
     background: var(--surface-panel);
     border: 1px solid var(--border-subtle);
+    transition: border-color 180ms var(--ease-spring), opacity 180ms ease;
   }
 
   .studio-section {
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.075);
     transition: border-color 150ms ease, background-color 150ms ease;
   }
 
   .studio-section:hover {
-    border-color: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.12);
   }
 
   .studio-input {
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #f5f5f7;
+    color: var(--text-primary);
     border-radius: 8px;
     padding: 0 10px;
     height: 36px;
@@ -92,14 +147,14 @@ select {
   }
 
   .studio-input:focus {
-    border-color: #3291ff;
-    background: rgba(50, 145, 255, 0.06);
+    border-color: var(--accent-primary);
+    background: rgba(255, 255, 255, 0.06);
   }
 
   .studio-textarea {
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #f5f5f7;
+    color: var(--text-primary);
     border-radius: 8px;
     padding: 8px 10px;
     font-size: 13px;
@@ -113,7 +168,35 @@ select {
   }
 
   .studio-textarea:focus {
-    border-color: #3291ff;
-    background: rgba(50, 145, 255, 0.06);
+    border-color: var(--accent-primary);
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
+
+/* Apple Design accessibility signals */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  button:active:not(:disabled) {
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .studio-panel {
+    background: #0A0A0A;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border-subtle: rgba(255, 255, 255, 0.24);
+    --border-strong: rgba(255, 255, 255, 0.42);
+    --text-secondary: #D4D2CC;
   }
 }

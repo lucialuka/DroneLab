@@ -123,8 +123,8 @@ export function buildApplicationMenu(callbacks: MenuCallbacks): Menu {
       label: 'View',
       submenu: [
         {
-          label: 'Toggle Side Panel',
-          accelerator: 'CmdOrCtrl+B',
+          label: 'Toggle Compact Toolbar',
+          accelerator: 'CmdOrCtrl+Shift+T',
           click: () => callbacks.onToggleSidebar(),
         },
         { role: 'togglefullscreen' },

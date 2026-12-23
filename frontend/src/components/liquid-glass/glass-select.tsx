@@ -46,7 +46,7 @@ export function GlassSelect({
     >
       <div className={`flex w-64 flex-col gap-1.5 ${className}`}>
         <SelectLabel className="text-xs font-medium text-neutral-300">{label}</SelectLabel>
-        <SelectTrigger className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg border border-white/12 bg-white/[0.05] pr-3 pl-3.5 text-[13px] font-medium text-white outline-none select-none transition-colors duration-150 hover:border-white/20 hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-1 focus-visible:ring-offset-black disabled:cursor-not-allowed disabled:opacity-40">
+        <SelectTrigger className="flex h-9 w-full cursor-pointer items-center justify-between rounded-lg border border-white/12 bg-white/[0.05] pr-3 pl-3.5 text-[13px] font-medium text-white outline-none select-none transition-colors duration-150 hover:border-white/20 hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-1 focus-visible:ring-offset-black disabled:cursor-not-allowed disabled:opacity-40">
           <SelectValue />
           <svg
             aria-hidden
@@ -64,7 +64,7 @@ export function GlassSelect({
       </div>
       <SelectContent
         sideOffset={6}
-        className="z-50 min-w-[var(--trigger-width,12rem)] rounded-xl border border-white/12 bg-[#111318]/95 p-1 text-[13px] text-white shadow-lg backdrop-blur-md outline-none"
+        className="z-50 min-w-[var(--trigger-width,12rem)] rounded-xl border border-white/[0.12] bg-[#141414]/95 p-1 text-[13px] text-[#F5F4F0] shadow-lg backdrop-blur-xl outline-none"
       >
         <SelectList className="max-h-72 overflow-y-auto rounded-lg outline-none">
           {options.map((o) => (

@@ -102,8 +102,8 @@ function makeRoadLabelSprite(text: string): THREE.Sprite {
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)'
   ctx.lineWidth = 2
   ctx.stroke()
-  ctx.fillStyle = '#f8fafc'
-  ctx.font = '600 22px -apple-system, BlinkMacSystemFont, sans-serif'
+  ctx.fillStyle = '#F5F4F0'
+  ctx.font = '600 22px "Anthropic Sans", "Styrene B", "Styrene A", -apple-system, BlinkMacSystemFont, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(text.slice(0, 22), 128, 29)

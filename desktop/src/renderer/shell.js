@@ -1,6 +1,14 @@
 (() => {
   const api = window.dronelabDesktop;
-  if (!api) return;
+  if (!api) {
+    const errEl = document.getElementById('banner-failure');
+    const msgEl = document.getElementById('banner-failure-msg');
+    if (errEl && msgEl) {
+      errEl.hidden = false;
+      msgEl.textContent = 'Desktop IPC bridge failed to load. Please restart DroneLab.';
+    }
+    return;
+  }
 
   const state = {
     config: null,
@@ -10,7 +18,7 @@
     layout: {
       viewMode: 'launcher',
       sidebarCollapsed: false,
-      sidebarWidth: 296,
+      sidebarWidth: 0,
       panelLoaded: false,
       panelFailureReason: null,
     },
@@ -18,6 +26,10 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const on = (id, event, handler) => {
+    const el = $(id);
+    if (el) el.addEventListener(event, handler);
+  };
 
   function escapeHtml(str) {
     return String(str)
@@ -54,13 +66,15 @@
 
   function renderLayout() {
     const appEl = $('app');
-    const collapsed = Boolean(state.layout.sidebarCollapsed);
-    appEl.classList.toggle('sidebar-collapsed', collapsed);
-    $('sidebar-toggle-icon').textContent = collapsed ? '⟩' : '⟨';
-
     const mode = state.layout.viewMode || 'launcher';
-    document.querySelectorAll('.nav-item').forEach((btn) => {
+    const compactToolbar = Boolean(state.layout.sidebarCollapsed) && mode === 'panel';
+    if (appEl) {
+      appEl.classList.toggle('toolbar-compact', compactToolbar);
+    }
+
+    document.querySelectorAll('.seg-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === mode);
+      btn.setAttribute('aria-pressed', btn.dataset.view === mode ? 'true' : 'false');
     });
 
     ['panel', 'launcher', 'wizard', 'settings'].forEach((v) => {
@@ -69,11 +83,13 @@
     });
 
     const failureBanner = $('banner-failure');
-    if (state.layout.panelFailureReason && mode !== 'panel') {
-      failureBanner.hidden = false;
-      $('banner-failure-msg').textContent = state.layout.panelFailureReason;
-    } else {
-      failureBanner.hidden = true;
+    if (failureBanner) {
+      if (state.layout.panelFailureReason && mode !== 'panel') {
+        failureBanner.hidden = false;
+        $('banner-failure-msg').textContent = state.layout.panelFailureReason;
+      } else {
+        failureBanner.hidden = true;
+      }
     }
   }
 
@@ -82,29 +98,31 @@
     if (!cfg) return;
 
     const select = $('profile-select');
-    select.innerHTML = '';
-    for (const p of cfg.profiles || []) {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name;
-      if (p.id === cfg.activeProfileId) opt.selected = true;
-      select.appendChild(opt);
+    if (select) {
+      select.innerHTML = '';
+      for (const p of cfg.profiles || []) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name;
+        if (p.id === cfg.activeProfileId) opt.selected = true;
+        select.appendChild(opt);
+      }
     }
 
-    const active = (cfg.profiles || []).find((p) => p.id === cfg.activeProfileId) || cfg.profiles[0];
+    const active =
+      (cfg.profiles || []).find((p) => p.id === cfg.activeProfileId) || (cfg.profiles || [])[0];
     if (active) {
-      $('profile-mode-desc').textContent = active.description || '';
-      $('launcher-profile-name').textContent = active.name;
-      $('launcher-profile-desc').textContent = active.description || '';
-      $('launcher-profile-pill').textContent = active.mode;
+      if ($('launcher-profile-name')) $('launcher-profile-name').textContent = active.name;
+      if ($('launcher-profile-desc')) $('launcher-profile-desc').textContent = active.description || '';
+      if ($('launcher-profile-pill')) $('launcher-profile-pill').textContent = active.mode;
     }
 
-    $('launcher-repo-path').textContent = cfg.repoPath || 'Not configured';
-    $('setting-repo-path').value = cfg.repoPath || '';
-    $('setting-repo-branch').value = cfg.repoBranch || 'main';
-    $('setting-autostart').checked = Boolean(cfg.autoStartLocalStack);
-    $('setting-autocheck').checked = cfg.autoCheckUpdates !== false;
-    $('setting-channel').value = cfg.updateChannel || 'stable';
+    if ($('launcher-repo-path')) $('launcher-repo-path').textContent = cfg.repoPath || 'Not configured';
+    if ($('setting-repo-path')) $('setting-repo-path').value = cfg.repoPath || '';
+    if ($('setting-repo-branch')) $('setting-repo-branch').value = cfg.repoBranch || 'main';
+    if ($('setting-autostart')) $('setting-autostart').checked = Boolean(cfg.autoStartLocalStack);
+    if ($('setting-autocheck')) $('setting-autocheck').checked = cfg.autoCheckUpdates !== false;
+    if ($('setting-channel')) $('setting-channel').value = cfg.updateChannel || 'stable';
   }
 
   function renderStatus() {
@@ -113,70 +131,77 @@
 
     const uiDot = $('dot-ui');
     const apiDot = $('dot-api');
-    uiDot.className = `dot ${st.uiReachable ? 'online' : 'offline'}`;
-    apiDot.className = `dot ${st.apiReachable ? 'online' : 'offline'}`;
+    if (uiDot) uiDot.className = `dot ${st.uiReachable ? 'online' : 'offline'}`;
+    if (apiDot) apiDot.className = `dot ${st.apiReachable ? 'online' : 'offline'}`;
 
-    $('text-ui').textContent = st.uiReachable
-      ? `Online${st.uiLatencyMs != null ? ` (${st.uiLatencyMs}ms)` : ''}`
-      : 'Offline';
-    $('text-api').textContent = st.apiReachable
-      ? `Online${st.apiLatencyMs != null ? ` (${st.apiLatencyMs}ms)` : ''}`
-      : 'Offline';
-    $('text-mode-badge').textContent = st.mode;
+    if ($('text-ui')) {
+      $('text-ui').textContent = st.uiReachable
+        ? `UI ${st.uiLatencyMs != null ? `${st.uiLatencyMs}ms` : 'OK'}`
+        : 'UI —';
+    }
+    if ($('text-api')) {
+      $('text-api').textContent = st.apiReachable
+        ? `API ${st.apiLatencyMs != null ? `${st.apiLatencyMs}ms` : 'OK'}`
+        : 'API —';
+    }
 
     const verLabel = [st.backendVersion, st.backendCommit ? st.backendCommit.slice(0, 7) : null]
       .filter(Boolean)
       .join(' · ');
-    if (verLabel) {
-      $('row-backend-ver').hidden = false;
-      $('text-backend-ver').textContent = verLabel;
-      $('launcher-backend-ver').textContent = verLabel;
-    } else {
-      $('row-backend-ver').hidden = true;
-      $('launcher-backend-ver').textContent = '—';
+    if ($('launcher-backend-ver')) {
+      $('launcher-backend-ver').textContent = verLabel || '—';
     }
 
-    $('panel-loading-url').textContent = st.uiUrl;
-    $('launcher-ui-url').textContent = st.uiUrl;
-    $('launcher-health-url').textContent = st.healthUrl;
-    $('launcher-checked-at').textContent = `Synced ${formatTime(st.checkedAt)}`;
+    if ($('panel-loading-url')) $('panel-loading-url').textContent = st.uiUrl;
+    if ($('launcher-ui-url')) $('launcher-ui-url').textContent = st.uiUrl;
+    if ($('launcher-health-url')) $('launcher-health-url').textContent = st.healthUrl;
+    if ($('launcher-checked-at')) $('launcher-checked-at').textContent = `Synced ${formatTime(st.checkedAt)}`;
 
     const metricUi = $('metric-ui');
-    metricUi.textContent = st.uiReachable ? 'Online' : 'Offline';
-    metricUi.className = `metric-value ${st.uiReachable ? 'online' : 'offline'}`;
-    $('metric-ui-latency').textContent = st.uiLatencyMs != null ? `${st.uiLatencyMs} ms` : 'Unreachable';
+    if (metricUi) {
+      metricUi.textContent = st.uiReachable ? 'Online' : 'Offline';
+      metricUi.className = `metric-value ${st.uiReachable ? 'online' : 'offline'}`;
+    }
+    if ($('metric-ui-latency')) {
+      $('metric-ui-latency').textContent = st.uiLatencyMs != null ? `${st.uiLatencyMs} ms` : 'Unreachable';
+    }
 
     const metricApi = $('metric-api');
-    metricApi.textContent = st.apiReachable ? 'Online' : 'Offline';
-    metricApi.className = `metric-value ${st.apiReachable ? 'online' : 'offline'}`;
-    $('metric-api-latency').textContent = st.apiLatencyMs != null ? `${st.apiLatencyMs} ms` : 'Unreachable';
+    if (metricApi) {
+      metricApi.textContent = st.apiReachable ? 'Online' : 'Offline';
+      metricApi.className = `metric-value ${st.apiReachable ? 'online' : 'offline'}`;
+    }
+    if ($('metric-api-latency')) {
+      $('metric-api-latency').textContent = st.apiLatencyMs != null ? `${st.apiLatencyMs} ms` : 'Unreachable';
+    }
 
-    $('launcher-ownership').textContent =
-      st.mode === 'cloud'
-        ? 'Hosted Cloud'
-        : st.managed
-        ? 'Managed by DroneLab Desktop'
-        : st.uiReachable || st.apiReachable
-        ? 'External local process (./start.sh)'
-        : 'Stopped';
+    if ($('launcher-ownership')) {
+      $('launcher-ownership').textContent =
+        st.mode === 'cloud'
+          ? 'Hosted Cloud'
+          : st.managed
+          ? 'Managed by DroneLab Desktop'
+          : st.uiReachable || st.apiReachable
+          ? 'External local process (./start.sh)'
+          : 'Stopped';
+    }
 
-    $('launcher-last-error').textContent = st.lastError || 'None';
+    if ($('launcher-last-error')) $('launcher-last-error').textContent = st.lastError || 'None';
 
     const isCloud = st.mode === 'cloud';
     const isAttach = st.mode === 'attach';
-    $('btn-sidebar-start').disabled = isCloud || isAttach;
-    $('btn-launcher-start').disabled = isCloud || isAttach;
-    $('btn-sidebar-stop').disabled = !st.managed;
-    $('btn-launcher-stop').disabled = !st.managed;
-    $('btn-sidebar-sync').disabled = isCloud;
-    $('btn-launcher-sync').disabled = isCloud;
+    if ($('btn-launcher-start')) $('btn-launcher-start').disabled = isCloud || isAttach;
+    if ($('btn-launcher-stop')) $('btn-launcher-stop').disabled = !st.managed;
+    if ($('btn-launcher-sync')) $('btn-launcher-sync').disabled = isCloud;
 
     const repoWarn = $('launcher-repo-warning');
-    if (st.mode === 'managed' && !st.repoValid && st.repoValidationReason) {
-      repoWarn.hidden = false;
-      repoWarn.textContent = st.repoValidationReason;
-    } else {
-      repoWarn.hidden = true;
+    if (repoWarn) {
+      if (st.mode === 'managed' && !st.repoValid && st.repoValidationReason) {
+        repoWarn.hidden = false;
+        repoWarn.textContent = st.repoValidationReason;
+      } else {
+        repoWarn.hidden = true;
+      }
     }
   }
 
@@ -184,49 +209,56 @@
     const u = state.updater;
     if (!u) return;
 
-    $('shell-version-badge').textContent = `v${u.shellVersion}`;
-    $('setting-shell-ver').textContent = u.shellVersion;
-    $('setting-update-status').textContent = u.availableVersion
-      ? `${u.status} (v${u.availableVersion})`
-      : u.status;
-    $('setting-auto-install').textContent = u.canAutoInstall
-      ? 'Yes (Developer ID signed)'
-      : 'Manual DMG download (unsigned build)';
-    $('setting-upstream-commit').textContent = u.remoteRepoCommit
-      ? `${u.remoteRepoCommit.sha} — ${u.remoteRepoCommit.message}`
-      : 'Offline / unchecked';
+    if ($('shell-version-badge')) $('shell-version-badge').textContent = `v${u.shellVersion}`;
+    if ($('setting-shell-ver')) $('setting-shell-ver').textContent = u.shellVersion;
+    if ($('setting-update-status')) {
+      $('setting-update-status').textContent = u.availableVersion
+        ? `${u.status} (v${u.availableVersion})`
+        : u.status;
+    }
+    if ($('setting-auto-install')) {
+      $('setting-auto-install').textContent = u.canAutoInstall
+        ? 'Yes (Developer ID signed)'
+        : 'Manual DMG download (unsigned build)';
+    }
+    if ($('setting-upstream-commit')) {
+      $('setting-upstream-commit').textContent = u.remoteRepoCommit
+        ? `${u.remoteRepoCommit.sha} — ${u.remoteRepoCommit.message}`
+        : 'Offline / unchecked';
+    }
 
     const dot = $('dot-update');
     const pill = $('text-update-pill');
     const banner = $('banner-update');
+    if (!banner) return;
 
     if (u.status === 'available' || u.status === 'downloaded') {
-      dot.className = 'dot warn';
-      pill.textContent = `v${u.availableVersion} available`;
+      if (dot) dot.className = 'dot warn';
+      if (pill) pill.textContent = `v${u.availableVersion} available`;
       banner.hidden = false;
       $('banner-update-title').textContent =
         u.status === 'downloaded'
-          ? `DroneLab v${u.availableVersion} Ready to Install`
-          : `DroneLab v${u.availableVersion} Available`;
+          ? `DroneLab v${u.availableVersion} ready to install`
+          : `DroneLab v${u.availableVersion} available`;
       $('banner-update-msg').textContent = u.canAutoInstall
-        ? 'Click to download and install the desktop shell update.'
-        : 'Unsigned macOS build: click to open GitHub Releases and download the latest DMG.';
+        ? 'Download and install the updated desktop shell.'
+        : 'Unsigned macOS build: open GitHub Releases to download the latest DMG.';
       $('btn-banner-update-action').textContent =
-        u.status === 'downloaded' ? 'Restart & Install' : u.canAutoInstall ? 'Download Update' : 'Open Releases';
+        u.status === 'downloaded' ? 'Restart & Install' : u.canAutoInstall ? 'Download' : 'Open Releases';
     } else if (u.status === 'downloading') {
-      dot.className = 'dot neutral';
-      pill.textContent = `Downloading ${u.progressPercent ?? 0}%`;
+      if (dot) dot.className = 'dot neutral';
+      if (pill) pill.textContent = `Downloading ${u.progressPercent ?? 0}%`;
       banner.hidden = false;
-      $('banner-update-title').textContent = 'Downloading Shell Update…';
+      $('banner-update-title').textContent = 'Downloading update…';
       $('banner-update-msg').textContent = `Progress: ${u.progressPercent ?? 0}%`;
       $('btn-banner-update-action').textContent = 'Downloading…';
     } else if (u.status === 'checking') {
-      dot.className = 'dot neutral';
-      pill.textContent = 'Checking…';
+      if (dot) dot.className = 'dot neutral';
+      if (pill) pill.textContent = 'Checking…';
       banner.hidden = true;
     } else {
-      dot.className = 'dot online';
-      pill.textContent = 'Up to date';
+      if (dot) dot.className = 'dot online';
+      if (pill) pill.textContent = 'Up to date';
       banner.hidden = true;
     }
   }
@@ -234,25 +266,33 @@
   function renderCompat() {
     const c = state.compat;
     if (!c) return;
-    $('setting-compat-status').textContent = `${c.status} (min v${c.minShellVersion}, rec v${c.recommendedShellVersion})`;
+    if ($('setting-compat-status')) {
+      $('setting-compat-status').textContent = `${c.status} (min v${c.minShellVersion}, rec v${c.recommendedShellVersion})`;
+    }
     const banner = $('banner-compat');
+    if (!banner) return;
     if (c.status === 'compatible') {
       banner.hidden = true;
     } else {
       banner.hidden = false;
-      banner.className = `banner ${c.status === 'upgrade-required' ? 'danger' : 'warn'}`;
+      banner.className = `notice ${c.status === 'upgrade-required' ? 'danger' : 'warn'}`;
       $('banner-compat-title').textContent =
-        c.status === 'upgrade-required' ? 'Desktop Shell Upgrade Required' : 'Desktop Shell Upgrade Recommended';
+        c.status === 'upgrade-required'
+          ? 'Desktop shell upgrade required'
+          : 'Desktop shell upgrade recommended';
       $('banner-compat-msg').textContent = c.message || '';
     }
   }
 
   function renderDependencies(result) {
     const list = $('deps-list');
+    if (!list) return;
     list.innerHTML = '';
     const pill = $('deps-summary-pill');
-    pill.textContent = result.allOk ? 'All Ready' : 'Action Needed';
-    pill.className = `mini-pill ${result.allOk ? 'ok' : 'warn'}`;
+    if (pill) {
+      pill.textContent = result.allOk ? 'All ready' : 'Action needed';
+      pill.className = `mode-tag ${result.allOk ? 'ok' : 'warn'}`;
+    }
 
     for (const item of result.items) {
       const card = document.createElement('div');
@@ -265,8 +305,8 @@
         : 'Not found';
       card.innerHTML =
         `<div class="dep-head"><strong>${escapeHtml(item.label)}</strong>` +
-        `<span class="mini-pill ${ok ? 'ok' : 'danger'}">${escapeHtml(statusText)}</span></div>` +
-        `<div class="muted-caption">${escapeHtml(item.hint)}</div>`;
+        `<span class="mode-tag ${ok ? 'ok' : 'danger'}">${escapeHtml(statusText)}</span></div>` +
+        `<div class="mono-muted">${escapeHtml(item.hint)}</div>`;
       if (!ok) {
         const linkBtn = document.createElement('button');
         linkBtn.className = 'dep-link';
@@ -281,41 +321,48 @@
   function renderSetupProgress(progress) {
     state.setupProgress = progress;
     const pill = $('wizard-state-pill');
-    pill.textContent = progress.running
-      ? 'Running…'
-      : progress.completed
-      ? 'Completed'
-      : progress.error
-      ? 'Failed'
-      : 'Idle';
-    pill.className = `mini-pill ${progress.completed ? 'ok' : progress.error ? 'danger' : ''}`;
+    if (pill) {
+      pill.textContent = progress.running
+        ? 'Running…'
+        : progress.completed
+        ? 'Completed'
+        : progress.error
+        ? 'Failed'
+        : 'Idle';
+      pill.className = `mode-tag ${progress.completed ? 'ok' : progress.error ? 'danger' : ''}`;
+    }
 
-    $('btn-wizard-start').disabled = progress.running;
-    $('btn-wizard-cancel').disabled = !progress.running;
+    if ($('btn-wizard-start')) $('btn-wizard-start').disabled = progress.running;
+    if ($('btn-wizard-cancel')) $('btn-wizard-cancel').disabled = !progress.running;
 
     const errBox = $('wizard-error');
-    if (progress.error) {
-      errBox.hidden = false;
-      errBox.textContent = progress.error;
-    } else {
-      errBox.hidden = true;
+    if (errBox) {
+      if (progress.error) {
+        errBox.hidden = false;
+        errBox.textContent = progress.error;
+      } else {
+        errBox.hidden = true;
+      }
     }
 
     for (const [stepId, info] of Object.entries(progress.steps || {})) {
       const row = document.querySelector(`.wizard-step[data-step="${stepId}"]`);
       if (!row) continue;
-      row.querySelector('.step-msg').textContent = info.message || info.status;
+      const msgEl = row.querySelector('.step-msg');
+      if (msgEl) msgEl.textContent = info.message || info.status;
       const badge = row.querySelector('.step-status');
-      badge.textContent = info.status;
-      badge.className = `step-status mini-pill ${
-        info.status === 'done' || info.status === 'skipped'
-          ? 'ok'
-          : info.status === 'error'
-          ? 'danger'
-          : info.status === 'running'
-          ? 'warn'
-          : ''
-      }`;
+      if (badge) {
+        badge.textContent = info.status;
+        badge.className = `step-status mode-tag ${
+          info.status === 'done' || info.status === 'skipped'
+            ? 'ok'
+            : info.status === 'error'
+            ? 'danger'
+            : info.status === 'running'
+            ? 'warn'
+            : ''
+        }`;
+      }
     }
   }
 
@@ -325,7 +372,7 @@
   }
 
   async function checkDeps() {
-    $('deps-summary-pill').textContent = 'Checking…';
+    if ($('deps-summary-pill')) $('deps-summary-pill').textContent = 'Checking…';
     const res = await api.checkDependencies();
     renderDependencies(res);
   }
@@ -338,24 +385,20 @@
     const nextLayout = await api.setViewMode(view);
     state.layout = nextLayout;
     renderLayout();
-    if (view === 'wizard') {
-      void checkDeps();
-    } else if (view === 'settings') {
-      void refreshCompat();
-    }
+    if (view === 'wizard') void checkDeps();
+    if (view === 'settings') void refreshCompat();
   }
 
-  // Wire UI events
-  document.querySelectorAll('.nav-item').forEach((btn) => {
+  // Segmented control navigation
+  document.querySelectorAll('.seg-item').forEach((btn) => {
     btn.addEventListener('click', () => void handleViewNav(btn.dataset.view));
   });
 
-  $('btn-toggle-sidebar').addEventListener('click', async () => {
-    state.layout = await api.toggleSidebar();
-    renderLayout();
-  });
+  on('btn-toolbar-status', 'click', () => void handleViewNav('launcher'));
+  on('btn-toolbar-reload', 'click', () => void api.reloadPanel());
+  on('btn-toolbar-logs', 'click', () => void api.openLogsFolder());
 
-  $('profile-select').addEventListener('change', async (e) => {
+  on('profile-select', 'change', async (e) => {
     state.config = await api.switchProfile(e.target.value);
     renderConfig();
     state.status = await api.getRuntimeStatus();
@@ -363,11 +406,9 @@
     void refreshCompat();
   });
 
-  $('btn-sidebar-open').addEventListener('click', () => void api.openPanel());
-  $('btn-launcher-open').addEventListener('click', () => void api.openPanel());
-  $('btn-failure-retry').addEventListener('click', () => void api.openPanel());
-  $('btn-sidebar-reload').addEventListener('click', () => void api.reloadPanel());
-  $('btn-launcher-wizard').addEventListener('click', () => void handleViewNav('wizard'));
+  on('btn-launcher-open', 'click', () => void api.openPanel());
+  on('btn-failure-retry', 'click', () => void api.openPanel());
+  on('btn-launcher-wizard', 'click', () => void handleViewNav('wizard'));
 
   const doStart = async () => {
     const res = await api.startLocalStack();
@@ -394,24 +435,20 @@
     void refreshCompat();
   };
 
-  $('btn-sidebar-start').addEventListener('click', () => void doStart());
-  $('btn-launcher-start').addEventListener('click', () => void doStart());
-  $('btn-sidebar-stop').addEventListener('click', () => void doStop());
-  $('btn-launcher-stop').addEventListener('click', () => void doStop());
-  $('btn-sidebar-sync').addEventListener('click', () => void doSync());
-  $('btn-launcher-sync').addEventListener('click', () => void doSync());
+  on('btn-launcher-start', 'click', () => void doStart());
+  on('btn-launcher-stop', 'click', () => void doStop());
+  on('btn-launcher-sync', 'click', () => void doSync());
 
   const openLogs = () => void api.openLogsFolder();
-  $('btn-sidebar-logs').addEventListener('click', openLogs);
-  $('btn-open-logs-folder').addEventListener('click', openLogs);
-  $('btn-setting-logs').addEventListener('click', openLogs);
+  on('btn-open-logs-folder', 'click', openLogs);
+  on('btn-setting-logs', 'click', openLogs);
 
-  $('btn-sidebar-update').addEventListener('click', async () => {
+  on('btn-toolbar-update', 'click', async () => {
     state.updater = await api.checkForUpdates();
     renderUpdater();
   });
 
-  $('btn-banner-update-action').addEventListener('click', async () => {
+  on('btn-banner-update-action', 'click', async () => {
     const u = state.updater;
     if (!u) return;
     if (u.status === 'downloaded' && u.canAutoInstall) {
@@ -423,16 +460,16 @@
     }
   });
 
-  $('btn-compat-releases').addEventListener('click', () => void api.openReleasesPage());
-  $('btn-setting-releases').addEventListener('click', () => void api.openReleasesPage());
-  $('btn-setting-check-update').addEventListener('click', async () => {
+  on('btn-compat-releases', 'click', () => void api.openReleasesPage());
+  on('btn-setting-releases', 'click', () => void api.openReleasesPage());
+  on('btn-setting-check-update', 'click', async () => {
     state.updater = await api.checkForUpdates();
     renderUpdater();
   });
 
   // Wizard actions
-  $('btn-recheck-deps').addEventListener('click', () => void checkDeps());
-  $('btn-wizard-choose-dir').addEventListener('click', async () => {
+  on('btn-recheck-deps', 'click', () => void checkDeps());
+  on('btn-wizard-choose-dir', 'click', async () => {
     const chosen = await api.chooseRepoFolder();
     if (chosen) {
       $('wizard-target-dir').value = chosen;
@@ -440,7 +477,7 @@
       renderConfig();
     }
   });
-  $('btn-wizard-start').addEventListener('click', async () => {
+  on('btn-wizard-start', 'click', async () => {
     const customDir = $('wizard-target-dir').value.trim();
     const res = await api.startWorkspaceSetup(customDir || undefined);
     renderSetupProgress(res);
@@ -449,10 +486,10 @@
     state.status = await api.getRuntimeStatus();
     renderStatus();
   });
-  $('btn-wizard-cancel').addEventListener('click', () => void api.cancelWorkspaceSetup());
+  on('btn-wizard-cancel', 'click', () => void api.cancelWorkspaceSetup());
 
   // Settings actions
-  $('btn-setting-browse').addEventListener('click', async () => {
+  on('btn-setting-browse', 'click', async () => {
     const chosen = await api.chooseRepoFolder();
     if (chosen) {
       $('setting-repo-path').value = chosen;
@@ -460,7 +497,7 @@
       renderConfig();
     }
   });
-  $('btn-settings-save').addEventListener('click', async () => {
+  on('btn-settings-save', 'click', async () => {
     const patch = {
       repoPath: $('setting-repo-path').value.trim(),
       repoBranch: $('setting-repo-branch').value.trim() || 'main',
@@ -471,14 +508,16 @@
     state.config = await api.updateConfig(patch);
     renderConfig();
     const note = $('settings-saved-note');
-    note.hidden = false;
-    setTimeout(() => {
-      note.hidden = true;
-    }, 2200);
+    if (note) {
+      note.hidden = false;
+      setTimeout(() => {
+        note.hidden = true;
+      }, 2200);
+    }
     void refreshCompat();
   });
 
-  // Push event subscriptions
+  // Push events
   api.onRuntimeLog((entry) => {
     appendLogTo($('log-viewer'), entry);
     if (entry.source === 'setup') {
@@ -503,31 +542,44 @@
   api.onNavigateView((view) => {
     if (view === 'wizard') void checkDeps();
     if (view === 'settings') void refreshCompat();
+    // Re-sync profile config in case menu bar switched profile
+    void api.getConfig().then((cfg) => {
+      state.config = cfg;
+      renderConfig();
+    });
   });
 
-  // Bootstrap initial state
   async function init() {
-    const [cfg, status, logs, updaterState, compat] = await Promise.all([
-      api.getConfig(),
-      api.getRuntimeStatus(),
-      api.getRuntimeLogs(),
-      api.getUpdaterState(),
-      api.checkCompat(),
-    ]);
-    state.config = cfg;
-    state.status = status;
-    state.updater = updaterState;
-    state.compat = compat;
+    try {
+      const [cfg, status, logs, updaterState, compat] = await Promise.all([
+        api.getConfig(),
+        api.getRuntimeStatus(),
+        api.getRuntimeLogs(),
+        api.getUpdaterState(),
+        api.checkCompat(),
+      ]);
+      state.config = cfg;
+      state.status = status;
+      state.updater = updaterState;
+      state.compat = compat;
 
-    renderConfig();
-    renderStatus();
-    renderUpdater();
-    renderCompat();
-    renderLayout();
+      renderConfig();
+      renderStatus();
+      renderUpdater();
+      renderCompat();
+      renderLayout();
 
-    const logViewer = $('log-viewer');
-    for (const entry of logs) {
-      appendLogTo(logViewer, entry);
+      const logViewer = $('log-viewer');
+      for (const entry of logs) {
+        appendLogTo(logViewer, entry);
+      }
+    } catch (err) {
+      const errEl = $('banner-failure');
+      const msgEl = $('banner-failure-msg');
+      if (errEl && msgEl) {
+        errEl.hidden = false;
+        msgEl.textContent = err instanceof Error ? err.message : String(err);
+      }
     }
   }
 

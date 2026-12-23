@@ -114,32 +114,32 @@ export function TopBar() {
   }
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#050608] px-3">
+    <header className="flex h-13 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-white/[0.08] bg-black px-3">
       {/* Leading: Brand + Left panel toggle */}
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 shrink-0 items-center gap-2">
         <GlassButton
           size="md"
           material="tinted"
           aria-label="Toggle left inspector panel"
           onClick={() => setLeftPanelOpen(!leftPanelOpen)}
-          className={`w-9 !px-0 ${leftPanelOpen ? 'bg-[#1a202c] text-white' : 'bg-[#0f1219] text-neutral-400'}`}
+          className={`w-8 !px-0 ${leftPanelOpen ? 'bg-white/[0.12] text-[#F5F4F0]' : 'bg-white/[0.04] text-[#A3A19C]'}`}
         >
           <HugeiconsIcon icon={SidebarLeft01Icon} />
         </GlassButton>
 
-        <div className="flex items-center gap-2.5 pl-1 pr-2">
-          <div className="relative flex size-8 items-center justify-center rounded-lg border border-white/15 bg-gradient-to-br from-[#3291ff] to-cyan-500 text-white">
+        <div className="flex items-center gap-2 pl-0.5 pr-1">
+          <div className="relative flex size-7 items-center justify-center rounded-lg border border-white/12 bg-white/[0.06] text-[#F5F4F0]">
             <HugeiconsIcon icon={DroneIcon} className="size-4" />
           </div>
-          <div className="leading-tight">
+          <div className="hidden leading-tight sm:block">
             <div className="flex items-center gap-1.5">
-              <span className="text-[14px] font-semibold tracking-tight text-white">DroneLab</span>
+              <span className="font-serif-display text-[15px] tracking-tight text-[#F5F4F0]">DroneLab</span>
               <span
                 title={wsConnected ? 'Live WebSocket connected' : 'WebSocket reconnecting'}
-                className={`size-1.5 rounded-full ${wsConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                className={`size-1.5 rounded-full ${wsConnected ? 'bg-[#30D158]' : 'bg-[#FF9F0A]'}`}
               />
             </div>
-            <div className="text-[10px] font-medium tracking-wider text-neutral-500 uppercase">
+            <div className="font-mono text-[9.5px] tracking-wider text-[#6F6E6A] uppercase">
               Studio · {mode}
             </div>
           </div>
@@ -153,17 +153,17 @@ export function TopBar() {
         value={activeStage}
         onValueChange={setActiveStage}
         options={STAGE_OPTIONS}
-        highlightClassName="bg-[#3291ff] border border-[#3291ff]/60"
-        className="border border-white/10 bg-white/[0.04]"
+        highlightClassName="bg-white/[0.14] border border-white/[0.12]"
+        className="shrink-0 border border-white/[0.08] bg-white/[0.03]"
       />
 
       {/* Trailing: Optional inline error + Transport Group + Primary Action + Right Panel Toggle */}
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 shrink-0 items-center gap-2">
         {inlineError && (
           <span
             role="status"
             title={inlineError}
-            className="hidden max-w-[200px] truncate rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 xl:inline-block"
+            className="hidden max-w-[180px] truncate rounded-md border border-[#FF453A]/30 bg-[#FF453A]/10 px-2 py-1 text-[11px] font-medium text-[#FFA099] xl:inline-block"
           >
             {inlineError}
           </span>
@@ -173,7 +173,7 @@ export function TopBar() {
           aria-label="Simulation transport"
           size="md"
           material="tinted"
-          className="bg-[#12161f] text-white"
+          className="bg-white/[0.04] text-[#F5F4F0]"
         >
           <GlassButtonGroupItem
             aria-label="Reset episode"
@@ -241,8 +241,8 @@ export function TopBar() {
           iconPosition="start"
           className={
             isTraining || isPaused
-              ? 'border-rose-500/40 bg-[#e11d48] text-white'
-              : 'border-[#3291ff]/50 bg-[#3291ff] text-white'
+              ? 'border-[#FF453A]/40 bg-[#FF453A] text-white'
+              : 'border-[#F5F4F0] bg-[#F5F4F0] text-black'
           }
         >
           {rlBusy
@@ -259,7 +259,7 @@ export function TopBar() {
           material="tinted"
           aria-label="Toggle AI assistant panel"
           onClick={() => setRightPanelOpen(!rightPanelOpen)}
-          className={`w-9 !px-0 ${rightPanelOpen ? 'bg-[#1a202c] text-white' : 'bg-[#0f1219] text-neutral-400'}`}
+          className={`w-8 !px-0 ${rightPanelOpen ? 'bg-white/[0.12] text-[#F5F4F0]' : 'bg-white/[0.04] text-[#A3A19C]'}`}
         >
           <HugeiconsIcon icon={SidebarRight01Icon} />
         </GlassButton>

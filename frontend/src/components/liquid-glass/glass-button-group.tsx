@@ -117,7 +117,7 @@ export function GlassButtonGroup({
     )
   }
 
-  const defaultBg = material === 'tinted' && !/(^|\s)!?bg-/.test(className) ? 'bg-[#12161f] text-white' : ''
+  const defaultBg = material === 'tinted' && !/(^|\s)!?bg-/.test(className) ? 'bg-white/[0.06] text-[#F5F4F0]' : ''
   const corners = /(^|\s)!?rounded-/.test(className) ? '' : bodies[size].corners
 
   return (
@@ -144,7 +144,7 @@ export function GlassButtonGroupItem({
 }: GlassButtonGroupItemProps) {
   const { size } = useContext(GroupContext)
   const bar = useContext(Bar)
-  const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md ${items[size]} outline-none transition-colors duration-150 hover:bg-white/10 active:bg-white/15 focus-visible:ring-2 focus-visible:ring-[#3291FF] disabled:pointer-events-none disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40 [&_svg]:shrink-0`
+  const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md ${items[size]} outline-none transition-colors duration-150 hover:bg-white/10 active:bg-white/15 focus-visible:ring-2 focus-visible:ring-[#D97757] disabled:pointer-events-none disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40 [&_svg]:shrink-0`
 
   const [open, setOpen] = useState(false)
   const closing = useRef(0)

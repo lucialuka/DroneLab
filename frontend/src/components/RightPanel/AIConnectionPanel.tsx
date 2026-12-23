@@ -330,9 +330,9 @@ export function AIConnectionPanel() {
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 p-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <HugeiconsIcon icon={SparklesIcon} className="size-4 text-[#3291ff]" />
+            <HugeiconsIcon icon={SparklesIcon} className="size-4 text-[#D97757]" />
             <h2 className="truncate text-[14px] font-semibold text-white">AI Service</h2>
-            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#3291ff]/40 bg-[#3291ff]/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-cyan-200">
+            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#D97757]/60/40 bg-[#D97757]/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-cyan-200">
               {aiStatus.mode === 'triad' ? 'Triad' : aiStatus.mode === 'oauth' ? 'OAuth' : 'BYOK'}
             </span>
           </div>
@@ -347,7 +347,7 @@ export function AIConnectionPanel() {
           material="tinted"
           aria-label="Configure AI connections"
           onClick={() => setConnOpen((v) => !v)}
-          className={`w-8 !px-0 ${connOpen ? 'bg-[#3291ff] text-white' : 'bg-[#1e2636] text-neutral-200'}`}
+          className={`w-8 !px-0 ${connOpen ? 'bg-[#F5F4F0] text-black' : 'bg-[#1f1f1f] text-neutral-200'}`}
         >
           <HugeiconsIcon icon={Settings02Icon} />
         </GlassButton>
@@ -407,7 +407,7 @@ export function AIConnectionPanel() {
 
       {/* Expandable Connection Drawer (Triad / BYOK / OAuth PKCE) */}
       {connOpen && (
-        <div className="max-h-[45%] shrink-0 overflow-y-auto border-b border-white/10 bg-[#0c0e14] p-3">
+        <div className="max-h-[42%] shrink-0 overflow-y-auto border-b border-white/[0.08] bg-[#0a0a0a] p-3">
           {!aiStatus.public_mode ? (
             <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-black/40 p-1">
               {(
@@ -422,7 +422,7 @@ export function AIConnectionPanel() {
                   type="button"
                   onClick={() => setConnTab(id)}
                   className={`h-7 cursor-pointer rounded-lg text-[11px] font-medium ${
-                    connTab === id ? 'bg-[#3291ff] text-white' : 'text-neutral-400 hover:text-white'
+                    connTab === id ? 'bg-[#F5F4F0] text-black' : 'text-neutral-400 hover:text-white'
                   }`}
                 >
                   {label}
@@ -458,7 +458,7 @@ export function AIConnectionPanel() {
                       })
                     }
                   }}
-                  className="flex-1 bg-[#3291ff] text-white"
+                  className="flex-1 bg-[#F5F4F0] text-black"
                 >
                   Use Triad
                 </GlassButton>
@@ -466,7 +466,7 @@ export function AIConnectionPanel() {
                   size="sm"
                   material="tinted"
                   onClick={() => handleTestProvider('triad')}
-                  className="bg-[#1e2636] text-white"
+                  className="bg-[#1f1f1f] text-white"
                 >
                   Test
                 </GlassButton>
@@ -520,7 +520,7 @@ export function AIConnectionPanel() {
                   material="tinted"
                   disabled={savingProvider}
                   onClick={handleSaveBYOK}
-                  className="flex-1 bg-[#3291ff] text-white"
+                  className="flex-1 bg-[#F5F4F0] text-black"
                 >
                   Save &amp; Use
                 </GlassButton>
@@ -528,7 +528,7 @@ export function AIConnectionPanel() {
                   size="sm"
                   material="tinted"
                   onClick={() => handleTestProvider(byokProvider)}
-                  className="bg-[#1e2636] text-white"
+                  className="bg-[#1f1f1f] text-white"
                 >
                   Test
                 </GlassButton>
@@ -572,7 +572,7 @@ export function AIConnectionPanel() {
                         size="sm"
                         material="tinted"
                         onClick={() => handleOAuthStart(p.id)}
-                        className="flex-1 bg-[#3291ff] text-white"
+                        className="flex-1 bg-[#F5F4F0] text-black"
                       >
                         Sign In
                       </GlassButton>
@@ -580,7 +580,7 @@ export function AIConnectionPanel() {
                         size="sm"
                         material="tinted"
                         onClick={() => handleOAuthComplete(p.id, { import_local: true })}
-                        className="bg-[#1e2636] text-white"
+                        className="bg-[#1f1f1f] text-white"
                         title={`Import ${p.importHint}`}
                       >
                         Import
@@ -645,7 +645,7 @@ export function AIConnectionPanel() {
             type="button"
             disabled={streaming}
             onClick={() => runAssist(chip.task, chip.prompt)}
-            className="cursor-pointer rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-neutral-200 transition-colors hover:border-[#3291ff]/60 hover:bg-[#3291ff]/15 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="cursor-pointer rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-neutral-200 transition-colors hover:border-[#D97757]/60/60 hover:bg-[#D97757]/15 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             {chip.label}
           </button>
@@ -653,7 +653,7 @@ export function AIConnectionPanel() {
       </div>
 
       {/* Chat & Cline-style Step Progress Stream */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div ref={scrollRef} className="min-h-[120px] flex-1 overflow-y-auto p-3">
         <div className="flex flex-col gap-3">
           {aiMessages.length === 0 && (
             <div className="studio-section rounded-xl p-3.5 text-[12px] text-neutral-400">
@@ -672,7 +672,7 @@ export function AIConnectionPanel() {
               className={`flex flex-col gap-1.5 ${m.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               {m.role === 'user' ? (
-                <div className="max-w-[90%] rounded-2xl rounded-br-md bg-[#3291ff] px-3 py-2 text-[12px] text-white">
+                <div className="max-w-[90%] rounded-2xl rounded-br-md bg-[#D97757] px-3 py-2 text-[12px] text-white">
                   {m.content}
                 </div>
               ) : (
@@ -708,7 +708,7 @@ export function AIConnectionPanel() {
                   {m.streaming && (
                     <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
                       <div
-                        className="h-full bg-[#3291ff] transition-all duration-300"
+                        className="h-full bg-[#D97757] transition-all duration-300"
                         style={{ width: `${aiProgress.progress_pct}%` }}
                       />
                     </div>
@@ -749,7 +749,7 @@ export function AIConnectionPanel() {
             aria-label="Send prompt to AI Copilot"
             disabled={streaming || !prompt.trim()}
             onClick={() => runAssist('chat', prompt)}
-            className="w-10 !px-0 bg-[#3291ff] text-white"
+            className="w-10 !px-0 bg-[#F5F4F0] text-black"
           >
             <HugeiconsIcon icon={SentIcon} />
           </GlassButton>

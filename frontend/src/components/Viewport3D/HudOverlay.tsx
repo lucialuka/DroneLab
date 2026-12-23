@@ -229,7 +229,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
       ? 'border-emerald-400/50 bg-emerald-950/85 text-emerald-200'
       : simFrame?.mode === 'preview'
         ? 'border-sky-400/50 bg-sky-950/85 text-sky-100'
-        : 'border-white/15 bg-[#08090c]/85 text-white/80'
+        : 'border-white/15 bg-[#0a0a0a]/85 text-white/80'
 
   const stageLabel =
     activeStage === 'device' ? 'STUDIO' : isRealWorld ? 'REAL-WORLD' : activeStage === 'world' ? 'WORLD' : 'FLIGHT'
@@ -315,7 +315,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         {/* Row 1: Camera modes (left) | Static status pills (right) */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#08090c]/80 p-0.5 backdrop-blur-md">
+            <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#0a0a0a]/80 p-0.5 backdrop-blur-md">
               {CAMERA_MODES.map((cm) => (
                 <button
                   key={cm.id}
@@ -323,7 +323,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                   onClick={() => setCameraMode(cm.id)}
                   className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 ${
                     cameraMode === cm.id
-                      ? 'bg-[#3291ff] text-white'
+                      ? 'bg-[#F5F4F0] text-black'
                       : 'text-white/65 hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -334,7 +334,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             <GlassButton
               material="tinted"
               size="sm"
-              className="h-7 rounded-full bg-[#151a24] px-3 text-[11px] text-white"
+              className="h-7 rounded-full bg-[#161616] px-3 text-[11px] text-white"
               onClick={onResetCamera}
               aria-label="Reset camera view"
             >
@@ -363,14 +363,14 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                 className="border-cyan-400/50 bg-cyan-950/85 text-cyan-200"
               />
             )}
-            <StatusPill label={stageLabel} className="border-white/12 bg-[#08090c]/80 text-white/85" />
+            <StatusPill label={stageLabel} className="border-white/12 bg-[#0a0a0a]/80 text-white/85" />
             <StatusPill label={badgeText} className={badgeClass} />
           </div>
         </div>
 
         {/* Row 2: Shader modes (left) | Debug gizmo toggles wrapping cleanly (right) */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#08090c]/80 p-0.5 backdrop-blur-md">
+          <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#0a0a0a]/80 p-0.5 backdrop-blur-md">
             {SHADER_MODES.map((sm) => (
               <button
                 key={sm.id}
@@ -387,7 +387,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-[#08090c]/80 p-0.5 backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-[#0a0a0a]/80 p-0.5 backdrop-blur-md">
             {GIZMO_ITEMS.map((g) => (
               <button
                 key={g.key}
@@ -434,13 +434,13 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {/* Reconstructed | Photorealistic */}
-              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#08090c]/80 p-0.5 backdrop-blur-md">
+              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#0a0a0a]/80 p-0.5 backdrop-blur-md">
                 <button
                   type="button"
                   onClick={() => setRealWorldRenderMode('reconstructed')}
                   className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors duration-150 ${
                     realWorldRenderMode === 'reconstructed'
-                      ? 'bg-[#0891b2] text-white'
+                      ? 'bg-[#F5F4F0] text-black'
                       : 'text-white/65 hover:text-white'
                   }`}
                 >
@@ -459,7 +459,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                     !google3dEnabled
                       ? 'cursor-not-allowed text-white/30'
                       : realWorldRenderMode === 'photorealistic'
-                        ? 'cursor-pointer bg-[#047857] text-white'
+                        ? 'cursor-pointer bg-[#1f3b2b] text-[#E6F7EC]'
                         : 'cursor-pointer text-white/65 hover:text-white'
                   }`}
                 >
@@ -468,7 +468,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               </div>
 
               {/* Collision & Road Labels */}
-              <div className="flex items-center gap-1 rounded-full border border-white/12 bg-[#08090c]/80 p-0.5 backdrop-blur-md">
+              <div className="flex items-center gap-1 rounded-full border border-white/12 bg-[#0a0a0a]/80 p-0.5 backdrop-blur-md">
                 <button
                   type="button"
                   onClick={toggleCollisionOverlay}
@@ -494,7 +494,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               </div>
 
               {/* Solar Time of Day Slider */}
-              <div className="flex items-center gap-2 rounded-full border border-white/12 bg-[#08090c]/80 px-2.5 py-0.5 backdrop-blur-md">
+              <div className="flex items-center gap-2 rounded-full border border-white/12 bg-[#0a0a0a]/80 px-2.5 py-0.5 backdrop-blur-md">
                 <span className="font-mono text-[10px] text-amber-300">
                   ☀ {formatHour(timeOfDayHours)}
                 </span>
@@ -513,7 +513,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
 
             <div className="flex flex-wrap items-center gap-1.5">
               {/* Quality Selector */}
-              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#08090c]/80 p-0.5 backdrop-blur-md">
+              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#0a0a0a]/80 p-0.5 backdrop-blur-md">
                 {QUALITY_OPTIONS.map((q) => (
                   <button
                     key={q.id}
@@ -537,7 +537,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                 className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap backdrop-blur-md transition-colors duration-150 ${
                   navDrawerOpen || navToolActive
                     ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                    : 'border-white/12 bg-[#08090c]/80 text-white/80 hover:border-white/25 hover:text-white'
+                    : 'border-white/12 bg-[#0a0a0a]/80 text-white/80 hover:border-white/25 hover:text-white'
                 }`}
               >
                 Navigation ({waypoints.length})
@@ -547,9 +547,9 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         )}
       </div>
 
-      {/* Navigation Popover Drawer (floats cleanly without getting crushed by flex bands) */}
+      {/* Navigation Popover Drawer (anchored safely inside top-right viewport area without colliding with telemetry) */}
       {isRealWorld && navDrawerOpen && realWorldScene && (
-        <div className="pointer-events-auto absolute top-[156px] right-3 z-30 flex max-h-[calc(100%-220px)] w-[310px] flex-col gap-2.5 overflow-y-auto rounded-xl border border-white/12 bg-[#08090c]/95 p-3.5 backdrop-blur-md">
+        <div className="pointer-events-auto absolute top-3 right-3 z-30 flex max-h-[calc(100%-24px)] w-[308px] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#0a0a0a]/95 p-3.5 shadow-2xl backdrop-blur-xl">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-semibold text-white">Real-World Navigation</span>
             <button
@@ -640,7 +640,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                 setNavStatus(null)
                 clearWaypoints()
               }}
-              className="bg-[#2a1720] px-2.5 text-[11px] text-rose-200"
+              className="bg-[#241416] px-2.5 text-[11px] text-rose-200"
             >
               Clear
             </GlassButton>
@@ -705,7 +705,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
       {/* Middle In-Flow Zone: AI Progress Card (center) */}
       <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-3 py-1">
         {aiProgress.active && (
-          <div className="w-full max-w-md rounded-xl border border-white/12 bg-[#08090c]/88 p-4 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-xl border border-white/12 bg-[#0a0a0a]/88 p-4 backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-cyan-400" />
@@ -759,7 +759,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             </div>
           )}
 
-          <div className="w-fit min-w-[290px] rounded-xl border border-white/12 bg-[#08090c]/88 px-3.5 py-2.5 backdrop-blur-md">
+          <div className="w-fit max-w-full min-w-[272px] rounded-2xl border border-white/[0.1] bg-[#0a0a0a]/88 px-3.5 py-2.5 backdrop-blur-xl">
             <div className="grid grid-cols-4 gap-x-4 gap-y-1 font-mono text-[11px] whitespace-nowrap">
               <div>
                 <div className="text-[9px] text-white/45 uppercase">Alt</div>
@@ -845,7 +845,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           </div>
 
           {/* Compact Keycap Legend */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#08090c]/80 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#0a0a0a]/80 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm">
             {[
               [cameraMode === 'freefly' && !manual.sticky ? 'WASD+Drag' : 'WASD', cameraMode === 'freefly' && !manual.sticky ? 'Free-Fly' : 'Pitch/Roll'],
               ['Space/Shift', cameraMode === 'freefly' && !manual.sticky ? 'Up/Down' : 'Thr'],
@@ -890,7 +890,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
 
           {/* Crisp Bottom-Right Data Attribution Bar (including Google copyright in Photorealistic mode) */}
           {isRealWorld && attributionLine && (
-            <div className="pointer-events-auto max-w-md truncate rounded-lg border border-white/10 bg-[#08090c]/80 px-2.5 py-1 text-[9px] text-white/60 backdrop-blur-sm" title={attributionLine}>
+            <div className="pointer-events-auto max-w-md truncate rounded-lg border border-white/10 bg-[#0a0a0a]/80 px-2.5 py-1 text-[9px] text-white/60 backdrop-blur-sm" title={attributionLine}>
               {attributionLine}
             </div>
           )}

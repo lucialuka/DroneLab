@@ -1,10 +1,11 @@
-import { app, BrowserWindow, Menu, shell, WebContentsView } from 'electron';
+import { app, BrowserWindow, Menu, nativeTheme, screen, shell, WebContentsView } from 'electron';
 import path from 'path';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
 import {
   DesktopConfig,
   ShellViewMode,
   StackStatus,
+  WindowBounds,
   WindowLayoutState,
 } from '../shared/types';
 import { readCompatFile } from './compat';
@@ -17,8 +18,10 @@ import { DesktopUpdater } from './services/updater';
 import { WorkspaceSetupService } from './services/workspace-setup';
 
 const POLL_INTERVAL_MS = 2000;
-const COLLAPSED_SIDEBAR_WIDTH = 56;
+const TOOLBAR_HEIGHT = 42;
+const COMPACT_TOOLBAR_HEIGHT = 30;
 const RETRY_DELAYS_MS = [1000, 2500, 5000];
+const PURE_BLACK = '#000000';
 
 let mainWindow: BrowserWindow | null = null;
 let panelView: WebContentsView | null = null;
@@ -50,6 +53,41 @@ function getDefaultWorkspaceDir(): string {
   return path.join(app.getPath('userData'), 'workspace', 'DroneLab');
 }
 
+function getActiveToolbarHeight(): number {
+  const cfg = configStore.get();
+  return cfg.sidebarCollapsed && currentViewMode === 'panel'
+    ? COMPACT_TOOLBAR_HEIGHT
+    : TOOLBAR_HEIGHT;
+}
+
+function sanitizeBoundsForDisplays(bounds: WindowBounds): Electron.Rectangle {
+  const width = Math.max(980, Math.min(3840, Math.round(bounds.width || 1440)));
+  const height = Math.max(660, Math.min(2400, Math.round(bounds.height || 920)));
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay().workArea;
+
+  if (typeof bounds.x === 'number' && typeof bounds.y === 'number') {
+    const intersects = displays.some((d) => {
+      const wa = d.workArea;
+      const overlapX = Math.min(bounds.x! + width, wa.x + wa.width) - Math.max(bounds.x!, wa.x);
+      const overlapY = Math.min(bounds.y! + height, wa.y + wa.height) - Math.max(bounds.y!, wa.y);
+      return overlapX >= 120 && overlapY >= 120;
+    });
+    if (intersects) {
+      return { x: Math.round(bounds.x), y: Math.round(bounds.y), width, height };
+    }
+  }
+
+  const clampedW = Math.min(width, primary.width);
+  const clampedH = Math.min(height, primary.height);
+  return {
+    x: Math.round(primary.x + (primary.width - clampedW) / 2),
+    y: Math.round(primary.y + (primary.height - clampedH) / 2),
+    width: clampedW,
+    height: clampedH,
+  };
+}
+
 function sendToShell(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
@@ -61,7 +99,7 @@ function getLayoutState(): WindowLayoutState {
   return {
     viewMode: currentViewMode,
     sidebarCollapsed: cfg.sidebarCollapsed,
-    sidebarWidth: cfg.sidebarWidth,
+    sidebarWidth: 0,
     panelLoaded,
     panelFailureReason,
   };
@@ -105,15 +143,13 @@ function layoutPanelView(): void {
     return;
   }
   attachPanelViewIfNeeded();
-  const cfg = configStore.get();
-  const sidebarPx = cfg.sidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : cfg.sidebarWidth;
+  const topOffset = getActiveToolbarHeight();
   const [contentW, contentH] = mainWindow.getContentSize();
-  const panelWidth = Math.max(0, contentW - sidebarPx);
   panelView.setBounds({
-    x: sidebarPx,
-    y: 0,
-    width: panelWidth,
-    height: Math.max(0, contentH),
+    x: 0,
+    y: topOffset,
+    width: Math.max(0, contentW),
+    height: Math.max(0, contentH - topOffset),
   });
 }
 
@@ -131,7 +167,7 @@ function setViewMode(mode: ShellViewMode, explicitUserAction = true): WindowLayo
   return getLayoutState();
 }
 
-function toggleSidebar(collapsed?: boolean): WindowLayoutState {
+function toggleCompactToolbar(collapsed?: boolean): WindowLayoutState {
   const cfg = configStore.get();
   const nextCollapsed = typeof collapsed === 'boolean' ? collapsed : !cfg.sidebarCollapsed;
   configStore.update({ sidebarCollapsed: nextCollapsed });
@@ -149,7 +185,7 @@ function createPanelView(): WebContentsView {
     },
   });
 
-  view.setBackgroundColor('#060911');
+  view.setBackgroundColor(PURE_BLACK);
 
   view.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedPanelUrl(url, configStore.get().profiles)) {
@@ -172,41 +208,49 @@ function createPanelView(): WebContentsView {
     retryAttempt = 0;
     panelLoaded = true;
     panelFailureReason = null;
+    layoutPanelView();
     emitLayoutState();
   });
 
-  view.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3) {
-      // Ignore ERR_ABORTED or subframe load failures
-      return;
-    }
-    panelLoaded = false;
-    const targetUrl = validatedURL || configStore.getPanelUrl();
+  view.webContents.on(
+    'did-fail-load',
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) {
+        return;
+      }
+      panelLoaded = false;
+      const targetUrl = validatedURL || configStore.getPanelUrl();
 
-    if (retryAttempt < RETRY_DELAYS_MS.length && currentViewMode === 'panel') {
-      const delay = RETRY_DELAYS_MS[retryAttempt];
-      retryAttempt += 1;
-      processManager.pushLog(
-        'system',
-        'warn',
-        `Panel load failed (${errorDescription}). Retrying (${retryAttempt}/${RETRY_DELAYS_MS.length}) in ${delay}ms...`
-      );
-      clearRetryTimer();
-      retryTimer = setTimeout(() => {
-        if (panelView && !panelView.webContents.isDestroyed() && currentViewMode === 'panel') {
-          void panelView.webContents.loadURL(targetUrl).catch(() => undefined);
-        }
-      }, delay);
-      emitLayoutState();
-      return;
-    }
+      // Never interrupt the user if they switched to wizard or settings
+      if (currentViewMode !== 'panel') {
+        emitLayoutState();
+        return;
+      }
 
-    // Backoff exhausted: return to launcher with clear reason (no infinite retry loop)
-    retryAttempt = 0;
-    panelFailureReason = `Could not load ${targetUrl} (${errorDescription || `code ${errorCode}`}).`;
-    autoFallbackTriggered = true;
-    setViewMode('launcher', false);
-  });
+      if (retryAttempt < RETRY_DELAYS_MS.length) {
+        const delay = RETRY_DELAYS_MS[retryAttempt];
+        retryAttempt += 1;
+        processManager.pushLog(
+          'system',
+          'warn',
+          `Panel load failed (${errorDescription}). Retrying (${retryAttempt}/${RETRY_DELAYS_MS.length}) in ${delay}ms...`
+        );
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          if (panelView && !panelView.webContents.isDestroyed() && currentViewMode === 'panel') {
+            void panelView.webContents.loadURL(targetUrl).catch(() => undefined);
+          }
+        }, delay);
+        emitLayoutState();
+        return;
+      }
+
+      retryAttempt = 0;
+      panelFailureReason = `Could not load ${targetUrl} (${errorDescription || `code ${errorCode}`}).`;
+      autoFallbackTriggered = true;
+      setViewMode('launcher', false);
+    }
+  );
 
   return view;
 }
@@ -275,8 +319,9 @@ async function refreshStatusNow(): Promise<StackStatus> {
     consecutiveOfflinePolls = 0;
     const justCameOnline = lastReachable === false || lastReachable === null;
 
+    // Only auto-open the studio from launcher (never yank user out of setup wizard or settings)
     if (
-      currentViewMode !== 'panel' &&
+      currentViewMode === 'launcher' &&
       ((justCameOnline && !userRequestedNonPanel) || autoFallbackTriggered)
     ) {
       autoFallbackTriggered = false;
@@ -289,7 +334,7 @@ async function refreshStatusNow(): Promise<StackStatus> {
       panelFailureReason =
         status.mode === 'cloud'
           ? `DroneLab Cloud (${status.uiUrl}) is currently unreachable. Check your internet connection.`
-          : `Local DroneLab UI (${status.uiUrl}) stopped responding. Waiting for service recovery...`;
+          : `Local DroneLab UI (${status.uiUrl}) stopped responding. Waiting for service recovery…`;
       autoFallbackTriggered = true;
       setViewMode('launcher', false);
     }
@@ -354,14 +399,19 @@ function refreshMenu(): void {
         .then(() => refreshStatusNow());
     },
     onToggleSidebar: () => {
-      toggleSidebar();
+      toggleCompactToolbar();
     },
     onSwitchProfile: (profileId) => {
-      configStore.switchProfile(profileId);
+      const updated = configStore.switchProfile(profileId);
       loadedPanelUrl = null;
       panelLoaded = false;
+      autoFallbackTriggered = false;
+      userRequestedNonPanel = false;
       refreshMenu();
+      sendToShell(IPC_CHANNELS.WINDOW_LAYOUT_CHANGED, getLayoutState());
+      sendToShell(IPC_CHANNELS.WINDOW_NAVIGATE_VIEW, currentViewMode);
       void refreshStatusNow();
+      void updated;
     },
     onCheckUpdates: () => void updater.checkForUpdates(),
     onOpenLogsFolder: () => void shell.openPath(logger.getLogsDir()),
@@ -373,19 +423,19 @@ function refreshMenu(): void {
 
 function createMainWindow(): BrowserWindow {
   const cfg = configStore.get();
-  const bounds = cfg.windowBounds;
+  const safeBounds = sanitizeBoundsForDisplays(cfg.windowBounds);
 
   const win = new BrowserWindow({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width || 1440,
-    height: bounds.height || 920,
+    x: safeBounds.x,
+    y: safeBounds.y,
+    width: safeBounds.width,
+    height: safeBounds.height,
     minWidth: 980,
     minHeight: 660,
     title: 'DroneLab',
-    backgroundColor: '#060911',
+    backgroundColor: PURE_BLACK,
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 14 },
+    trafficLightPosition: { x: 16, y: 13 },
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
@@ -403,10 +453,16 @@ function createMainWindow(): BrowserWindow {
     return { action: 'deny' };
   });
 
+  const syncLayout = () => layoutPanelView();
   win.on('resize', () => {
-    layoutPanelView();
+    syncLayout();
     scheduleBoundsSave();
   });
+  win.on('enter-full-screen', syncLayout);
+  win.on('leave-full-screen', syncLayout);
+  win.on('maximize', syncLayout);
+  win.on('unmaximize', syncLayout);
+  win.on('restore', syncLayout);
 
   win.on('move', () => {
     scheduleBoundsSave();
@@ -424,6 +480,7 @@ function createMainWindow(): BrowserWindow {
 
   win.webContents.once('did-finish-load', () => {
     emitLayoutState();
+    sendToShell(IPC_CHANNELS.UPDATER_CHANGED, updater.getState());
     void refreshStatusNow();
   });
 
@@ -444,6 +501,8 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
+    nativeTheme.themeSource = 'dark';
+
     logger = new RollingFileLogger({ logsDir: app.getPath('logs') });
     configStore = new ConfigStore(path.join(app.getPath('userData'), 'config.json'));
     processManager = new ProcessManager();
@@ -476,7 +535,7 @@ if (!gotSingleInstanceLock) {
       openPanel: () => openPanel(false),
       openLauncher,
       reloadPanel,
-      toggleSidebar,
+      toggleSidebar: toggleCompactToolbar,
       setViewMode: (mode) => setViewMode(mode, true),
       refreshStatusNow,
       onConfigChanged: (cfg: DesktopConfig) => {
@@ -499,14 +558,13 @@ if (!gotSingleInstanceLock) {
     const activeProfile = configStore.getActiveProfile();
     const initialStatus = await refreshStatusNow();
 
-    // Auto-start ONLY in managed mode when explicitly enabled and UI isn't already reachable
     if (
       activeProfile.mode === 'managed' &&
       cfg.autoStartLocalStack &&
       !initialStatus.uiReachable &&
       initialStatus.repoValid
     ) {
-      processManager.pushLog('system', 'info', 'Auto-starting managed local DroneLab stack...');
+      processManager.pushLog('system', 'info', 'Auto-starting managed local DroneLab stack…');
       await processManager.startLocalStack(cfg.repoPath, activeProfile);
     }
 

@@ -19,6 +19,7 @@ import {
   snapshotRepoDependencies,
 } from '../src/main/services/dep-hash';
 import { buildEnhancedPath } from '../src/main/services/env-path';
+import { IPC_CHANNELS } from '../src/shared/ipc-channels';
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -237,3 +238,40 @@ test('dependency hash diff: detects changes to requirements.txt and package-lock
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test('sandboxed preload safety: inlined IPC channels match shared module and no local require()', () => {
+  const preloadSrc = fs.readFileSync(
+    path.resolve(__dirname, '../../src/preload/preload.ts'),
+    'utf-8'
+  );
+  const blockMatch = preloadSrc.match(/const IPC_CHANNELS\s*=\s*\{([\s\S]*?)\}\s*as const;/);
+  assert.ok(blockMatch, 'preload.ts must inline IPC_CHANNELS for sandboxed Electron');
+
+  const inlined: Record<string, string> = {};
+  for (const m of blockMatch[1].matchAll(/([A-Z0-9_]+)\s*:\s*'([^']+)'/g)) {
+    inlined[m[1]] = m[2];
+  }
+  assert.deepEqual(inlined, { ...IPC_CHANNELS });
+
+  // No runtime import from relative local paths in preload.ts
+  const valueImports = preloadSrc.match(/^import\s+(?!type\s).*from\s+['"]\./gm);
+  assert.equal(valueImports, null, 'preload.ts must not contain runtime local imports');
+
+  // If dist/preload/preload.js exists, verify it only requires electron
+  const builtPreload = path.resolve(__dirname, '../../dist/preload/preload.js');
+  if (fs.existsSync(builtPreload)) {
+    const js = fs.readFileSync(builtPreload, 'utf-8');
+    const reqs = Array.from(js.matchAll(/require\(["']([^"']+)["']\)/g)).map((m) => m[1]);
+    assert.deepEqual(reqs, ['electron'], `Expected only require("electron"), got: ${reqs.join(', ')}`);
+  }
+});
+
+test('desktop shell renderer: no left sidebar markup remains', () => {
+  const shellHtml = fs.readFileSync(
+    path.resolve(__dirname, '../../src/renderer/shell.html'),
+    'utf-8'
+  );
+  assert.equal(shellHtml.includes('id="sidebar"'), false, 'shell.html must not have left sidebar');
+  assert.equal(shellHtml.includes('class="sidebar"'), false, 'shell.html must not have sidebar class');
+});
+

@@ -27,13 +27,13 @@ class ViewportErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#050608] p-6 text-center">
-          <div className="text-[14px] font-semibold text-white">3D Viewport recovery</div>
-          <p className="max-w-md font-mono text-[11px] text-rose-300">{this.state.message}</p>
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-6 text-center">
+          <div className="font-serif-display text-[18px] text-[#F5F4F0]">3D Viewport recovery</div>
+          <p className="max-w-md font-mono text-[11px] text-[#FF453A]">{this.state.message}</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false, message: '' })}
-            className="cursor-pointer rounded-full bg-[#3291ff] px-4 py-1.5 text-[12px] font-medium text-white"
+            className="cursor-pointer rounded-full bg-[#F5F4F0] px-4 py-1.5 text-[12px] font-medium text-black transition-opacity hover:opacity-90"
           >
             Reload Viewport
           </button>
@@ -115,14 +115,14 @@ export function App() {
   }, [bootstrap])
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-black text-[#f5f5f7]">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-black text-[#F5F4F0]">
       <GlassStyles />
       <TopBar />
 
-      <main className="flex min-h-0 flex-1 gap-3 p-3">
-        {/* Left Inspector Column (auto-collapses while full-workspace Globe/Map Picker is open) */}
+      <main className="flex min-h-0 min-w-0 flex-1 gap-3 p-3">
+        {/* Left Inspector Column (responsive width, collapses for full-workspace Map Picker) */}
         {!mapPickerOpen && leftPanelOpen && (
-          <aside className="studio-panel min-h-0 w-[360px] shrink-0 overflow-y-auto rounded-2xl p-4">
+          <aside className="studio-panel min-h-0 w-[clamp(276px,25vw,348px)] shrink-0 overflow-x-hidden overflow-y-auto rounded-2xl p-4">
             {activeStage === 'device' && <DevicePanel />}
             {activeStage === 'world' && <EnvironmentPanel />}
             {(activeStage === 'train' || activeStage === 'dataset') && <RLModelPanel />}
@@ -130,7 +130,7 @@ export function App() {
         )}
 
         {/* Center 3D Viewport / Full-Workspace World Picker / Dataset Explorer */}
-        <section className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/10 bg-black">
+        <section className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.08] bg-black">
           {mapPickerOpen ? (
             <GlobeMapPicker open={mapPickerOpen} onClose={() => setMapPickerOpen(false)} />
           ) : activeStage === 'dataset' ? (
@@ -142,9 +142,9 @@ export function App() {
           )}
         </section>
 
-        {/* Right AI Service & Copilot Column (auto-collapses while Globe/Map Picker is open) */}
+        {/* Right AI Service & Copilot Column (responsive width, collapses for Map Picker) */}
         {!mapPickerOpen && rightPanelOpen && (
-          <aside className="studio-panel min-h-0 w-[340px] shrink-0 overflow-hidden rounded-2xl">
+          <aside className="studio-panel min-h-0 w-[clamp(272px,23vw,336px)] shrink-0 overflow-hidden rounded-2xl">
             <AIConnectionPanel />
           </aside>
         )}

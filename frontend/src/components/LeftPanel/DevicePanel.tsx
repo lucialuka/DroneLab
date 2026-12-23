@@ -163,7 +163,7 @@ export function DevicePanel() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="min-w-0 truncate text-[15px] font-semibold text-white">{robot.name}</h2>
-            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#3291ff]/40 bg-[#3291ff]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
+            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#D97757]/60/40 bg-[#D97757]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
               {`N=${numControls}`}
             </span>
           </div>
@@ -176,7 +176,7 @@ export function DevicePanel() {
           material="tinted"
           aria-label="Export URDF"
           onClick={() => triggerFileDownload(api.exportRobotUrdfUrl(), `${robot.id}.urdf`)}
-          className="shrink-0 bg-[#1e2636] text-white"
+          className="shrink-0 bg-[#1f1f1f] text-white"
           icon={<HugeiconsIcon icon={Download01Icon} />}
           iconPosition="start"
         >
@@ -230,7 +230,7 @@ export function DevicePanel() {
             onClick={() => setActiveSubTab(id)}
             className={`h-7 cursor-pointer rounded-lg text-[12px] font-medium transition-colors ${
               activeSubTab === id
-                ? 'bg-[#3291ff] text-white'
+                ? 'bg-[#F5F4F0] text-black'
                 : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
@@ -278,7 +278,7 @@ export function DevicePanel() {
             }}
             className={`rounded-xl border border-dashed p-3 transition-colors ${
               dragOver
-                ? 'border-[#3291ff] bg-[#3291ff]/10'
+                ? 'border-[#D97757]/60 bg-[#D97757]/10'
                 : 'border-white/15 bg-white/[0.02]'
             }`}
           >
@@ -294,7 +294,7 @@ export function DevicePanel() {
                 material="tinted"
                 disabled={uploadingCad}
                 onClick={() => cadInputRef.current?.click()}
-                className="bg-[#0e7490] text-white"
+                className="bg-white/14 text-[#F5F4F0]"
                 icon={<HugeiconsIcon icon={Upload01Icon} />}
                 iconPosition="start"
               >
@@ -331,7 +331,7 @@ export function DevicePanel() {
                 material="tinted"
                 disabled={uploadingManual}
                 onClick={() => manualInputRef.current?.click()}
-                className="bg-[#0891b2] text-white"
+                className="bg-[#F5F4F0] text-black"
               >
                 {uploadingManual ? 'Parsing' : 'Parse'}
               </GlassButton>
@@ -389,7 +389,7 @@ export function DevicePanel() {
                     onClick={() => commitRobot(item)}
                     className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition-all ${
                       selected
-                        ? 'border-[#3291ff] bg-[#3291ff]/12'
+                        ? 'border-[#D97757]/60 bg-[#D97757]/12'
                         : 'border-white/8 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]'
                     }`}
                   >
@@ -397,7 +397,7 @@ export function DevicePanel() {
                       <div className="flex items-center gap-1.5">
                         <HugeiconsIcon
                           icon={DroneIcon}
-                          className={`size-3.5 shrink-0 ${selected ? 'text-[#3291ff]' : 'text-neutral-500'}`}
+                          className={`size-3.5 shrink-0 ${selected ? 'text-[#D97757]' : 'text-neutral-500'}`}
                         />
                         <span className="truncate text-[13px] font-medium text-white">
                           {item.name}
@@ -411,7 +411,7 @@ export function DevicePanel() {
                     {selected && (
                       <HugeiconsIcon
                         icon={CheckmarkCircle02Icon}
-                        className="size-4 shrink-0 text-[#3291ff]"
+                        className="size-4 shrink-0 text-[#D97757]"
                       />
                     )}
                   </button>
@@ -624,7 +624,7 @@ export function DevicePanel() {
             material="tinted"
             disabled={saving}
             onClick={() => commitRobot(robot)}
-            className="w-full bg-[#3291ff] text-white"
+            className="w-full bg-[#F5F4F0] text-black"
           >
             {saving ? 'Applying...' : 'Apply Physics & Recompute Matrix'}
           </GlassButton>
@@ -728,7 +728,7 @@ export function DevicePanel() {
             material="tinted"
             disabled={saving}
             onClick={() => commitRobot(robot)}
-            className="w-full bg-[#3291ff] text-white"
+            className="w-full bg-[#F5F4F0] text-black"
           >
             {saving ? 'Saving...' : 'Save Actuators & Recompute TWR'}
           </GlassButton>
@@ -852,7 +852,7 @@ export function DevicePanel() {
             material="tinted"
             disabled={saving}
             onClick={() => commitRobot(robot)}
-            className="w-full bg-[#3291ff] text-white"
+            className="w-full bg-[#F5F4F0] text-black"
           >
             {saving ? 'Saving...' : 'Apply Battery & Sensor Suite'}
           </GlassButton>

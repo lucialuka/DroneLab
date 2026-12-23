@@ -1,6 +1,5 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
-import { IPC_CHANNELS } from '../shared/ipc-channels';
-import {
+import type {
   CompatReport,
   DependencyCheckResult,
   DesktopConfig,
@@ -13,6 +12,51 @@ import {
   WindowLayoutState,
   WorkspaceSetupProgress,
 } from '../shared/types';
+
+/**
+ * IMPORTANT: Electron sandboxed preload scripts (`sandbox: true`) cannot
+ * `require()` relative local modules at runtime. Keep channel strings inlined
+ * here so the compiled `dist/preload/preload.js` only imports `electron`.
+ *
+ * Parity with `src/shared/ipc-channels.ts` is enforced by `test/desktop.test.ts`.
+ */
+const IPC_CHANNELS = {
+  CONFIG_GET: 'config:get',
+  CONFIG_UPDATE: 'config:update',
+  PROFILE_SWITCH: 'profile:switch',
+  REPO_CHOOSE_FOLDER: 'repo:choose-folder',
+
+  RUNTIME_STATUS: 'runtime:status',
+  RUNTIME_LOGS: 'runtime:logs',
+  RUNTIME_START: 'runtime:start',
+  RUNTIME_STOP: 'runtime:stop',
+  RUNTIME_SYNC_REPO: 'runtime:sync-repo',
+  RUNTIME_LOG_EVENT: 'runtime:log',
+  RUNTIME_STATUS_EVENT: 'runtime:status-changed',
+
+  WORKSPACE_CHECK_DEPS: 'workspace:check-deps',
+  WORKSPACE_SETUP_START: 'workspace:setup-start',
+  WORKSPACE_SETUP_CANCEL: 'workspace:setup-cancel',
+  WORKSPACE_SETUP_PROGRESS: 'workspace:setup-progress',
+
+  WINDOW_OPEN_PANEL: 'window:open-panel',
+  WINDOW_OPEN_LAUNCHER: 'window:open-launcher',
+  WINDOW_RELOAD_PANEL: 'window:reload-panel',
+  WINDOW_TOGGLE_SIDEBAR: 'window:toggle-sidebar',
+  WINDOW_SET_VIEW_MODE: 'window:set-view-mode',
+  WINDOW_OPEN_LOGS_FOLDER: 'window:open-logs-folder',
+  WINDOW_OPEN_EXTERNAL: 'window:open-external',
+  WINDOW_LAYOUT_CHANGED: 'window:layout-changed',
+  WINDOW_NAVIGATE_VIEW: 'window:navigate-view',
+
+  UPDATER_STATE: 'updater:state',
+  UPDATER_CHECK: 'updater:check',
+  UPDATER_DOWNLOAD: 'updater:download',
+  UPDATER_INSTALL: 'updater:install',
+  UPDATER_OPEN_RELEASES: 'updater:open-releases',
+  UPDATER_CHANGED: 'updater:changed',
+  COMPAT_CHECK: 'compat:check',
+} as const;
 
 function subscribe<T>(channel: string, handler: (payload: T) => void): () => void {
   const listener = (_evt: IpcRendererEvent, payload: T) => handler(payload);

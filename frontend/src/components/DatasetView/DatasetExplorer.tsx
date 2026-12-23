@@ -21,11 +21,11 @@ import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { DatasetFormat, EpisodeRow, TransitionRow } from '@/types/dronelab'
 
 const EXPORT_FORMATS: { id: DatasetFormat; label: string; bg: string }[] = [
-  { id: 'jsonl', label: 'JSONL', bg: 'bg-[#1e2a3b] text-white' },
-  { id: 'csv', label: 'CSV', bg: 'bg-[#17302c] text-white' },
-  { id: 'parquet', label: 'Parquet', bg: 'bg-[#2a223a] text-white' },
-  { id: 'npz', label: 'NPZ', bg: 'bg-[#312617] text-white' },
-  { id: 'lerobot_zip', label: 'LeRobot ZIP', bg: 'bg-[#0e4f6e] text-white' },
+  { id: 'jsonl', label: 'JSONL', bg: 'bg-[#1c1c1c] text-white' },
+  { id: 'csv', label: 'CSV', bg: 'bg-[#161f1a] text-white' },
+  { id: 'parquet', label: 'Parquet', bg: 'bg-[#1e1b22] text-white' },
+  { id: 'npz', label: 'NPZ', bg: 'bg-[#221d15] text-white' },
+  { id: 'lerobot_zip', label: 'LeRobot ZIP', bg: 'bg-white/14 text-[#F5F4F0]' },
 ]
 
 const SCHEMA_FIELDS = [
@@ -266,7 +266,7 @@ export function DatasetExplorer() {
       }))
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto bg-[#040507] p-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto bg-[#000000] p-4">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -307,7 +307,7 @@ export function DatasetExplorer() {
             material="tinted"
             disabled={checkingIntegrity}
             onClick={handleCheckIntegrity}
-            className="bg-[#0891b2] text-white"
+            className="bg-[#F5F4F0] text-black"
           >
             {checkingIntegrity ? 'Checking…' : 'Run Integrity Check'}
           </GlassButton>
@@ -317,7 +317,7 @@ export function DatasetExplorer() {
             aria-label="Refresh dataset"
             disabled={refreshing}
             onClick={loadData}
-            className="bg-[#1e2636] text-white"
+            className="bg-[#1f1f1f] text-white"
             icon={<HugeiconsIcon icon={RefreshIcon} />}
             iconPosition="start"
           >
@@ -328,7 +328,7 @@ export function DatasetExplorer() {
             material="tinted"
             disabled={exporting === 'edge'}
             onClick={handleExportEdge}
-            className="bg-[#047857] text-white"
+            className="bg-[#1f3b2b] text-[#E6F7EC]"
             icon={<HugeiconsIcon icon={Download01Icon} />}
             iconPosition="start"
           >
@@ -401,7 +401,7 @@ export function DatasetExplorer() {
         </div>
         <div className="studio-section min-w-0 rounded-xl p-3">
           <div className="text-[10px] text-neutral-500 uppercase">AI Policy</div>
-          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#3291ff]">{aiTrans}</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#D97757]">{aiTrans}</div>
         </div>
         <div className="studio-section min-w-0 rounded-xl p-3">
           <div className="text-[10px] text-neutral-500 uppercase">Human BC</div>
@@ -594,7 +594,7 @@ export function DatasetExplorer() {
                 onClick={() => toggleField(field)}
                 className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[10px] transition-colors ${
                   on
-                    ? 'border-[#3291ff] bg-[#3291ff]/20 text-white'
+                    ? 'border-[#D97757]/60 bg-[#D97757]/18 text-white'
                     : 'border-white/10 bg-white/[0.02] text-neutral-500 hover:text-neutral-200'
                 }`}
               >
@@ -691,7 +691,7 @@ export function DatasetExplorer() {
                       className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
                         row.control_source === 'human_override'
                           ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-[#3291ff]/20 text-cyan-300'
+                          : 'bg-[#D97757]/18 text-cyan-300'
                       }`}
                     >
                       {row.control_source === 'human_override' ? 'HUMAN' : 'AI'}
@@ -743,7 +743,7 @@ export function DatasetExplorer() {
               material="tinted"
               disabled={page <= 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="bg-[#1e2636] text-white"
+              className="bg-[#1f1f1f] text-white"
             >
               Prev
             </GlassButton>
@@ -752,7 +752,7 @@ export function DatasetExplorer() {
               material="tinted"
               disabled={page + 1 >= totalPages}
               onClick={() => setPage((p) => p + 1)}
-              className="bg-[#1e2636] text-white"
+              className="bg-[#1f1f1f] text-white"
             >
               Next
             </GlassButton>

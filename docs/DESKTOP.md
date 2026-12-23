@@ -20,7 +20,7 @@ Native Electron app for **Apple Silicon (arm64)** and **Mac Intel (x64)**, macOS
 | **Managed Local Workspace** (`local-managed`) | The app starts/stops backend + frontend from a local repo. First run offers a setup wizard that clones the repo into the app's user-data folder, creates `backend/.venv`, and installs pip + npm dependencies (needs `git`, `python3 ≥ 3.10`, `node`/`npm`). |
 | **DroneLab Cloud** (`cloud-hosted`) | Opens the hosted studio; no local dependencies. |
 
-Layout: a collapsible left control panel (status, start/stop, profiles, logs, updates, settings) plus the embedded studio. The main process polls UI and `/api/health` every ~2 s, auto-loads the studio when it comes up, falls back to the launcher when it goes down, and recovers on restart. Menu: `Cmd+1` studio, `Cmd+2` launcher, `Cmd+3` setup wizard, `Cmd+B` toggle side panel, `Cmd+Shift+S` start stack, `Cmd+,` settings.
+Layout: pure black (`#000000`) with a minimal 42 px unified macOS top toolbar (wordmark, centered `Studio / Launcher / Setup / Settings` segmented control, live UI/API status dots, profile switcher, reload & logs — no left sidebar). In Studio mode the embedded `WebContentsView` fills 100% of the window width below the toolbar. The main process polls UI and `/api/health` every ~2 s, auto-loads the studio when it comes up, falls back to the launcher when it goes down, and recovers on restart without interrupting Setup or Settings. Menu: `Cmd+1` studio, `Cmd+2` launcher, `Cmd+3` setup wizard, `Cmd+Shift+T` toggle compact toolbar, `Cmd+Shift+S` start stack, `Cmd+,` settings.
 
 ## Updates (two layers)
 

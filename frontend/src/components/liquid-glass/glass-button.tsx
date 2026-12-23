@@ -53,7 +53,7 @@ export function GlassButton({
     ? `${(Children.only(children) as ReactElement<{ className?: string }>).props.className ?? ''} ${className}`
     : className
   const corners = /(^|\s)!?rounded-/.test(own) ? '' : 'rounded-lg'
-  const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center ${corners} font-medium whitespace-nowrap select-none outline-none transition-[background-color,border-color,color,filter,opacity] duration-150 focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-1 focus-visible:ring-offset-black disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:opacity-40 [&_svg]:shrink-0 ${sizes[size]} ${surfaces[material]}`
+  const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center ${corners} font-medium whitespace-nowrap select-none outline-none transition-[background-color,border-color,color,filter,opacity] duration-150 focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-1 focus-visible:ring-offset-black disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:opacity-40 [&_svg]:shrink-0 ${sizes[size]} ${surfaces[material]}`
 
   const content = (label: ReactNode) => (
     <>
