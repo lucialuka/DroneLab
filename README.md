@@ -4,7 +4,7 @@
 
 # DroneLab
 
-### Fly, train, and reshape robots in a living 3D studio — right in your browser or on Mac.
+### Fly, train, and reshape robots in a living 3D studio — right in your Mac.
 
 <p>
   <a href="README.md"><strong>English</strong></a> ·
