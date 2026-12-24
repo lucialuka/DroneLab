@@ -3,7 +3,11 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+// GitHub Pages serves this project at /DroneLab/. Desktop and Railway builds stay at /.
+const pagesBase = process.env.DRONELAB_PAGES_BASE || '/'
+
 export default defineConfig({
+  base: pagesBase,
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: [

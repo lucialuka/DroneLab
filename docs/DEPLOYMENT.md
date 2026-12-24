@@ -48,7 +48,7 @@ If you later move the custom domain to GitHub Pages, add a second hostname for R
    - `frontend/public/CNAME` is `dronelab-web.lucaf.me`.
    - The workflow typechecks, builds, checks `dist/` for leaked API key prefixes, and deploys.
 
-The live site remains `https://dronelab-web.lucaf.me` on Railway. GitHub Pages is a static mirror and still needs the Railway backend for `/api` and `/ws`.
+The live site remains `https://dronelab-web.lucaf.me` on Railway. GitHub Pages is a static mirror at `https://lucaf.me/DroneLab/` and still needs the Railway backend for `/api` and `/ws`. The Pages build uses base path `/DroneLab/` so scripts, textures, and the Draco decoder load from that folder.
 
 ---
 

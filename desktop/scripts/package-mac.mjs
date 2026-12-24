@@ -22,6 +22,26 @@ if (process.platform !== 'darwin') {
   process.exit(1);
 }
 
+// GitHub Actions sets missing secrets to empty strings. electron-builder then
+// treats CSC_LINK as a certificate path and fails with "<cwd> not a file".
+for (const key of [
+  'CSC_LINK',
+  'CSC_KEY_PASSWORD',
+  'CSC_NAME',
+  'APPLE_ID',
+  'APPLE_APP_SPECIFIC_PASSWORD',
+  'APPLE_TEAM_ID',
+]) {
+  if (!process.env[key]) delete process.env[key];
+}
+if (!process.env.CSC_LINK) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+
+const icon = spawnSync(process.execPath, [path.join(desktopDir, 'scripts', 'build-icon.mjs')], {
+  cwd: desktopDir,
+  stdio: 'inherit',
+});
+if (icon.status !== 0) process.exit(icon.status ?? 1);
+
 const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-release-'));
 const builderCli = path.join(desktopDir, 'node_modules', 'electron-builder', 'cli.js');
 const builderArgs = [

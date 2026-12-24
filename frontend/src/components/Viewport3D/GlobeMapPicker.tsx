@@ -4,7 +4,7 @@ import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 if (typeof maplibregl.setWorkerUrl === 'function') {
-  maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs')
+  maplibregl.setWorkerUrl(`${import.meta.env.BASE_URL}maplibre-gl-worker.mjs`)
 }
 import {
   TerraDraw,
@@ -183,9 +183,9 @@ function InteractiveGlobeView({
     globeRef.current = globe
 
     globe
-      .globeImageUrl('/textures/earth-blue-marble.jpg')
-      .bumpImageUrl('/textures/earth-topology.png')
-      .backgroundImageUrl('/textures/night-sky.png')
+      .globeImageUrl(`${import.meta.env.BASE_URL}textures/earth-blue-marble.jpg`)
+      .bumpImageUrl(`${import.meta.env.BASE_URL}textures/earth-topology.png`)
+      .backgroundImageUrl(`${import.meta.env.BASE_URL}textures/night-sky.png`)
       .showAtmosphere(true)
       .atmosphereColor('#38bdf8')
       .atmosphereAltitude(0.18)
