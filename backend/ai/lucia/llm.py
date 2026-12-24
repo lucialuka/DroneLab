@@ -21,7 +21,7 @@ from backend.ai.oauth import get_oauth_manager
 from backend.ai.providers import chat_completion, get_provider_store
 from backend.config import is_public_mode
 
-DEFAULT_RELAY_URL = "https://api.dronelab.lucaf.me"
+DEFAULT_RELAY_URL = "https://dronelab-web.lucaf.me"
 RELAY_URL_FILE = Path(__file__).with_name("relay_url.txt")
 
 ROLE_NAMES = {

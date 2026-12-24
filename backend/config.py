@@ -52,11 +52,12 @@ for _d in (
 BACKEND_HOST = os.getenv("BACKEND_HOST", "127.0.0.1")
 BACKEND_PORT = int(os.getenv("PORT") or os.getenv("BACKEND_PORT") or "8420")
 
-# Public hosted mode (e.g. api.dronelab.lucaf.me serving https://dronelab.lucaf.me)
+# Public hosted mode (e.g. Railway at https://dronelab-web.lucaf.me)
 # Locks down admin/key-mutating/SSH/filesystem endpoints and adds AI rate limiting.
 PUBLIC_MODE = os.getenv("DRONELAB_PUBLIC_MODE", "0").strip().lower() in ("1", "true", "yes", "on")
 
 _DEFAULT_PUBLIC_CORS_ORIGINS = [
+    "https://dronelab-web.lucaf.me",
     "https://dronelab.lucaf.me",
     "https://lucialuka.github.io",
     "http://127.0.0.1:5173",
