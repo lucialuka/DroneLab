@@ -59,6 +59,7 @@ PUBLIC_MODE = os.getenv("DRONELAB_PUBLIC_MODE", "0").strip().lower() in ("1", "t
 _DEFAULT_PUBLIC_CORS_ORIGINS = [
     "https://dronelab-web.lucaf.me",
     "https://dronelab.lucaf.me",
+    "https://lucaf.me",
     "https://lucialuka.github.io",
     "http://127.0.0.1:5173",
     "http://localhost:5173",

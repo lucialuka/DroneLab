@@ -18,7 +18,7 @@ Secret API keys (`NVIDIA_API_KEY`, `OPENROUTER_API_KEY`, optional `GOOGLE_MAPS_A
 3. Custom domain: `dronelab-web.lucaf.me`.
 4. Environment:
    - `DRONELAB_PUBLIC_MODE=1`
-   - `CORS_ORIGINS=https://dronelab-web.lucaf.me,https://lucialuka.github.io` (optional; defaults already include these)
+   - `CORS_ORIGINS=https://dronelab-web.lucaf.me,https://lucaf.me,https://lucialuka.github.io` (optional; defaults already include these)
    - `NVIDIA_API_KEY=...`
    - `OPENROUTER_API_KEY=...`
 
@@ -60,7 +60,7 @@ When enabled on the hosted backend:
 - **Triad-only AI routing**: Visitors can only use the 3 configured free Triad models (`Nemotron Ultra`, `Meta Muse Ember 1.1`, `DeepSeek-V4.1-Flash`), never arbitrary paid models.
 - **Rate limiting & prompt cap**: Per-IP sliding-window limits (`AI_RATE_LIMIT_PER_MIN=12`, `AI_RATE_LIMIT_PER_DAY=120`, `AI_TEST_RATE_LIMIT_PER_MIN=6`, `AI_MAX_PROMPT_CHARS=6000`).
 - **Admin endpoints disabled**: Local folder browsing (`/api/models/connect-folder`), SSH execution (`/api/ssh/*`), server-side HF downloads (`/api/models/hf/download`), and shared dataset wipe (`DELETE /api/dataset/clear`) all return `403`.
-- **Restricted CORS**: Only `https://dronelab-web.lucaf.me`, `https://dronelab.lucaf.me`, `https://lucialuka.github.io`, and localhost dev origins are permitted by default (override via `CORS_ORIGINS`).
+- **Restricted CORS**: Only `https://dronelab-web.lucaf.me`, `https://dronelab.lucaf.me`, `https://lucaf.me`, `https://lucialuka.github.io`, and localhost dev origins are permitted by default (override via `CORS_ORIGINS`).
 - **Hidden server paths**: Local filesystem paths (`dronelab_home`, `models_dir`, `datasets_dir`, `workspace`) are omitted from `/api/health`.
 - **Optional spend limits**: Set monthly/daily budget caps directly in your NVIDIA NIM / OpenRouter dashboards as an extra safety net.
 
