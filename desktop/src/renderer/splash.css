@@ -1,0 +1,117 @@
+:root {
+  --bg: #000000;
+  --fg: #f5f4f0;
+  --muted: #8e8e93;
+  --track: rgba(255, 255, 255, 0.12);
+  --button: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme='light'] {
+  --bg: #f3eee3;
+  --fg: #1f1d1a;
+  --muted: #6f6a5f;
+  --track: rgba(31, 29, 26, 0.12);
+  --button: rgba(31, 29, 26, 0.08);
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.drag {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 52px;
+  -webkit-app-region: drag;
+}
+
+main {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 32px;
+  text-align: center;
+}
+
+.mark {
+  width: 104px;
+  height: 104px;
+}
+
+h1 {
+  margin: 0;
+  font-family: ui-serif, 'New York', Georgia, serif;
+  font-size: 26px;
+  font-weight: 500;
+}
+
+p {
+  margin: 0;
+  max-width: 520px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.progress {
+  width: 160px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.progress span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--fg);
+  animation: slide 1.3s ease-in-out infinite;
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button {
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 16px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--button);
+}
+
+button.primary {
+  background: #0a84ff;
+  color: #ffffff;
+}

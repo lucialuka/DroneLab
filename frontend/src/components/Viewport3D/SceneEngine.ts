@@ -24,6 +24,7 @@ import {
   enuToThree,
   getWeatherPalette,
 } from './Shaders'
+import { getTheme, subscribeTheme } from '@/lib/theme'
 
 const IGNORED_INPUT_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 
@@ -61,6 +62,8 @@ export interface SceneEngineOptions {
  * - Click-to-place navigation waypoints & A* road route polyline
  * - Optional FPV Picture-in-Picture corner viewport using scissor test on the SAME WebGLRenderer
  */
+const LIGHT_BACKDROP = 0xece5d6
+
 export class SceneEngine {
   private canvas: HTMLCanvasElement
   private renderer: THREE.WebGLRenderer
@@ -79,6 +82,8 @@ export class SceneEngine {
   // Lighting & studio rig
   private studioGroup: THREE.Group
   private studioFloorMat: THREE.ShaderMaterial
+  private shadowMat!: THREE.ShadowMaterial
+  private unsubscribeTheme: () => void = () => {}
   private studioLights: THREE.Group
   private worldLights: THREE.Group
   private sunLight: THREE.DirectionalLight
@@ -236,10 +241,8 @@ export class SceneEngine {
     floor.position.y = -0.35
     this.studioGroup.add(floor)
 
-    const shadowCatcher = new THREE.Mesh(
-      new THREE.CircleGeometry(3.2, 48),
-      new THREE.ShadowMaterial({ opacity: 0.45 }),
-    )
+    this.shadowMat = new THREE.ShadowMaterial({ opacity: 0.45 })
+    const shadowCatcher = new THREE.Mesh(new THREE.CircleGeometry(3.2, 48), this.shadowMat)
     shadowCatcher.rotation.x = -Math.PI / 2
     shadowCatcher.position.y = -0.348
     shadowCatcher.receiveShadow = true
@@ -298,6 +301,8 @@ export class SceneEngine {
     }
     this.applyStageVisibility()
     this.resetCameraForStage(this.stage)
+    this.unsubscribeTheme = subscribeTheme(() => this.syncTheme())
+    this.syncTheme()
 
     // Observe container resize
     this.resizeObserver = new ResizeObserver(() => this.handleResize())
@@ -458,10 +463,18 @@ export class SceneEngine {
     return Boolean(this.realWorldRenderer && this.stage !== 'device')
   }
 
+  private syncTheme(): void {
+    const light = getTheme() === 'light'
+    this.renderer.setClearColor(light ? LIGHT_BACKDROP : 0x000000, 1)
+    this.studioFloorMat.uniforms.uLight.value = light ? 1 : 0
+    this.shadowMat.opacity = light ? 0.2 : 0.45
+    this.syncWeatherLighting()
+  }
+
   private syncWeatherLighting(): void {
     if (this.stage === 'device') {
       this.scene.fog = null
-      this.scene.background = new THREE.Color(0x000000)
+      this.scene.background = new THREE.Color(getTheme() === 'light' ? LIGHT_BACKDROP : 0x000000)
       return
     }
     if (this.realWorldRenderer) {
@@ -475,8 +488,26 @@ export class SceneEngine {
     this.sunLight.intensity = p.sunIntensity
     this.sunLight.color.copy(p.sunColor)
     this.sunLight.position.copy(p.sunDir).multiplyScalar(115)
-    this.scene.fog = new THREE.FogExp2(p.fogColor.getHex(), p.fogDensity)
-    this.scene.background = p.fogColor.clone()
+    // Night stays dark; every other sky turns to daylight in light mode.
+    const day = getTheme() === 'light' && this.envSpec.weather !== 'night'
+    const sky = day ? new THREE.Color(LIGHT_BACKDROP) : p.fogColor.clone()
+    this.scene.fog = new THREE.FogExp2(sky.getHex(), p.fogDensity)
+    this.scene.background = sky.clone()
+    if (this.worldRig) {
+      this.worldRig.skyMat.uniforms.uDay.value = day ? 1 : 0
+      const terrain = this.worldRig.terrainMat
+      if (terrain) {
+        terrain.uniforms.uDay.value = day ? 1 : 0
+        // Custom shaders write raw sRGB, so the fog colour is set without conversion.
+        if (day) terrain.uniforms.uFogColor.value.setRGB(0.905, 0.875, 0.81)
+        else terrain.uniforms.uFogColor.value.copy(p.fogColor)
+      }
+      // Additive rays glow on the dark world and wash out on the light one.
+      const lidar = this.worldRig.lidarLines.material as THREE.LineBasicMaterial
+      lidar.blending = day ? THREE.NormalBlending : THREE.AdditiveBlending
+      lidar.opacity = day ? 0.9 : 0.68
+      lidar.needsUpdate = true
+    }
   }
 
   private applyStageVisibility(): void {
@@ -954,6 +985,7 @@ export class SceneEngine {
 
   public dispose(): void {
     this.disposed = true
+    this.unsubscribeTheme()
     if (this.rafId !== null) cancelAnimationFrame(this.rafId)
     this.resizeObserver.disconnect()
     this.controls.dispose()

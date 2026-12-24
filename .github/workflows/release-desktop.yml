@@ -22,7 +22,7 @@ permissions:
 jobs:
   build-macos:
     name: Build & Publish macOS (arm64 + x64)
-    runs-on: macos-14
+    runs-on: macos-15
     defaults:
       run:
         working-directory: desktop
@@ -30,12 +30,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: |
+            desktop/package-lock.json
+            frontend/package-lock.json
 
       - name: Install desktop dependencies
         run: npm ci
@@ -45,25 +47,15 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Build macOS .icns icon from build/icon.png
+      - name: Build bundled engines (Apple Silicon and Intel)
+        env:
+          # Set as a repository variable to choose the server behind free Lucia.
+          DRONELAB_LUCIA_RELAY_URL: ${{ vars.DRONELAB_LUCIA_RELAY_URL }}
         run: |
-          if [ -f build/icon.png ]; then
-            ICONSET="build/DroneLab.iconset"
-            rm -rf "$ICONSET"
-            mkdir -p "$ICONSET"
-            sips -z 16 16     build/icon.png --out "$ICONSET/icon_16x16.png" >/dev/null
-            sips -z 32 32     build/icon.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null
-            sips -z 32 32     build/icon.png --out "$ICONSET/icon_32x32.png" >/dev/null
-            sips -z 64 64     build/icon.png --out "$ICONSET/icon_32x32@2x.png" >/dev/null
-            sips -z 128 128   build/icon.png --out "$ICONSET/icon_128x128.png" >/dev/null
-            sips -z 256 256   build/icon.png --out "$ICONSET/icon_128x128@2x.png" >/dev/null
-            sips -z 256 256   build/icon.png --out "$ICONSET/icon_256x256.png" >/dev/null
-            sips -z 512 512   build/icon.png --out "$ICONSET/icon_256x256@2x.png" >/dev/null
-            sips -z 512 512   build/icon.png --out "$ICONSET/icon_512x512.png" >/dev/null
-            sips -z 1024 1024 build/icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
-            iconutil -c icns "$ICONSET" -o build/icon.icns
-            rm -rf "$ICONSET"
-          fi
+          npm run build
+          arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
+          node scripts/build-engine.mjs --arch arm64
+          node scripts/build-engine.mjs --arch x64 --skip-ui
 
       - name: Build & Package macOS DMG + ZIP (arm64 & x64)
         env:
@@ -74,8 +66,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTS != '' && 'true' || 'false' }}
         run: |
-          npm run build
-          npx electron-builder --mac dmg zip --arm64 --x64 --publish never
+          node scripts/package-mac.mjs --mac dmg zip --arm64 --x64 --publish never
 
       - name: Create stable download aliases & SHA256SUMS.txt
         run: |

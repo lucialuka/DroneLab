@@ -521,26 +521,6 @@ export interface AIProgressEvent {
   task?: string | null
 }
 
-export interface AIChatMessage {
-  id: string
-  role: 'user' | 'assistant' | 'system'
-  content: string
-  timestamp: number
-  task?: string
-  steps?: {
-    stage: string
-    model: string
-    status: string
-    thought: string
-    progress_pct: number
-    fallback_mode?: boolean
-    patch_type?: string | null
-  }[]
-  patchType?: string | null
-  fallbackMode?: boolean
-  streaming?: boolean
-}
-
 export interface DatasetSummary {
   total_transitions: number
   human_transitions: number

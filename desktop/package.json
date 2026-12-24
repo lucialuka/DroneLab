@@ -1,8 +1,8 @@
 {
   "name": "dronelab-desktop",
   "productName": "DroneLab",
-  "version": "1.0.1",
-  "description": "Native macOS desktop shell (Apple Silicon & Intel) for github.com/lucialuka/DroneLab.",
+  "version": "1.1.0",
+  "description": "DroneLab for macOS (Apple Silicon and Intel): a self-contained desktop app.",
   "author": "lucialuka",
   "license": "MIT",
   "main": "dist/main/main.js",
@@ -15,11 +15,10 @@
     "dev": "npm run build && electron .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
-    "dist:mac:arm64": "npm run build && electron-builder --mac dmg zip --arm64",
-    "dist:mac:x64": "npm run build && electron-builder --mac dmg zip --x64",
-    "dist:mac:universal": "npm run build && electron-builder --mac dmg zip --universal",
-    "dist:mac:all": "npm run build && electron-builder --mac dmg zip --arm64 --x64",
-    "sync:repo": "bash scripts/sync-dronelab.sh"
+    "engine": "node scripts/build-engine.mjs",
+    "dist:mac:arm64": "npm run build && node scripts/build-engine.mjs --arch arm64 && node scripts/package-mac.mjs --arm64",
+    "dist:mac:x64": "npm run build && node scripts/build-engine.mjs --arch x64 && node scripts/package-mac.mjs --x64",
+    "dist:mac:all": "npm run build && node scripts/build-engine.mjs --arch arm64 && node scripts/build-engine.mjs --arch x64 --skip-ui && node scripts/package-mac.mjs --arm64 --x64"
   },
   "dependencies": {
     "electron-updater": "^6.3.9"

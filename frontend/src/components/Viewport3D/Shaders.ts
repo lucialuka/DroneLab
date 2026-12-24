@@ -172,6 +172,7 @@ export function createSkyDomeMaterial(weather: WeatherType = 'clear'): THREE.Sha
       uSunDir: { value: p.sunDir.clone() },
       uStars: { value: p.stars },
       uClouds: { value: p.clouds },
+      uDay: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldDir;
@@ -190,6 +191,7 @@ export function createSkyDomeMaterial(weather: WeatherType = 'clear'): THREE.Sha
       uniform vec3 uSunDir;
       uniform float uStars;
       uniform float uClouds;
+      uniform float uDay;
       varying vec3 vWorldDir;
 
       float hash(vec2 p) {
@@ -254,6 +256,10 @@ export function createSkyDomeMaterial(weather: WeatherType = 'clear'): THREE.Sha
           col += vec3(0.82, 0.9, 1.0) * star;
         }
 
+        // Light theme: a warm daylight sky that meets the beige backdrop at the horizon.
+        vec3 daySky = mix(vec3(0.905, 0.875, 0.81), vec3(0.72, 0.80, 0.86), pow(clamp(h, 0.0, 1.0), 0.6));
+        daySky += vec3(0.08, 0.06, 0.02) * pow(sunAmt, 40.0);
+        col = mix(col, daySky, uDay);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -279,6 +285,7 @@ export function createTerrainContourMaterial(
       uSunDir: { value: sunDir.clone().normalize() },
       uTime: { value: 0 },
       uMode: { value: modeIdx },
+      uDay: { value: 0 },
       uFogColor: { value: new THREE.Color('#0e1a2c') },
       uFogDensity: { value: 0.0024 },
       uCamPos: { value: new THREE.Vector3() },
@@ -303,6 +310,7 @@ export function createTerrainContourMaterial(
       uniform int uMode;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
+      uniform float uDay;
       uniform vec3 uCamPos;
 
       varying vec3 vWorldPos;
@@ -377,6 +385,15 @@ export function createTerrainContourMaterial(
           if (uWaterEnabled > 0.5) {
             float shore = exp(-abs(h - uWaterLevel) * 1.4);
             col += vec3(0.1, 0.55, 0.85) * shore * 0.3;
+          }
+          if (uDay > 0.5 && uMode != 1) {
+            vec3 sand = mix(vec3(0.63, 0.62, 0.48), vec3(0.79, 0.73, 0.60), smoothstep(0.0, 0.5, t));
+            sand = mix(sand, vec3(0.89, 0.86, 0.79), smoothstep(0.6, 1.0, t));
+            sand = mix(sand, vec3(0.62, 0.56, 0.48), smoothstep(0.18, 0.55, slope));
+            sand *= clamp(0.55 + light * 0.45, 0.6, 1.08);
+            sand = mix(sand, vec3(0.34, 0.33, 0.28), clamp(minorLine * 0.12 + majorLine * 0.35 + grid50 * 0.2, 0.0, 0.6));
+            if (uWaterEnabled > 0.5) sand = mix(sand, vec3(0.45, 0.66, 0.72), exp(-abs(h - uWaterLevel) * 1.4) * 0.5);
+            col = sand;
           }
           if (uMode == 1) {
             col *= 0.35;
@@ -487,6 +504,7 @@ export function createStudioFloorMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0 },
       uMode: { value: 0 },
+      uLight: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vPos;
@@ -498,6 +516,7 @@ export function createStudioFloorMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform int uMode;
+      uniform float uLight;
       varying vec3 vPos;
       void main() {
         float r = length(vPos.xy);
@@ -515,7 +534,9 @@ export function createStudioFloorMaterial(): THREE.ShaderMaterial {
 
         vec3 lineCol = uMode == 3 ? vec3(1.0, 0.55, 0.15) : vec3(0.2, 0.58, 1.0);
         vec3 baseCol = vec3(0.02, 0.028, 0.042);
-        vec3 col = baseCol + lineCol * (fine * 0.5 + mainG * 0.75 + ring1 * 0.55 + ring2 * 0.42 + ring3 * 0.3 + sweep);
+        float ink = fine * 0.5 + mainG * 0.75 + ring1 * 0.55 + ring2 * 0.42 + ring3 * 0.3 + sweep;
+        vec3 col = baseCol + lineCol * ink;
+        if (uLight > 0.5) col = mix(vec3(0.82, 0.78, 0.70), lineCol * 0.55, clamp(ink, 0.0, 1.0));
         float alpha = fade * (0.28 + mainG * 0.35 + (ring1 + ring2 + ring3) * 0.35 + fine * 0.15);
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
       }

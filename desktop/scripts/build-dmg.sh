@@ -6,7 +6,7 @@ set -euo pipefail
 #   ./scripts/build-dmg.sh           # builds both arm64 + x64 .dmg and .zip
 #   ./scripts/build-dmg.sh arm64     # builds Apple Silicon only
 #   ./scripts/build-dmg.sh x64       # builds Mac Intel only
-#   ./scripts/build-dmg.sh universal # builds Universal fat binary .dmg
+# Building x64 on Apple Silicon needs Rosetta.
 
 TARGET="${1:-all}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,21 +16,6 @@ cd "$ROOT_DIR"
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "Warning: macOS .dmg packaging must run on macOS (or via the included GitHub Actions workflow)."
   exit 1
-fi
-
-# Generate build/icon.icns automatically if build/icon.png exists and icon.icns is missing
-if [[ -f "build/icon.png" && ! -f "build/icon.icns" ]]; then
-  echo "Generating macOS build/icon.icns via sips + iconutil..."
-  ICONSET="build/DroneLab.iconset"
-  rm -rf "$ICONSET"
-  mkdir -p "$ICONSET"
-  for SIZE in 16 32 128 256 512; do
-    sips -z "$SIZE" "$SIZE" build/icon.png --out "$ICONSET/icon_${SIZE}x${SIZE}.png" >/dev/null
-    DOUBLE=$((SIZE * 2))
-    sips -z "$DOUBLE" "$DOUBLE" build/icon.png --out "$ICONSET/icon_${SIZE}x${SIZE}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$ICONSET" -o build/icon.icns
-  rm -rf "$ICONSET"
 fi
 
 if [[ ! -d "node_modules" ]]; then
@@ -44,14 +29,11 @@ case "$TARGET" in
   x64)
     npm run dist:mac:x64
     ;;
-  universal)
-    npm run dist:mac:universal
-    ;;
   all)
     npm run dist:mac:all
     ;;
   *)
-    echo "Unknown target '$TARGET'. Use: all | arm64 | x64 | universal"
+    echo "Unknown target '$TARGET'. Use: all | arm64 | x64"
     exit 1
     ;;
 esac

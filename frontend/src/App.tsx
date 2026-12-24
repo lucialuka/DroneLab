@@ -2,7 +2,7 @@ import { Component, type ErrorInfo, type ReactNode, useEffect } from 'react'
 import { GlassStyles } from '@/components/liquid-glass'
 import { TopBar } from '@/components/TopBar'
 import { DevicePanel, EnvironmentPanel, RLModelPanel } from '@/components/LeftPanel'
-import { AIConnectionPanel } from '@/components/RightPanel'
+import { LuciaPanel } from '@/components/RightPanel'
 import { DatasetExplorer } from '@/components/DatasetView'
 import { GlobeMapPicker, Viewport3D } from '@/components/Viewport3D'
 import { useKeyboardControl } from '@/hooks/useKeyboardControl'
@@ -28,12 +28,12 @@ class ViewportErrorBoundary extends Component<
     if (this.state.hasError) {
       return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-6 text-center">
-          <div className="font-serif-display text-[18px] text-[#F5F4F0]">3D Viewport recovery</div>
+          <div className="font-serif-display text-[18px] text-ink">3D Viewport recovery</div>
           <p className="max-w-md font-mono text-[11px] text-[#FF453A]">{this.state.message}</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false, message: '' })}
-            className="cursor-pointer rounded-full bg-[#F5F4F0] px-4 py-1.5 text-[12px] font-medium text-black transition-opacity hover:opacity-90"
+            className="cursor-pointer rounded-full bg-ink px-4 py-1.5 text-[12px] font-medium text-black transition-opacity hover:opacity-90"
           >
             Reload Viewport
           </button>
@@ -115,7 +115,7 @@ export function App() {
   }, [bootstrap])
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-black text-[#F5F4F0]">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-black text-ink">
       <GlassStyles />
       <TopBar />
 
@@ -142,10 +142,10 @@ export function App() {
           )}
         </section>
 
-        {/* Right AI Service & Copilot Column (responsive width, collapses for Map Picker) */}
+        {/* Right column: Lucia (collapses for Map Picker) */}
         {!mapPickerOpen && rightPanelOpen && (
           <aside className="studio-panel min-h-0 w-[clamp(272px,23vw,336px)] shrink-0 overflow-hidden rounded-2xl">
-            <AIConnectionPanel />
+            <LuciaPanel />
           </aside>
         )}
       </main>

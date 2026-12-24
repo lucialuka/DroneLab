@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'" />
+    <title>DroneLab</title>
+    <link rel="stylesheet" href="splash.css" />
+  </head>
+  <body>
+    <div class="drag"></div>
+    <main>
+      <svg class="mark" viewBox="150 150 724 724" aria-hidden="true">
+        <path fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" d="M373.1 398.7A105.4 105.4 0 1 1 397.6 374.3C440 410 475 429 512 429C549 429 584 410 625.3 374.3A105.4 105.4 0 1 1 649.9 398.8C615 436 595 476 595 512C595 548 615 590 649.3 626.4A105.4 105.4 0 1 1 625.3 650.6C584 615 548 595 512 595C476 595 440 615 397.7 650.6A105.4 105.4 0 1 1 373.7 626.4C408 590 429 548 429 512C429 476 408 436 373.1 398.7Z" />
+        <circle cx="512" cy="512" r="27" fill="currentColor" />
+      </svg>
+      <h1>DroneLab</h1>
+      <p id="message" role="status">Starting DroneLab…</p>
+      <div id="progress" class="progress"><span></span></div>
+      <div id="actions" class="actions" hidden>
+        <button id="retry" type="button" class="primary">Try Again</button>
+        <button id="logs" type="button">Open Logs</button>
+      </div>
+    </main>
+    <script src="splash.js"></script>
+  </body>
+</html>

@@ -1,37 +1,17 @@
 import { app, BrowserWindow, Menu, MenuItemConstructorOptions, shell } from 'electron';
-import { WorkspaceProfile } from '../shared/types';
 import { RELEASES_BASE_URL } from './services/updater';
 
 export interface MenuCallbacks {
-  getProfiles: () => WorkspaceProfile[];
-  getActiveProfileId: () => string;
-  onOpenPanel: () => void;
-  onOpenLauncher: () => void;
-  onOpenWizard: () => void;
-  onOpenSettings: () => void;
-  onStartLocalStack: () => void;
-  onStopLocalStack: () => void;
-  onReloadPanel: () => void;
-  onSyncRepo: () => void;
-  onToggleSidebar: () => void;
-  onSwitchProfile: (profileId: string) => void;
+  onReload: () => void;
+  onRestartEngine: () => void;
   onCheckUpdates: () => void;
-  onOpenLogsFolder: () => void;
-  onTogglePanelDevTools: () => void;
+  onOpenLogs: () => void;
+  onOpenData: () => void;
   getMainWindow: () => BrowserWindow | null;
 }
 
 export function buildApplicationMenu(callbacks: MenuCallbacks): Menu {
   const isMac = process.platform === 'darwin';
-  const activeProfileId = callbacks.getActiveProfileId();
-
-  const profileSubmenu: MenuItemConstructorOptions[] = callbacks.getProfiles().map((p) => ({
-    label: `${p.name} (${p.mode})`,
-    type: 'radio',
-    checked: p.id === activeProfileId,
-    click: () => callbacks.onSwitchProfile(p.id),
-  }));
-
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
       ? [
@@ -39,16 +19,7 @@ export function buildApplicationMenu(callbacks: MenuCallbacks): Menu {
             label: app.name,
             submenu: [
               { role: 'about' as const },
-              {
-                label: 'Check for Updates…',
-                click: () => callbacks.onCheckUpdates(),
-              },
-              { type: 'separator' as const },
-              {
-                label: 'Settings…',
-                accelerator: 'CmdOrCtrl+,',
-                click: () => callbacks.onOpenSettings(),
-              },
+              { label: 'Check for Updates…', click: () => callbacks.onCheckUpdates() },
               { type: 'separator' as const },
               { role: 'services' as const },
               { type: 'separator' as const },
@@ -62,49 +33,11 @@ export function buildApplicationMenu(callbacks: MenuCallbacks): Menu {
         ]
       : []),
     {
-      label: 'Workspace',
+      label: 'File',
       submenu: [
-        {
-          label: 'Open DroneLab Studio',
-          accelerator: 'CmdOrCtrl+1',
-          click: () => callbacks.onOpenPanel(),
-        },
-        {
-          label: 'Open Control Launcher',
-          accelerator: 'CmdOrCtrl+2',
-          click: () => callbacks.onOpenLauncher(),
-        },
-        {
-          label: 'Workspace Setup Wizard',
-          accelerator: 'CmdOrCtrl+3',
-          click: () => callbacks.onOpenWizard(),
-        },
+        { label: 'Open Data Folder', click: () => callbacks.onOpenData() },
         { type: 'separator' },
-        {
-          label: 'Start Local Stack',
-          accelerator: 'CmdOrCtrl+Shift+S',
-          click: () => callbacks.onStartLocalStack(),
-        },
-        {
-          label: 'Stop Local Stack',
-          accelerator: 'CmdOrCtrl+Shift+X',
-          click: () => callbacks.onStopLocalStack(),
-        },
-        {
-          label: 'Reload Studio Panel',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => callbacks.onReloadPanel(),
-        },
-        {
-          label: 'Pull Latest Repository',
-          accelerator: 'CmdOrCtrl+Shift+U',
-          click: () => callbacks.onSyncRepo(),
-        },
-        { type: 'separator' },
-        {
-          label: 'Switch Profile',
-          submenu: profileSubmenu,
-        },
+        isMac ? { role: 'close' } : { role: 'quit' },
       ],
     },
     {
@@ -122,22 +55,17 @@ export function buildApplicationMenu(callbacks: MenuCallbacks): Menu {
     {
       label: 'View',
       submenu: [
-        {
-          label: 'Toggle Compact Toolbar',
-          accelerator: 'CmdOrCtrl+Shift+T',
-          click: () => callbacks.onToggleSidebar(),
-        },
-        { role: 'togglefullscreen' },
+        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => callbacks.onReload() },
         { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
         {
-          label: 'Toggle Shell DevTools',
+          label: 'Toggle Developer Tools',
           accelerator: 'Alt+CmdOrCtrl+I',
           click: () => callbacks.getMainWindow()?.webContents.toggleDevTools(),
-        },
-        {
-          label: 'Toggle Studio Panel DevTools',
-          accelerator: 'Alt+CmdOrCtrl+P',
-          click: () => callbacks.onTogglePanelDevTools(),
         },
       ],
     },
@@ -152,21 +80,14 @@ export function buildApplicationMenu(callbacks: MenuCallbacks): Menu {
     {
       label: 'Help',
       submenu: [
-        {
-          label: 'Open Logs Folder',
-          click: () => callbacks.onOpenLogsFolder(),
-        },
-        {
-          label: 'Download Page (GitHub Releases)',
-          click: () => void shell.openExternal(RELEASES_BASE_URL),
-        },
-        {
-          label: 'DroneLab GitHub Repository',
-          click: () => void shell.openExternal('https://github.com/lucialuka/DroneLab'),
-        },
+        { label: 'Restart Engine', click: () => callbacks.onRestartEngine() },
+        { label: 'Open Logs Folder', click: () => callbacks.onOpenLogs() },
+        { type: 'separator' },
+        ...(isMac ? [] : [{ label: 'Check for Updates…', click: () => callbacks.onCheckUpdates() }]),
+        { label: 'Download Page', click: () => void shell.openExternal(RELEASES_BASE_URL) },
+        { label: 'DroneLab on GitHub', click: () => void shell.openExternal('https://github.com/lucialuka/DroneLab') },
       ],
     },
   ];
-
   return Menu.buildFromTemplate(template);
 }

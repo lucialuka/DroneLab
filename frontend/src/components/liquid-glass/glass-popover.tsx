@@ -85,7 +85,7 @@ export function GlassPopoverTrigger({ children, className = '', ...rest }: Glass
   return (
     <PopoverTrigger
       data-glass-host=""
-      className={`inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-black/10 bg-white/60 px-5 text-[15px] font-medium whitespace-nowrap text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/15 dark:bg-white/10 dark:text-white data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 [&_svg]:size-4 [&_svg]:shrink-0 ${className}`}
+      className={`inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-[#000]/10 bg-[#fff]/60 px-5 text-[15px] font-medium whitespace-nowrap text-[#171717] outline-none select-none focus-visible:ring-2 focus-visible:ring-[#D97757] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#fff]/15 dark:bg-[#fff]/10 dark:text-[#fff] data-[glass-tone=dark]:text-[#fff] data-[glass-tone=light]:text-[#171717] [&_svg]:size-4 [&_svg]:shrink-0 ${className}`}
       {...rest}
     >
       {popup && <GlassPopupAnchor popup={popup} />}

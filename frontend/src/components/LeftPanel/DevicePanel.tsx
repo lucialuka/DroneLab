@@ -176,7 +176,7 @@ export function DevicePanel() {
           material="tinted"
           aria-label="Export URDF"
           onClick={() => triggerFileDownload(api.exportRobotUrdfUrl(), `${robot.id}.urdf`)}
-          className="shrink-0 bg-[#1f1f1f] text-white"
+          className="shrink-0 bg-raised text-white"
           icon={<HugeiconsIcon icon={Download01Icon} />}
           iconPosition="start"
         >
@@ -230,7 +230,7 @@ export function DevicePanel() {
             onClick={() => setActiveSubTab(id)}
             className={`h-7 cursor-pointer rounded-lg text-[12px] font-medium transition-colors ${
               activeSubTab === id
-                ? 'bg-[#F5F4F0] text-black'
+                ? 'bg-ink text-black'
                 : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
@@ -294,7 +294,7 @@ export function DevicePanel() {
                 material="tinted"
                 disabled={uploadingCad}
                 onClick={() => cadInputRef.current?.click()}
-                className="bg-white/14 text-[#F5F4F0]"
+                className="bg-white/14 text-ink"
                 icon={<HugeiconsIcon icon={Upload01Icon} />}
                 iconPosition="start"
               >
@@ -331,7 +331,7 @@ export function DevicePanel() {
                 material="tinted"
                 disabled={uploadingManual}
                 onClick={() => manualInputRef.current?.click()}
-                className="bg-[#F5F4F0] text-black"
+                className="bg-ink text-black"
               >
                 {uploadingManual ? 'Parsing' : 'Parse'}
               </GlassButton>
@@ -624,7 +624,7 @@ export function DevicePanel() {
             material="tinted"
             disabled={saving}
             onClick={() => commitRobot(robot)}
-            className="w-full bg-[#F5F4F0] text-black"
+            className="w-full bg-ink text-black"
           >
             {saving ? 'Applying...' : 'Apply Physics & Recompute Matrix'}
           </GlassButton>
@@ -728,7 +728,7 @@ export function DevicePanel() {
             material="tinted"
             disabled={saving}
             onClick={() => commitRobot(robot)}
-            className="w-full bg-[#F5F4F0] text-black"
+            className="w-full bg-ink text-black"
           >
             {saving ? 'Saving...' : 'Save Actuators & Recompute TWR'}
           </GlassButton>
@@ -852,7 +852,7 @@ export function DevicePanel() {
             material="tinted"
             disabled={saving}
             onClick={() => commitRobot(robot)}
-            className="w-full bg-[#F5F4F0] text-black"
+            className="w-full bg-ink text-black"
           >
             {saving ? 'Saving...' : 'Apply Battery & Sensor Suite'}
           </GlassButton>

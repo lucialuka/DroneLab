@@ -1,1 +1,1 @@
-export { AIConnectionPanel } from './AIConnectionPanel'
+export { LuciaPanel } from './LuciaPanel'

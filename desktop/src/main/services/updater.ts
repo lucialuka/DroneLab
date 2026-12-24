@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import { app, BrowserWindow, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { UpdateChannel, UpdateState } from '../../shared/types';
-import { compareSemver } from '../compat';
+import { compareSemver } from '../semver';
 
 const GITHUB_OWNER = 'lucialuka';
 const GITHUB_REPO = 'DroneLab';
@@ -129,8 +129,6 @@ export class DesktopUpdater {
 
   async checkForUpdates(): Promise<UpdateState> {
     this.setState({ status: 'checking', errorMessage: undefined });
-    await this.checkUpstreamRepoCommit();
-
     const checkedAt = new Date().toISOString();
     this.onCheckRecorded?.(checkedAt);
 
@@ -193,31 +191,6 @@ export class DesktopUpdater {
       }
     } catch {
       this.setState({ status: 'up-to-date', lastCheckedAt: checkedAt });
-    }
-  }
-
-  async checkUpstreamRepoCommit(branch = 'main'): Promise<void> {
-    try {
-      const apiBase = ['https:/', 'api.github.com', 'repos', GITHUB_OWNER, GITHUB_REPO].join('/');
-      const res = await fetch(`${apiBase}/commits/${encodeURIComponent(branch)}`, {
-        headers: { 'User-Agent': `DroneLab-Desktop/${app.getVersion()}` },
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        sha?: string;
-        commit?: { message?: string; author?: { date?: string } };
-      };
-      if (data.sha) {
-        this.setState({
-          remoteRepoCommit: {
-            sha: data.sha.slice(0, 7),
-            message: (data.commit?.message || '').split('\n')[0],
-            date: data.commit?.author?.date || '',
-          },
-        });
-      }
-    } catch {
-      // Offline mode is fully supported for local DroneLab execution
     }
   }
 

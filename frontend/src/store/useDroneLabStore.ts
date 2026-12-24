@@ -5,7 +5,6 @@ import { API_BASE } from '@/lib/runtimeConfig'
 import { FIXTURE_SCENE_ID } from '@/realworld/fixtures/demoScene'
 import { buildRoadGraph, findRoadRouteAStar } from '@/realworld/routing'
 import type {
-  AIChatMessage,
   AIProgressEvent,
   AIStatus,
   BuildingSpec,
@@ -459,7 +458,6 @@ export interface DroneLabState {
 
   // AI Service
   aiStatus: AIStatus
-  aiMessages: AIChatMessage[]
   aiProgress: AIProgressEvent
 
   // Dataset
@@ -542,9 +540,6 @@ export interface DroneLabState {
   setAIStatus: (status: AIStatus) => void
   refreshAIStatus: () => Promise<void>
   setAIProgress: (progress: Partial<AIProgressEvent>) => void
-  addAIMessage: (msg: AIChatMessage) => void
-  updateAIMessage: (id: string, updater: (prev: AIChatMessage) => AIChatMessage) => void
-  clearAIMessages: () => void
 
   setDatasetSummary: (summary: DatasetSummary | null) => void
   refreshDatasetSummary: () => Promise<void>
@@ -595,7 +590,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   wsConnected: false,
 
   aiStatus: DEFAULT_AI_STATUS,
-  aiMessages: [],
   aiProgress: { ...DEFAULT_AI_PROGRESS },
 
   datasetSummary: null,
@@ -1199,14 +1193,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   setAIProgress: (progress) =>
     set((s) => ({ aiProgress: { ...s.aiProgress, ...progress } })),
 
-  addAIMessage: (msg) => set((s) => ({ aiMessages: [...s.aiMessages, msg] })),
-
-  updateAIMessage: (id, updater) =>
-    set((s) => ({
-      aiMessages: s.aiMessages.map((m) => (m.id === id ? updater(m) : m)),
-    })),
-
-  clearAIMessages: () => set({ aiMessages: [] }),
 
   setDatasetSummary: (datasetSummary) => set({ datasetSummary }),
   refreshDatasetSummary: async () => {

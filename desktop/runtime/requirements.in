@@ -1,0 +1,24 @@
+# Packages bundled inside the desktop app. Regenerate the locks with:
+#   node scripts/build-engine.mjs --lock
+fastapi
+uvicorn[standard]
+websockets
+pydantic
+python-dotenv
+python-multipart
+httpx
+numpy
+scipy
+huggingface_hub
+trimesh
+pypdf
+pyarrow
+pandas
+paramiko
+Pillow
+onnx
+onnxscript
+gymnasium
+lxml
+safetensors
+torch

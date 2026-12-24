@@ -282,7 +282,7 @@ export function EnvironmentPanel() {
           size="sm"
           material="tinted"
           onClick={() => setMapPickerOpen(true)}
-          className="bg-[#1f3b2b] text-[#E6F7EC]"
+          className="bg-go text-go-ink"
           icon={<HugeiconsIcon icon={Globe02Icon} />}
           iconPosition="start"
         >
@@ -306,7 +306,7 @@ export function EnvironmentPanel() {
             onClick={() => setSubTab(id)}
             className={`h-7 cursor-pointer rounded-lg px-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
               subTab === id
-                ? 'bg-[#F5F4F0] text-black'
+                ? 'bg-ink text-black'
                 : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
@@ -363,7 +363,7 @@ export function EnvironmentPanel() {
                 type="submit"
                 size="sm"
                 material="tinted"
-                className="h-8 bg-[#0891b2] px-3 text-[11px] text-white"
+                className="h-8 bg-[#0891b2] px-3 text-[11px] text-[#fff]"
               >
                 Go
               </GlassButton>
@@ -373,7 +373,7 @@ export function EnvironmentPanel() {
               size="md"
               material="tinted"
               onClick={() => setMapPickerOpen(true)}
-              className="w-full bg-[#1f3b2b] text-[#E6F7EC]"
+              className="w-full bg-go text-go-ink"
               icon={<HugeiconsIcon icon={Globe02Icon} />}
               iconPosition="start"
             >
@@ -447,7 +447,7 @@ export function EnvironmentPanel() {
                     onClick={() => setRealWorldRenderMode('reconstructed')}
                     className={`h-7 cursor-pointer rounded-lg text-[11px] font-semibold transition ${
                       realWorldRenderMode === 'reconstructed'
-                        ? 'bg-[#F5F4F0] text-black'
+                        ? 'bg-ink text-black'
                         : 'text-neutral-400 hover:text-white'
                     }`}
                   >
@@ -466,7 +466,7 @@ export function EnvironmentPanel() {
                       !google3dEnabled
                         ? 'cursor-not-allowed text-neutral-600'
                         : realWorldRenderMode === 'photorealistic'
-                          ? 'cursor-pointer bg-[#1f3b2b] text-[#E6F7EC]'
+                          ? 'cursor-pointer bg-go text-go-ink'
                           : 'cursor-pointer text-neutral-400 hover:text-white'
                     }`}
                   >
@@ -582,7 +582,7 @@ export function EnvironmentPanel() {
               material="tinted"
               disabled={uploadingWorld}
               onClick={() => worldFileRef.current?.click()}
-              className="bg-[#1f1f1f] text-white"
+              className="bg-raised text-white"
               icon={<HugeiconsIcon icon={Upload01Icon} />}
               iconPosition="start"
             >
@@ -751,7 +751,7 @@ export function EnvironmentPanel() {
               material="tinted"
               disabled={buildingCourse}
               onClick={handleGenerateCourse}
-              className="w-full bg-[#F5F4F0] text-black"
+              className="w-full bg-ink text-black"
             >
               {buildingCourse ? 'Generating Course…' : 'Generate Course'}
             </GlassButton>
@@ -774,7 +774,7 @@ export function EnvironmentPanel() {
                     Number(Math.max(3, last?.[2] ?? 6).toFixed(1)),
                   ])
                 }}
-                className="h-6 bg-[#1f1f1f] px-2 text-[10px] text-white"
+                className="h-6 bg-raised px-2 text-[10px] text-white"
                 icon={<HugeiconsIcon icon={PlusSignIcon} />}
                 iconPosition="start"
               >
@@ -859,7 +859,7 @@ export function EnvironmentPanel() {
                   size="sm"
                   material="tinted"
                   onClick={() => addObstacle()}
-                  className="h-7 bg-[#D97757] px-2.5 text-[10px] text-white"
+                  className="h-7 bg-[#D97757] px-2.5 text-[10px] text-[#fff]"
                   icon={<HugeiconsIcon icon={PlusSignIcon} />}
                   iconPosition="start"
                 >
@@ -870,7 +870,7 @@ export function EnvironmentPanel() {
                   material="tinted"
                   disabled={saving}
                   onClick={() => commitEnv(env, 'Obstacles synced to physics')}
-                  className="h-7 bg-[#047857] px-2.5 text-[10px] text-white"
+                  className="h-7 bg-[#047857] px-2.5 text-[10px] text-[#fff]"
                 >
                   {saving ? 'Sync…' : 'Sync'}
                 </GlassButton>
@@ -1176,7 +1176,7 @@ export function EnvironmentPanel() {
             material="tinted"
             disabled={saving}
             onClick={() => commitEnv(env, 'Physics applied live')}
-            className={physicsDirty ? 'w-full bg-[#F5F4F0] text-black' : 'w-full bg-[#F5F4F0] text-black'}
+            className={physicsDirty ? 'w-full bg-ink text-black' : 'w-full bg-ink text-black'}
           >
             {saving
               ? 'Applying…'
@@ -1205,7 +1205,7 @@ export function EnvironmentPanel() {
               material="tinted"
               aria-label="Add incident"
               onClick={addIncident}
-              className="w-12 !px-0 bg-[#F5F4F0] text-black"
+              className="w-12 !px-0 bg-ink text-black"
             >
               <HugeiconsIcon icon={PlusSignIcon} />
             </GlassButton>
@@ -1263,7 +1263,7 @@ export function EnvironmentPanel() {
                       await triggerIncidentLive(inc)
                       setNotice({ kind: 'success', text: `Triggered: ${inc.name}` })
                     }}
-                    className="flex-1 bg-[#d97706] text-white"
+                    className="flex-1 bg-[#d97706] text-[#fff]"
                     icon={<HugeiconsIcon icon={FlashIcon} />}
                     iconPosition="start"
                   >
@@ -1274,7 +1274,7 @@ export function EnvironmentPanel() {
                     material="tinted"
                     aria-label={`Delete ${inc.name}`}
                     onClick={() => removeIncident(inc.id)}
-                    className="w-8 !px-0 bg-[#241416] text-rose-300"
+                    className="w-8 !px-0 bg-danger-soft text-rose-300"
                   >
                     <HugeiconsIcon icon={Delete02Icon} />
                   </GlassButton>
@@ -1295,7 +1295,7 @@ export function EnvironmentPanel() {
               material="tinted"
               disabled={saving}
               onClick={() => commitEnv(env, 'Incident profile saved')}
-              className="w-full bg-[#1f1f1f] text-white"
+              className="w-full bg-raised text-white"
             >
               Save Incident Profile
             </GlassButton>

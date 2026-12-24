@@ -536,7 +536,7 @@ function ReelRow({
       {/* The band: one flat fill across every reel, behind the entry each one holds. */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 z-[1] rounded-xl bg-black/[0.05] dark:bg-white/[0.1]"
+        className="pointer-events-none absolute inset-x-0 z-[1] rounded-xl bg-[#000]/[0.05] dark:bg-[#fff]/[0.1]"
         style={{ top: height / 2 - DATE_REEL.row / 2, height: DATE_REEL.row }}
       />
       {editable.map((s, i) => (
@@ -800,7 +800,7 @@ function ReelColumn({
         ref={drum}
         aria-hidden
         data-reel-drum=""
-        className="pointer-events-none absolute inset-x-2 inset-y-0 z-0 text-neutral-500 in-data-reel-intro:opacity-0 dark:text-neutral-400"
+        className="pointer-events-none absolute inset-x-2 inset-y-0 z-0 text-[#737373] in-data-reel-intro:opacity-0 dark:text-[#a3a3a3]"
         style={{ transition: fade(playing ? order : 0) }}
       >
         {Array.from({ length: NODES }, (_, i) => (
@@ -813,7 +813,7 @@ function ReelColumn({
         aria-hidden
         data-reel-drum=""
         data-reel-window=""
-        className="pointer-events-none absolute inset-x-2 z-[2] overflow-hidden font-medium text-neutral-900 in-data-reel-intro:opacity-0 in-data-invalid:text-[#FF3B30] dark:text-white dark:in-data-invalid:text-[#FF453A]"
+        className="pointer-events-none absolute inset-x-2 z-[2] overflow-hidden font-medium text-[#171717] in-data-reel-intro:opacity-0 in-data-invalid:text-[#FF3B30] dark:text-[#fff] dark:in-data-invalid:text-[#FF453A]"
         style={{ top: height / 2 - DATE_REEL.row / 2, height: DATE_REEL.row, transition: fade(playing ? order : 0) }}
       >
         {Array.from({ length: NODES }, (_, i) => (
