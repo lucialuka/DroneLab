@@ -57,7 +57,7 @@ export function createPhotorealisticTilesLayer(
 
   // DRACO decoder served from local /draco/ (copied from three/examples/jsm/libs/draco/gltf/)
   const dracoLoader = new DRACOLoader()
-  dracoLoader.setDecoderPath('/draco/')
+  dracoLoader.setDecoderPath(`${import.meta.env.BASE_URL}draco/`)
   tilesRenderer.registerPlugin(
     new GLTFExtensionsPlugin({
       dracoLoader,

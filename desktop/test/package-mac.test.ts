@@ -53,6 +53,17 @@ test('mac pack: signing verifies the temp copy and packaging stays off iCloud pa
   assert.match(pack, /mkdtempSync\(path\.join\(os\.tmpdir\(\), 'dronelab-release-'\)\)/);
   assert.match(pack, /--config\.directories\.output=\$\{tmpOut\}/);
   assert.match(pack, /copyReleaseArtifacts\(tmpOut, releaseDir\)/);
+  assert.match(pack, /build-icon\.mjs/);
+  assert.match(pack, /if \(!process\.env\[key\]\) delete process\.env\[key\]/);
+  assert.match(pack, /CSC_IDENTITY_AUTO_DISCOVERY = 'false'/);
+
+  const icon = fs.readFileSync(path.resolve(__dirname, '../../scripts/build-icon.mjs'), 'utf-8');
+  assert.match(icon, /icon\.png/);
+  assert.match(icon, /iconutil/);
+
+  const release = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/release-desktop.yml'), 'utf-8');
+  assert.match(release, /unset CSC_LINK CSC_KEY_PASSWORD/);
+  assert.doesNotMatch(release, /CSC_LINK: \$\{\{ secrets\.MAC_CERTS \}\}/);
 
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf-8')) as {
     scripts: Record<string, string>;

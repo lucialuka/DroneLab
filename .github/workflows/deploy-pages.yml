@@ -46,6 +46,8 @@ jobs:
           # Public non-secret backend URL. GitHub Pages is static, so the studio
           # must call the Railway host that already serves the API.
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://dronelab-web.lucaf.me' }}
+          # Project Pages is published under /DroneLab/ on lucaf.me.
+          DRONELAB_PAGES_BASE: /DroneLab/
         run: npm run build
 
       - name: Verify no API keys leaked into dist
@@ -56,6 +58,7 @@ jobs:
           fi
           test -f dist/CNAME && grep -qx "dronelab-web.lucaf.me" dist/CNAME
           grep -R "dronelab-web.lucaf.me" dist/assets >/dev/null
+          grep -q 'src="/DroneLab/assets/' dist/index.html
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
