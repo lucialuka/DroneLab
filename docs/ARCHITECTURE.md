@@ -7,7 +7,7 @@ This page holds the engine, studio, and runtime map that used to sit in the root
 <!-- readme-skill:begin runtime -->
 ## Runtime pieces
 
-- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.1.0`. Minimum macOS version in the packager config: `12.0.0`.
+- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.1.1`. Minimum macOS version in the packager config: `12.0.0`.
 - **`backend/`** — FastAPI service. Local `./start.sh` binds it to `127.0.0.1:8420`. The desktop app uses `backend.desktop_server` on loopback, preferring port `47821`.
 - **`frontend/`** — Vite + React 19 + TypeScript + Three.js studio. Local `./start.sh` serves it at `127.0.0.1:5173` and proxies `/api` and `/ws` to port `8420`.
 - **Hosted studio** — `https://dronelab-web.lucaf.me` serves the UI and API from the same origin. See [`DEPLOYMENT.md`](DEPLOYMENT.md).

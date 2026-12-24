@@ -41,7 +41,7 @@ function makeActions(): TrayActions {
 
 function makeState(overrides: Partial<TrayViewState> = {}): TrayViewState {
   return {
-    version: '1.1.0',
+    version: '1.1.1',
     arch: 'arm64',
     theme: 'dark',
     engine: { state: 'ready', url: 'http://127.0.0.1:47821', message: null },
@@ -143,8 +143,8 @@ test('tray: formats status and tooltip labels across engine and sim states', () 
     'Engine ready · Paused'
   );
   assert.equal(
-    formatTrayTooltip('1.1.0', 'x64', { state: 'ready', url: 'http://127.0.0.1:47821', message: null }, { mode: 'preview' }),
-    'DroneLab 1.1.0 (Intel) — Engine ready · Preview'
+    formatTrayTooltip('1.1.1', 'x64', { state: 'ready', url: 'http://127.0.0.1:47821', message: null }, { mode: 'preview' }),
+    'DroneLab 1.1.1 (Intel) — Engine ready · Preview'
   );
 });
 

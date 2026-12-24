@@ -106,7 +106,7 @@ export function validateBuildConfig(cfg: DesktopBuildConfig): ValidationErrors {
   const errors: ValidationErrors = {};
 
   if (!SEMVER_RE.test(cfg.version.trim())) {
-    errors.version = 'Use semantic versioning (e.g. 1.0.0 or 1.1.0-beta.1).';
+    errors.version = 'Use semantic versioning (e.g. 1.0.0 or 1.1.1-beta.1).';
   }
   if (!cfg.productName.trim() || cfg.productName.trim().length > 40) {
     errors.productName = 'Product name must be 1–40 characters.';
