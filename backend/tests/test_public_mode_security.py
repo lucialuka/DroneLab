@@ -145,6 +145,7 @@ def test_cors_origins_and_private_mode_compatibility(monkeypatch):
     monkeypatch.setenv("DRONELAB_PUBLIC_MODE", "1")
     monkeypatch.delenv("CORS_ORIGINS", raising=False)
     origins = get_cors_origins()
+    assert "https://dronelab-web.lucaf.me" in origins
     assert "https://dronelab.lucaf.me" in origins
     assert "*" not in origins
 

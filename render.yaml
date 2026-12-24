@@ -10,7 +10,7 @@ services:
       - key: DRONELAB_PUBLIC_MODE
         value: "1"
       - key: CORS_ORIGINS
-        value: https://dronelab.lucaf.me,https://lucialuka.github.io
+        value: https://dronelab-web.lucaf.me,https://dronelab.lucaf.me,https://lucialuka.github.io
       - key: AI_RATE_LIMIT_PER_MIN
         value: "12"
       - key: AI_RATE_LIMIT_PER_DAY

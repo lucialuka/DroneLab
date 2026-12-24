@@ -3,12 +3,28 @@
  *
  * - Local dev (`VITE_API_BASE_URL` unset): keeps same-origin relative URLs so Vite's
  *   dev proxy (`/api` and `/ws` -> `127.0.0.1:8420`) works without extra setup.
- * - Hosted production (e.g. GitHub Pages at `https://dronelab.lucaf.me`): set
- *   `VITE_API_BASE_URL=https://api.dronelab.lucaf.me` at build time so all REST,
- *   SSE, tile proxy, asset, and WebSocket calls target the hardened backend.
+ * - Railway (`https://dronelab-web.lucaf.me`): the container serves both the UI and
+ *   the API, so same-origin relative URLs are correct.
+ * - GitHub Pages: set `VITE_API_BASE_URL=https://dronelab-web.lucaf.me` at build time.
+ *   If that variable is missing, `*.github.io` still targets the Railway backend.
  */
 
-const rawBase = (import.meta.env.VITE_API_BASE_URL ?? '').trim()
+const HOSTED_API_BASE = 'https://dronelab-web.lucaf.me'
+
+function hostedApiBase(): string {
+  if (typeof window === 'undefined') return ''
+  const host = window.location.hostname
+  if (host === 'lucialuka.github.io' || host.endsWith('.github.io')) {
+    return HOSTED_API_BASE
+  }
+  // Older planned Pages hostname; the live API is on the Railway custom domain.
+  if (host === 'dronelab.lucaf.me') {
+    return HOSTED_API_BASE
+  }
+  return ''
+}
+
+const rawBase = (import.meta.env.VITE_API_BASE_URL ?? '').trim() || hostedApiBase()
 
 export const API_BASE = rawBase.replace(/\/+$/, '')
 
