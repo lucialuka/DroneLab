@@ -55,10 +55,32 @@ export function TopBar() {
   const theme = useTheme()
   const [rlBusy, setRlBusy] = useState(false)
   const [inlineError, setInlineError] = useState<string | null>(null)
+  const [backendMode, setBackendMode] = useState<string | null>(null)
 
-  const mode = simFrame?.mode ?? 'preview'
-  const isTraining = mode === 'training'
-  const isPaused = mode === 'paused'
+  const mode = simFrame?.mode ?? backendMode ?? 'preview'
+  const isTraining = mode === 'training' || backendMode === 'training'
+  const isPaused = mode === 'paused' || backendMode === 'paused'
+
+  useEffect(() => {
+    let alive = true
+    const poll = async () => {
+      try {
+        const status = await api.getRLStatus()
+        if (!alive) return
+        if (typeof status.mode === 'string') setBackendMode(status.mode)
+      } catch {
+        // Keep the last known transport state if the status probe fails.
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => {
+      void poll()
+    }, 1000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [])
 
   useEffect(() => {
     if (!inlineError) return
@@ -106,9 +128,12 @@ export function TopBar() {
     setInlineError(null)
     try {
       if (isTraining || isPaused) {
-        await api.stopRL()
+        const stopped = await api.stopRL()
+        if (typeof stopped.mode === 'string') setBackendMode(stopped.mode)
+        else setBackendMode('stopped')
       } else {
-        await api.startRL(rlConfig)
+        const started = await api.startRL(rlConfig)
+        if (typeof started.mode === 'string') setBackendMode(started.mode)
         if (activeStage !== 'train') setActiveStage('train')
       }
     } catch (err) {

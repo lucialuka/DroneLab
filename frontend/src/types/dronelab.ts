@@ -348,6 +348,7 @@ export interface SSHConfig {
   username: string
   password?: string | null
   key_path?: string | null
+  private_key?: string | null
   remote_dir: string
   python_bin: string
   gpu_ids: string
@@ -521,6 +522,38 @@ export interface AIProgressEvent {
   task?: string | null
 }
 
+export interface TrainingMetricsSnapshot {
+  mode?: string
+  step?: number
+  episode?: number
+  episode_step?: number
+  episode_return?: number
+  reward?: number
+  policy_loss?: number
+  value_loss?: number
+  bc_loss?: number
+  fps?: number
+  completion_pct?: number
+  task_completed?: boolean
+  success?: boolean
+  tracking_error_m?: number
+  waypoints_completed?: number
+  total_waypoints?: number
+  control_effort?: number
+  power_w?: number
+  min_lidar_m?: number
+  violation?: boolean
+  crashed?: boolean
+}
+
+export interface CheckpointStatus {
+  available: boolean
+  filename?: string | null
+  step?: number
+  episode?: number
+  policy_ready?: boolean
+}
+
 export interface DatasetSummary {
   total_transitions: number
   human_transitions: number
@@ -529,6 +562,15 @@ export interface DatasetSummary {
   avg_reward?: number
   avg_episode_reward?: number
   crash_count?: number
+  success_count?: number
+  success_rate?: number
+  avg_completion_pct?: number
+  avg_tracking_error_m?: number
+  avg_control_effort?: number
+  violation_count?: number
+  current_episode?: EpisodeRow | null
+  training?: TrainingMetricsSnapshot
+  checkpoint?: CheckpointStatus
   dataset_path?: string
   size_bytes?: number
   available_fields?: string[]
@@ -548,6 +590,16 @@ export interface EpisodeRow {
   human_steps?: number
   min_lidar_m?: number
   duration_s?: number
+  completion_pct?: number
+  success?: boolean
+  task_completed?: boolean
+  mean_tracking_error_m?: number
+  min_dist_goal_m?: number
+  mean_control_effort?: number
+  mean_power_w?: number
+  violation_count?: number
+  waypoints_completed?: number
+  total_waypoints?: number
   [key: string]: unknown
 }
 

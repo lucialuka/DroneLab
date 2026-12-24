@@ -60,6 +60,50 @@ _CORE_REQUIRED_FIELDS = (
     "control_source",
 )
 
+_LIDAR_VIOLATION_M = 0.75
+
+
+def _as_float(val: Any, default: float = 0.0) -> float:
+    try:
+        out = float(val)
+    except (TypeError, ValueError):
+        return default
+    return out if np.isfinite(out) else default
+
+
+def _action_l2(action: Any) -> float:
+    ok, arr = _is_finite_seq(action)
+    if not ok or arr is None:
+        return 0.0
+    return float(np.linalg.norm(arr))
+
+
+def episode_completion_pct(ep_stat: Dict[str, Any]) -> float:
+    """Progress toward task completion in [0, 100], derived from recorded episode stats."""
+    if bool(ep_stat.get("success") or ep_stat.get("task_completed")):
+        return 100.0
+    total_wp = int(ep_stat.get("total_waypoints") or 0)
+    done_wp = max(0, int(ep_stat.get("waypoints_completed") or 0))
+    start_d = _as_float(ep_stat.get("start_dist_goal_m"), 0.0)
+    last_d = _as_float(ep_stat.get("last_dist_goal_m"), start_d)
+    local = 0.0
+    if start_d > 1e-3:
+        local = max(0.0, min(0.99, 1.0 - (last_d / start_d)))
+    if total_wp > 0:
+        frac = min(1.0, (done_wp + local) / float(total_wp))
+        return round(100.0 * frac, 1)
+    return round(100.0 * local, 1)
+
+
+def _refresh_episode_metrics(ep_stat: Dict[str, Any]) -> None:
+    steps = max(1, int(ep_stat.get("steps") or 0))
+    ep_stat["mean_reward"] = round(_as_float(ep_stat.get("total_reward")) / steps, 4)
+    ep_stat["mean_tracking_error_m"] = round(_as_float(ep_stat.get("sum_tracking_error_m")) / steps, 3)
+    ep_stat["mean_control_effort"] = round(_as_float(ep_stat.get("sum_control_effort")) / steps, 4)
+    ep_stat["mean_power_w"] = round(_as_float(ep_stat.get("sum_power_w")) / steps, 2)
+    ep_stat["completion_pct"] = episode_completion_pct(ep_stat)
+    ep_stat["success"] = bool(ep_stat.get("success") or ep_stat.get("task_completed"))
+
 _V2_REQUIRED_FIELDS = (
     "schema_version",
     "env_id",
@@ -350,6 +394,12 @@ class DatasetPipeline:
         rew = float(rec.get("reward", 0.0))
         min_l = float(rec.get("min_lidar_m", 25.0))
         dt_s = float(rec.get("dt_s", 1.0 / 30.0))
+        dist_goal = _as_float(rec.get("dist_goal_m"), 0.0)
+        power_w = _as_float(rec.get("power_w"), 0.0)
+        effort = _action_l2(rec.get("action"))
+        waypoints_completed = int(rec.get("waypoints_completed") or 0)
+        total_waypoints = int(rec.get("total_waypoints") or 0)
+        task_completed = bool(rec.get("task_completed"))
         if ep_stat is None:
             ep_stat = {
                 "env_id": env_id,
@@ -361,11 +411,23 @@ class DatasetPipeline:
                 "human_steps": 0,
                 "min_lidar_m": min_l,
                 "duration_s": 0.0,
+                "success": False,
+                "task_completed": False,
+                "waypoints_completed": 0,
+                "total_waypoints": total_waypoints,
+                "start_dist_goal_m": dist_goal,
+                "last_dist_goal_m": dist_goal,
+                "min_dist_goal_m": dist_goal,
+                "sum_tracking_error_m": 0.0,
+                "sum_control_effort": 0.0,
+                "sum_power_w": 0.0,
+                "violation_count": 0,
+                "completion_pct": 0.0,
             }
             self._episodes[ep_key] = ep_stat
+        prev_wp = int(ep_stat.get("waypoints_completed") or 0)
         ep_stat["steps"] += 1
         ep_stat["total_reward"] = round(ep_stat["total_reward"] + rew, 4)
-        ep_stat["mean_reward"] = round(ep_stat["total_reward"] / max(1, ep_stat["steps"]), 4)
         if src == "human_override":
             ep_stat["human_steps"] += 1
         if min_l < ep_stat["min_lidar_m"]:
@@ -373,7 +435,28 @@ class DatasetPipeline:
         if rec.get("crashed"):
             ep_stat["crashed"] = True
             ep_stat["crash_reason"] = str(rec.get("crash_reason", ""))
+        if rec.get("in_water"):
+            ep_stat["in_water"] = True
         ep_stat["duration_s"] = round(ep_stat["steps"] * dt_s, 2)
+        ep_stat["last_dist_goal_m"] = round(dist_goal, 3)
+        ep_stat["min_dist_goal_m"] = round(min(_as_float(ep_stat.get("min_dist_goal_m"), dist_goal), dist_goal), 3)
+        ep_stat["sum_tracking_error_m"] = _as_float(ep_stat.get("sum_tracking_error_m")) + dist_goal
+        ep_stat["sum_control_effort"] = _as_float(ep_stat.get("sum_control_effort")) + effort
+        ep_stat["sum_power_w"] = _as_float(ep_stat.get("sum_power_w")) + power_w
+        if total_waypoints > 0:
+            ep_stat["total_waypoints"] = total_waypoints
+        if waypoints_completed > prev_wp:
+            ep_stat["waypoints_completed"] = waypoints_completed
+            ep_stat["start_dist_goal_m"] = dist_goal
+        elif waypoints_completed > int(ep_stat.get("waypoints_completed") or 0):
+            ep_stat["waypoints_completed"] = waypoints_completed
+        if task_completed:
+            ep_stat["task_completed"] = True
+            ep_stat["success"] = True
+        violated = bool(rec.get("crashed") or rec.get("in_water") or min_l < _LIDAR_VIOLATION_M)
+        if violated:
+            ep_stat["violation_count"] = int(ep_stat.get("violation_count") or 0) + 1
+        _refresh_episode_metrics(ep_stat)
 
         if append_disk:
             self._pending_disk.append(json.dumps(rec))
@@ -418,21 +501,40 @@ class DatasetPipeline:
         with self._lock:
             self._flush_unlocked()
             size = self.jsonl_path.stat().st_size if self.jsonl_path.exists() else 0
-            ep_totals = [e["total_reward"] for e in self._episodes.values()]
-            all_rews = [float(r.get("reward", 0.0)) for r in self._rows]
+            episodes = [self._episodes[k] for k in sorted(self._episodes.keys())]
+            ep_totals = [_as_float(e.get("total_reward")) for e in episodes]
+            completions = [_as_float(e.get("completion_pct")) for e in episodes]
+            tracking = [_as_float(e.get("mean_tracking_error_m")) for e in episodes]
+            efforts = [_as_float(e.get("mean_control_effort")) for e in episodes]
+            successes = sum(1 for e in episodes if e.get("success"))
+            violations = sum(int(e.get("violation_count") or 0) for e in episodes)
+            reward_sum = 0.0
+            reward_n = 0
+            for row in self._rows:
+                reward_sum += _as_float(row.get("reward"))
+                reward_n += 1
             fields = sorted(self._rows[-1].keys()) if self._rows else [
                 "index", "step", "episode", "episode_step", "timestamp", "control_source",
                 "reward", "action", "obs", "position", "velocity", "quaternion",
                 "angular_velocity", "lidar_ranges", "min_lidar_m", "crashed", "in_water", "power_w",
             ]
+            current = dict(episodes[-1]) if episodes else None
+            n_ep = max(1, len(episodes))
             return {
                 "total_transitions": self._total_count,
                 "human_transitions": self._human_count,
                 "ai_transitions": self._ai_count,
                 "episodes": len(self._episodes),
-                "avg_reward": round(sum(all_rews) / max(1, len(all_rews)), 4) if all_rews else 0.0,
+                "avg_reward": round(reward_sum / max(1, reward_n), 4) if reward_n else 0.0,
                 "avg_episode_reward": round(sum(ep_totals) / max(1, len(ep_totals)), 4) if ep_totals else 0.0,
                 "crash_count": self._crash_count,
+                "success_count": successes,
+                "success_rate": round(successes / n_ep, 4) if episodes else 0.0,
+                "avg_completion_pct": round(sum(completions) / n_ep, 2) if episodes else 0.0,
+                "avg_tracking_error_m": round(sum(tracking) / n_ep, 3) if episodes else 0.0,
+                "avg_control_effort": round(sum(efforts) / n_ep, 4) if episodes else 0.0,
+                "violation_count": violations,
+                "current_episode": current,
                 "dataset_path": str(self.jsonl_path),
                 "size_bytes": int(size),
                 "available_fields": fields,
@@ -440,15 +542,23 @@ class DatasetPipeline:
 
     def list_episodes(self) -> List[Dict[str, Any]]:
         with self._lock:
-            return [dict(self._episodes[k]) for k in sorted(self._episodes.keys())]
+            out: List[Dict[str, Any]] = []
+            for k in sorted(self._episodes.keys()):
+                item = dict(self._episodes[k])
+                _refresh_episode_metrics(item)
+                out.append(item)
+            return out
 
     def check_integrity(self) -> Dict[str, Any]:
         with self._lock:
             self._flush_unlocked()
-            if self._total_count > len(self._rows) and self.jsonl_path.exists():
-                return validate_dataset_integrity(self.jsonl_path)
-            rows = list(self._rows)
-        return validate_dataset_integrity(rows)
+            spilled = self._total_count > len(self._rows) and self.jsonl_path.exists()
+            path = self.jsonl_path
+            rows = None if spilled else list(self._rows)
+        # Validate outside the dataset lock so training record()/flush()/stop() stay responsive.
+        if spilled:
+            return validate_dataset_integrity(path)
+        return validate_dataset_integrity(rows or [])
 
     def _filter_rows(
         self,

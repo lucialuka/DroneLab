@@ -9,6 +9,7 @@ Mounted at root (NO prefix!) so all routes match locked contract:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import uuid
@@ -853,11 +854,26 @@ async def get_hf_download_status(job_id: str) -> Dict[str, Any]:
     return job
 
 
+@rl_router.get("/api/models/checkpoint")
+async def get_checkpoint_status() -> Dict[str, Any]:
+    return get_rl_manager().checkpoint_status()
+
+
 @rl_router.post("/api/models/export-edge")
 async def export_edge_policy(payload: ExportEdgePayload) -> Dict[str, Any]:
     prec = payload.precision.lower() if payload.precision.lower() in ("fp32", "fp16", "int8") else "fp32"
+    mgr = get_rl_manager()
+    status = mgr.checkpoint_status()
+    trained_live = mgr.policy is not None and int(mgr.step_count) > 0
+    if not status.get("available") and not trained_live:
+        raise HTTPException(
+            status_code=409,
+            detail="No trained checkpoint is available yet. Start training or load a saved policy first.",
+        )
     try:
-        return get_rl_manager().export_edge(precision=prec)
+        return await asyncio.to_thread(mgr.export_edge, prec)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)[:220])
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Edge model export failed: {str(exc)[:220]}")
 
@@ -912,22 +928,21 @@ async def ssh_pull() -> Dict[str, Any]:
 
 @rl_router.get("/api/dataset/summary")
 async def get_dataset_summary() -> Dict[str, Any]:
-    ds = get_rl_manager().dataset
-    summary = ds.summary()
-    integrity = ds.check_integrity()
-    summary["integrity_ok"] = bool(integrity.get("valid", False))
-    summary["env_ids"] = list(integrity.get("env_ids", []))
+    mgr = get_rl_manager()
+    summary = await asyncio.to_thread(mgr.dataset.summary)
+    summary["training"] = mgr.training_metrics_snapshot()
+    summary["checkpoint"] = mgr.checkpoint_status()
     return summary
 
 
 @rl_router.get("/api/dataset/integrity")
 async def get_dataset_integrity() -> Dict[str, Any]:
-    return get_rl_manager().dataset.check_integrity()
+    return await asyncio.to_thread(get_rl_manager().dataset.check_integrity)
 
 
 @rl_router.get("/api/dataset/episodes")
 async def get_dataset_episodes() -> Dict[str, Any]:
-    eps = get_rl_manager().dataset.list_episodes()
+    eps = await asyncio.to_thread(get_rl_manager().dataset.list_episodes)
     return {"episodes": eps, "count": len(eps)}
 
 
@@ -938,7 +953,13 @@ async def get_dataset_transitions(
     source: str = Query(default="all"),
     episode: Optional[int] = Query(default=None),
 ) -> Dict[str, Any]:
-    return get_rl_manager().dataset.query_transitions(limit=limit, offset=offset, source=source, episode=episode)
+    return await asyncio.to_thread(
+        get_rl_manager().dataset.query_transitions,
+        limit=limit,
+        offset=offset,
+        source=source,
+        episode=episode,
+    )
 
 
 @rl_router.post("/api/dataset/export")

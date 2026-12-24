@@ -9,6 +9,7 @@ import shlex
 import tempfile
 import threading
 import time
+from io import StringIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +17,37 @@ import paramiko
 
 from backend.config import MODELS_DIR, RUNS_DIR
 from backend.schemas.models import RLConfig, SSHConfig
+
+_KEY_LOADERS = (
+    getattr(paramiko, "Ed25519Key", None),
+    getattr(paramiko, "ECDSAKey", None),
+    getattr(paramiko, "RSAKey", None),
+    getattr(paramiko, "DSSKey", None),
+)
+
+
+def _redact_ssh_error(exc: BaseException) -> str:
+    msg = str(exc)
+    lowered = msg.lower()
+    if "private" in lowered or "begin " in lowered or "openssh" in lowered:
+        return "SSH authentication failed."
+    return msg[:240]
+
+
+def _load_private_key_from_text(raw: str) -> paramiko.PKey:
+    text = raw.strip()
+    if not text:
+        raise ValueError("SSH private key is empty.")
+    last_error: Optional[Exception] = None
+    for loader in _KEY_LOADERS:
+        if loader is None:
+            continue
+        try:
+            return loader.from_private_key(StringIO(text))
+        except Exception as exc:  # try the next key type
+            last_error = exc
+            continue
+    raise ValueError("Could not parse the pasted SSH private key.") from last_error
 
 _REMOTE_WORKER_SCRIPT = '''"""Standalone DroneLab remote PyTorch training worker."""
 import json
@@ -99,7 +131,12 @@ class SSHRunner:
             "banner_timeout": timeout,
             "auth_timeout": timeout,
         }
-        if cfg.key_path and cfg.key_path.strip():
+        pasted = (cfg.private_key or "").strip()
+        if pasted:
+            kwargs["pkey"] = _load_private_key_from_text(pasted)
+            kwargs["allow_agent"] = False
+            kwargs["look_for_keys"] = False
+        elif cfg.key_path and cfg.key_path.strip():
             kp = str(Path(cfg.key_path).expanduser())
             if not Path(kp).exists():
                 raise FileNotFoundError(f"SSH key file not found: {kp}")
@@ -148,7 +185,7 @@ class SSHRunner:
             return {
                 "ok": False,
                 "connected": False,
-                "error": f"SSH unreachable or authentication failed: {str(exc)[:240]}",
+                "error": f"SSH unreachable or authentication failed: {_redact_ssh_error(exc)}",
                 "message": "Connection failed.",
             }
         finally:
@@ -201,7 +238,7 @@ class SSHRunner:
                 "message": f"Remote job launched (PID {pid}) in {rdir}.",
             }
         except Exception as exc:
-            msg = str(exc)[:240]
+            msg = _redact_ssh_error(exc)
             with self._lock:
                 self._status_state = "error"
                 self._last_error = msg
@@ -249,7 +286,7 @@ class SSHRunner:
                 "latest": metrics[-1] if metrics else None,
             }
         except Exception as exc:
-            return {"ok": False, "connected": False, "status": "unreachable", "pid": pid, "remote_dir": rdir, "metrics": self._last_metrics, "error": str(exc)[:220]}
+            return {"ok": False, "connected": False, "status": "unreachable", "pid": pid, "remote_dir": rdir, "metrics": self._last_metrics, "error": _redact_ssh_error(exc)}
         finally:
             if client:
                 client.close()
@@ -268,7 +305,7 @@ class SSHRunner:
                 self._status_state = "stopped"
             return {"ok": True, "status": "stopped", "pid": pid, "message": f"Stopped remote PID {pid}."}
         except Exception as exc:
-            return {"ok": False, "status": "error", "error": str(exc)[:220]}
+            return {"ok": False, "status": "error", "error": _redact_ssh_error(exc)}
         finally:
             if client:
                 client.close()
@@ -298,7 +335,7 @@ class SSHRunner:
                 sftp.close()
             return {"ok": True, "files": pulled, "count": len(pulled), "message": f"Pulled {len(pulled)} artifact(s)."}
         except Exception as exc:
-            return {"ok": False, "error": str(exc)[:220]}
+            return {"ok": False, "error": _redact_ssh_error(exc)}
         finally:
             if client:
                 client.close()

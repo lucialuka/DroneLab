@@ -837,6 +837,10 @@ class OnlineRLManager:
                     "crashed": crashed,
                     "crash_reason": state_dict.get("crash_reason", ""),
                     "in_water": bool(state_dict.get("in_water", False)),
+                    "task_completed": bool(state_dict.get("task_completed", False)),
+                    "waypoints_completed": int(state_dict.get("waypoints_completed", 0) or 0),
+                    "total_waypoints": int(state_dict.get("total_waypoints", 0) or 0),
+                    "dt_s": float(dt),
                 })
 
             if train_enabled:
@@ -892,6 +896,12 @@ class OnlineRLManager:
             )
             frame["is_training"] = is_training
 
+            if train_enabled and self.policy is not None and self.step_count > 0 and self.step_count % 500 == 0:
+                try:
+                    self.save_checkpoint(tag="auto")
+                except Exception as exc:
+                    logger.warning("Checkpoint save failed during training: %s", exc)
+
             if done:
                 self.episode += 1
                 self.episode_step = 0
@@ -921,16 +931,23 @@ class OnlineRLManager:
             accumulator += frame_dt
 
             steps = 0
-            while accumulator >= FIXED_CONTROL_DT and steps < 2:
-                if self.engine is not None:
-                    frame = self.step_once(
-                        dt=FIXED_CONTROL_DT,
-                        train_enabled=(self.mode == "training"),
-                    )
-                    self._emit_frame(frame)
-                accumulator -= FIXED_CONTROL_DT
-                steps += 1
-                self.fps = 0.8 * self.fps + 0.2 * min(120.0, 1.0 / max(1e-3, frame_dt))
+            try:
+                while accumulator >= FIXED_CONTROL_DT and steps < 2:
+                    if self.engine is not None:
+                        frame = self.step_once(
+                            dt=FIXED_CONTROL_DT,
+                            train_enabled=(self.mode == "training"),
+                        )
+                        self._emit_frame(frame)
+                    accumulator -= FIXED_CONTROL_DT
+                    steps += 1
+                    self.fps = 0.8 * self.fps + 0.2 * min(120.0, 1.0 / max(1e-3, frame_dt))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Online RL loop step failed")
+                await asyncio.sleep(0.05)
+                continue
 
             if accumulator > 2.0 * FIXED_CONTROL_DT:
                 accumulator = 0.0
@@ -1039,6 +1056,11 @@ class OnlineRLManager:
             self.update_config(RLConfig.model_validate(merged))
         self.mode = "training"
         self._ensure_loop()
+        if self.policy is not None and not self._checkpoint_file_exists():
+            try:
+                self.save_checkpoint(tag="start")
+            except Exception as exc:
+                logger.warning("Checkpoint save failed at training start: %s", exc)
         return self.get_status()
 
     def start_preview(self) -> Dict[str, Any]:
@@ -1098,9 +1120,13 @@ class OnlineRLManager:
 
     def stop(self) -> Dict[str, Any]:
         self.mode = "stopped"
-        if self._loop_task and not self._loop_task.done():
-            self._loop_task.cancel()
-        self.dataset.flush()
+        loop_task = self._loop_task
+        if loop_task is not None and not loop_task.done():
+            loop_task.cancel()
+        try:
+            self.dataset.flush()
+        except Exception as exc:
+            logger.warning("Dataset flush failed on stop: %s", exc)
         if self.step_count > 0:
             try:
                 self.save_checkpoint(tag="stop")
@@ -1108,12 +1134,120 @@ class OnlineRLManager:
                 logger.warning("Checkpoint save failed on stop: %s", exc)
         return self.get_status()
 
+    def _latest_checkpoint_path(self) -> Optional[Path]:
+        candidates: List[Path] = []
+        if self.last_checkpoint:
+            p = Path(self.last_checkpoint)
+            if p.exists() and p.is_file():
+                candidates.append(p)
+        try:
+            candidates.extend(MODELS_DIR.glob("checkpoint_*.pt"))
+        except OSError:
+            pass
+        existing = [p for p in candidates if p.exists() and p.is_file()]
+        if not existing:
+            return None
+        existing.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return existing[0]
+
+    def _checkpoint_file_exists(self) -> bool:
+        return self._latest_checkpoint_path() is not None
+
+    def checkpoint_status(self) -> Dict[str, Any]:
+        path = self._latest_checkpoint_path()
+        available = path is not None
+        if available and not self.last_checkpoint:
+            self.last_checkpoint = str(path)
+        return {
+            "available": available,
+            "filename": path.name if path is not None else None,
+            "step": int(self.step_count),
+            "episode": int(self.episode),
+            "policy_ready": self.policy is not None,
+        }
+
+    def training_metrics_snapshot(self) -> Dict[str, Any]:
+        state = self.engine.get_state_dict() if self.engine is not None else {}
+        ep_stats = None
+        try:
+            episodes = self.dataset.list_episodes()
+            if episodes:
+                current_ep = int(self.episode)
+                matching = [e for e in episodes if int(e.get("episode", -1)) == current_ep]
+                ep_stats = matching[-1] if matching else episodes[-1]
+        except Exception:
+            ep_stats = None
+        dist_goal = float(state.get("dist_goal_m", 0.0) or 0.0)
+        total_wp = int(state.get("total_waypoints", 0) or 0)
+        done_wp = int(state.get("waypoints_completed", 0) or 0)
+        task_completed = bool(state.get("task_completed", False))
+        start_dist = float((ep_stats or {}).get("start_dist_goal_m") or dist_goal or 0.0)
+        local = 0.0
+        if start_dist > 1e-3:
+            local = max(0.0, min(0.99, 1.0 - dist_goal / start_dist))
+        if task_completed:
+            completion = 100.0
+        elif total_wp > 0:
+            completion = round(100.0 * min(1.0, (done_wp + local) / float(total_wp)), 1)
+        else:
+            completion = round(100.0 * local, 1)
+        action_effort = 0.0
+        if ep_stats is not None:
+            action_effort = float(ep_stats.get("mean_control_effort") or 0.0)
+        return {
+            "mode": self.mode,
+            "step": int(self.step_count),
+            "episode": int(self.episode),
+            "episode_step": int(self.episode_step),
+            "episode_return": round(float(self.episode_reward), 4),
+            "reward": round(float(self.last_reward), 4),
+            "policy_loss": round(float(self.policy_loss), 6),
+            "value_loss": round(float(self.value_loss), 6),
+            "bc_loss": round(float(self.bc_loss), 6),
+            "fps": round(float(self.fps), 1),
+            "completion_pct": completion,
+            "task_completed": task_completed,
+            "success": task_completed,
+            "tracking_error_m": round(dist_goal, 3),
+            "waypoints_completed": done_wp,
+            "total_waypoints": total_wp,
+            "control_effort": round(action_effort, 4),
+            "power_w": round(float(state.get("power_w", 0.0) or 0.0), 2),
+            "min_lidar_m": round(float(state.get("min_lidar_m", 0.0) or 0.0), 3),
+            "violation": bool(state.get("crashed") or state.get("in_water") or float(state.get("min_lidar_m", 25.0) or 25.0) < 0.75),
+            "crashed": bool(state.get("crashed", False)),
+        }
+
+    def _ensure_export_policy(self) -> None:
+        if self.policy is not None:
+            return
+        ckpt = self._latest_checkpoint_path()
+        if ckpt is None:
+            raise RuntimeError("No trained checkpoint is available to export yet.")
+        policy, obs_rms, manifest = load_edge_policy(str(ckpt))
+        expected_obs = self.engine.obs_dim if self.engine is not None else self.obs_dim
+        expected_act = self.engine.action_dim if self.engine is not None else self.action_dim
+        if policy.obs_dim != expected_obs or policy.action_dim != expected_act:
+            raise RuntimeError(
+                f"Checkpoint dims ({policy.obs_dim}, {policy.action_dim}) "
+                f"do not match active robot ({expected_obs}, {expected_act})"
+            )
+        self.policy = policy.to(self.device).eval()
+        self._obs_rms = obs_rms
+        self.last_checkpoint = str(ckpt)
+        pt = str(manifest.get("policy_type") or manifest.get("architecture") or "").lower()
+        if pt:
+            self.config.policy_type = pt  # type: ignore[assignment]
+
     def export_edge(self, precision: str = "fp32") -> Dict[str, Any]:
+        self._ensure_export_policy()
         if self.policy is None:
-            if self.engine is not None:
-                self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
-            else:
-                self._rebuild_networks(self.obs_dim, self.action_dim)
+            raise RuntimeError("No trained checkpoint is available to export yet.")
+        if self.step_count > 0 and not self._checkpoint_file_exists():
+            try:
+                self.save_checkpoint(tag="export")
+            except Exception as exc:
+                logger.warning("Checkpoint save failed before export: %s", exc)
         assert self.policy is not None
         target_dev = self.engine.robot.edge_target.device_name if self.engine is not None else "Jetson Orin Nano"
         prefix = f"{self.engine.robot.id if self.engine else 'dronelab'}_{self.config.policy_type}"

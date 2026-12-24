@@ -317,6 +317,7 @@ export function RLModelPanel() {
   const [exportFmt, setExportFmt] = useState<DatasetFormat>('jsonl')
   const [edgePrecision, setEdgePrecision] = useState<PrecisionType>('fp32')
   const [exportingEdge, setExportingEdge] = useState(false)
+  const [checkpointAvailable, setCheckpointAvailable] = useState(false)
 
   // SSH Compute
   const [computeHost, setComputeHost] = useState<'local' | 'ssh'>('local')
@@ -325,12 +326,14 @@ export function RLModelPanel() {
     port: 22,
     username: '',
     password: '',
-    key_path: '~/.ssh/id_ed25519',
+    key_path: '',
+    private_key: '',
     remote_dir: '~/dronelab_runs',
     python_bin: 'python3',
     gpu_ids: '0',
     auth_type: 'key',
   })
+  const [showKeyPathFallback, setShowKeyPathFallback] = useState(false)
   const [sshStatus, setSshStatus] = useState<string>('')
   const [sshBusy, setSshBusy] = useState(false)
 
@@ -356,6 +359,26 @@ export function RLModelPanel() {
       // backend might be warming up
     }
   }
+
+  useEffect(() => {
+    let alive = true
+    const refreshCheckpoint = async () => {
+      try {
+        const status = await api.getCheckpointStatus()
+        if (alive) setCheckpointAvailable(Boolean(status.available))
+      } catch {
+        if (alive) setCheckpointAvailable(false)
+      }
+    }
+    void refreshCheckpoint()
+    const timer = window.setInterval(() => {
+      void refreshCheckpoint()
+    }, 2500)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [])
 
   useEffect(() => {
     if (subTab === 'models' || subTab === 'parallel' || subTab === 'rl') loadLocalModels()
@@ -788,6 +811,13 @@ export function RLModelPanel() {
   }
 
   const handleExportEdge = async () => {
+    if (!checkpointAvailable) {
+      setNotice({
+        kind: 'error',
+        text: 'No trained checkpoint is available yet. Start training first.',
+      })
+      return
+    }
     setExportingEdge(true)
     setNotice(null)
     try {
@@ -1362,13 +1392,18 @@ export function RLModelPanel() {
               <GlassButton
                 size="lg"
                 material="tinted"
-                disabled={exportingEdge}
+                disabled={exportingEdge || !checkpointAvailable}
                 onClick={handleExportEdge}
                 className="bg-emerald-600 text-[#fff]"
                 icon={<HugeiconsIcon icon={Download01Icon} />}
                 iconPosition="start"
+                title={
+                  checkpointAvailable
+                    ? 'Export the trained policy'
+                    : 'No trained checkpoint is available yet'
+                }
               >
-                ONNX
+                {checkpointAvailable ? 'ONNX' : 'No Checkpoint'}
               </GlassButton>
             </div>
             <div className="flex items-end gap-2">
@@ -2445,15 +2480,45 @@ export function RLModelPanel() {
                 </label>
               </div>
               {ssh.auth_type === 'key' ? (
-                <label className="flex flex-col gap-0.5 text-[10px] text-neutral-400">
-                  Key Path
-                  <input
-                    type="text"
-                    value={ssh.key_path ?? ''}
-                    onChange={(e) => setSsh({ ...ssh, key_path: e.target.value })}
-                    className="studio-input h-8 font-mono text-[11px]"
-                  />
-                </label>
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex flex-col gap-0.5 text-[10px] text-neutral-400">
+                    Private Key
+                    <textarea
+                      value={ssh.private_key ?? ''}
+                      onChange={(e) => setSsh({ ...ssh, private_key: e.target.value })}
+                      placeholder="Paste the private key, including BEGIN and END lines"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      rows={6}
+                      className="studio-textarea min-h-[112px] resize-y font-mono text-[11px] leading-relaxed"
+                    />
+                  </label>
+                  <p className="text-[10px] leading-snug text-neutral-500">
+                    The key stays in this session and is sent only to authenticate. It is not written to logs.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowKeyPathFallback((v) => !v)}
+                    className="self-start cursor-pointer text-[10px] text-neutral-400 underline-offset-2 hover:text-white hover:underline"
+                  >
+                    {showKeyPathFallback ? 'Hide key file path' : 'Use a key file path instead'}
+                  </button>
+                  {showKeyPathFallback && (
+                    <label className="flex flex-col gap-0.5 text-[10px] text-neutral-400">
+                      Key Path
+                      <input
+                        type="text"
+                        value={ssh.key_path ?? ''}
+                        onChange={(e) => setSsh({ ...ssh, key_path: e.target.value })}
+                        placeholder="~/.ssh/id_ed25519"
+                        autoComplete="off"
+                        className="studio-input h-8 font-mono text-[11px]"
+                      />
+                    </label>
+                  )}
+                </div>
               ) : (
                 <label className="flex flex-col gap-0.5 text-[10px] text-neutral-400">
                   Password

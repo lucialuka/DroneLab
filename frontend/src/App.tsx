@@ -133,12 +133,26 @@ export function App() {
         <section className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.08] bg-black">
           {mapPickerOpen ? (
             <GlobeMapPicker open={mapPickerOpen} onClose={() => setMapPickerOpen(false)} />
-          ) : activeStage === 'dataset' ? (
-            <DatasetExplorer />
           ) : (
-            <ViewportErrorBoundary>
-              <Viewport3D className="h-full w-full" />
-            </ViewportErrorBoundary>
+            <>
+              <div
+                className={
+                  activeStage === 'dataset'
+                    ? 'invisible absolute inset-0'
+                    : 'h-full w-full'
+                }
+                aria-hidden={activeStage === 'dataset'}
+              >
+                <ViewportErrorBoundary>
+                  <Viewport3D className="h-full w-full" />
+                </ViewportErrorBoundary>
+              </div>
+              {activeStage === 'dataset' && (
+                <div className="absolute inset-0">
+                  <DatasetExplorer />
+                </div>
+              )}
+            </>
           )}
         </section>
 

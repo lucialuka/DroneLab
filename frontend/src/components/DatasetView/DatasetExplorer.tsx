@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   CartesianGrid,
   Line,
@@ -18,7 +18,28 @@ import { GlassButton } from '@/components/liquid-glass'
 import { api } from '@/lib/api'
 import { formatNum, triggerFileDownload } from '@/lib/utils'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
-import type { DatasetFormat, EpisodeRow, TransitionRow } from '@/types/dronelab'
+import type {
+  CheckpointStatus,
+  DatasetFormat,
+  EpisodeRow,
+  TrainingMetricsSnapshot,
+  TransitionRow,
+} from '@/types/dronelab'
+
+function liveCompletionPct(
+  sim: { task_completed?: boolean; waypoints_completed?: number; total_waypoints?: number; dist_goal_m?: number } | undefined,
+  startDist: number | null,
+): number {
+  if (!sim) return 0
+  if (sim.task_completed) return 100
+  const totalWp = Number(sim.total_waypoints ?? 0)
+  const doneWp = Number(sim.waypoints_completed ?? 0)
+  const dist = Number(sim.dist_goal_m ?? 0)
+  const start = startDist && startDist > 1e-3 ? startDist : dist
+  const local = start > 1e-3 ? Math.max(0, Math.min(0.99, 1 - dist / start)) : 0
+  if (totalWp > 0) return Number((100 * Math.min(1, (doneWp + local) / totalWp)).toFixed(1))
+  return Number((100 * local).toFixed(1))
+}
 
 const EXPORT_FORMATS: { id: DatasetFormat; label: string; bg: string }[] = [
   { id: 'jsonl', label: 'JSONL', bg: 'bg-raised text-white' },
@@ -77,8 +98,14 @@ export function DatasetExplorer() {
   const [refreshing, setRefreshing] = useState(false)
   const [checkingIntegrity, setCheckingIntegrity] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [checkpoint, setCheckpoint] = useState<CheckpointStatus>({ available: false })
+  const loadInFlight = useRef(false)
+  const episodeStartDist = useRef<number | null>(null)
+  const lastEpisode = useRef<number | null>(null)
 
   const loadData = useCallback(async () => {
+    if (loadInFlight.current) return
+    loadInFlight.current = true
     setRefreshing(true)
     try {
       await refreshDatasetSummary()
@@ -88,7 +115,7 @@ export function DatasetExplorer() {
         transitions: [],
         total: 0,
       }
-      const [eps, trans, sample] = await Promise.all([
+      const [eps, trans, sample, ckpt] = await Promise.all([
         api.getDatasetEpisodes().catch(() => [] as EpisodeRow[]),
         api
           .getDatasetTransitions({
@@ -101,13 +128,16 @@ export function DatasetExplorer() {
         api
           .getDatasetTransitions({ limit: 240, offset: 0, source: 'all' })
           .catch(() => emptyTrans),
+        api.getCheckpointStatus().catch(() => ({ available: false }) as CheckpointStatus),
       ])
       setEpisodes(eps)
       const list = trans.rows ?? trans.transitions ?? []
       setTransitions(list)
       setChartRows(sample.rows ?? sample.transitions ?? [])
       setTotalRows(trans.total ?? list.length)
+      setCheckpoint(ckpt)
     } finally {
+      loadInFlight.current = false
       setRefreshing(false)
     }
   }, [refreshDatasetSummary, sourceFilter, episodeFilter, page])
@@ -115,10 +145,21 @@ export function DatasetExplorer() {
   useEffect(() => {
     loadData()
     const timer = window.setInterval(() => {
-      if (simFrame?.mode === 'training') loadData()
-    }, 3000)
+      const mode = simFrame?.mode
+      if (mode === 'training' || mode === 'paused') loadData()
+    }, 2000)
     return () => window.clearInterval(timer)
   }, [loadData, simFrame?.mode])
+
+  useEffect(() => {
+    const ep = simFrame?.episode ?? null
+    const dist = simFrame?.state?.dist_goal_m
+    if (ep === null || typeof dist !== 'number') return
+    if (lastEpisode.current !== ep) {
+      lastEpisode.current = ep
+      episodeStartDist.current = dist
+    }
+  }, [simFrame?.episode, simFrame?.state?.dist_goal_m])
 
   const handleExport = async (fmt: DatasetFormat) => {
     setExporting(fmt)
@@ -151,7 +192,18 @@ export function DatasetExplorer() {
     }
   }
 
+  const canExportModel = Boolean(
+    checkpoint.available || datasetSummary?.checkpoint?.available || ((simFrame?.step ?? 0) > 0 && simFrame?.mode === 'training'),
+  )
+
   const handleExportEdge = async () => {
+    if (!canExportModel) {
+      setNotice({
+        kind: 'error',
+        text: 'No trained checkpoint yet. Start training, then export once a checkpoint is saved.',
+      })
+      return
+    }
     setExporting('edge')
     setNotice(null)
     try {
@@ -224,6 +276,22 @@ export function DatasetExplorer() {
   const humanTrans = datasetSummary?.human_transitions ?? simFrame?.human_transitions ?? 0
   const aiTrans = datasetSummary?.ai_transitions ?? Math.max(0, totalTrans - humanTrans)
   const totalPages = Math.max(1, Math.ceil(totalRows / pageSize))
+  const training: TrainingMetricsSnapshot = datasetSummary?.training ?? {}
+  const livePct = liveCompletionPct(simFrame?.state, episodeStartDist.current)
+  const currentCompletion =
+    simFrame?.mode === 'training' || simFrame?.mode === 'paused'
+      ? livePct
+      : Number(training.completion_pct ?? datasetSummary?.current_episode?.completion_pct ?? livePct)
+  const trackingError = Number(
+    simFrame?.state?.dist_goal_m ?? training.tracking_error_m ?? datasetSummary?.avg_tracking_error_m ?? 0,
+  )
+  const controlEffort = Number(
+    training.control_effort ?? datasetSummary?.current_episode?.mean_control_effort ?? 0,
+  )
+  const episodeReturn = Number(simFrame?.episode_reward ?? training.episode_return ?? 0)
+  const violationCount = Number(
+    datasetSummary?.violation_count ?? datasetSummary?.current_episode?.violation_count ?? 0,
+  )
 
   // Build rich chart series from real recorded transitions/episodes (falling back to live training metricsHistory)
   const hasNonZeroLiveMetrics = metricsHistory.some(
@@ -326,13 +394,18 @@ export function DatasetExplorer() {
           <GlassButton
             size="sm"
             material="tinted"
-            disabled={exporting === 'edge'}
+            disabled={exporting === 'edge' || !canExportModel}
             onClick={handleExportEdge}
             className="bg-go text-go-ink"
             icon={<HugeiconsIcon icon={Download01Icon} />}
             iconPosition="start"
+            title={
+              canExportModel
+                ? 'Export the trained policy checkpoint'
+                : 'No trained checkpoint is available yet'
+            }
           >
-            Export ONNX
+            {exporting === 'edge' ? 'Exporting' : canExportModel ? 'Export Model' : 'No Checkpoint'}
           </GlassButton>
           <GlassButton
             size="sm"
@@ -393,34 +466,108 @@ export function DatasetExplorer() {
         </div>
       )}
 
+      {/* Live task completion */}
+      <div className="studio-section rounded-2xl p-3.5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div className="text-[10px] font-medium tracking-[0.08em] text-neutral-500 uppercase">
+              Task completion
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-serif-display text-[34px] leading-none tracking-tight tabular-nums text-white">
+                {formatNum(currentCompletion, 1)}%
+              </span>
+              <span className="text-[12px] text-neutral-400">
+                Episode {simFrame?.episode ?? training.episode ?? datasetSummary?.current_episode?.episode ?? 0}
+                {simFrame?.mode === 'training' ? ' · live' : ''}
+              </span>
+            </div>
+          </div>
+          <div className="text-right text-[11px] text-neutral-400">
+            {canExportModel
+              ? `Checkpoint ready${checkpoint.filename || datasetSummary?.checkpoint?.filename ? ` · ${checkpoint.filename || datasetSummary?.checkpoint?.filename}` : ''}`
+              : 'Export stays disabled until a trained checkpoint exists'}
+          </div>
+        </div>
+        <div
+          className="mt-3 h-2 overflow-hidden rounded-full bg-white/10"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(currentCompletion)}
+          aria-label="Current episode task completion"
+        >
+          <div
+            className="h-full rounded-full bg-emerald-400 motion-safe:transition-[width] motion-safe:duration-200"
+            style={{ width: `${Math.max(0, Math.min(100, currentCompletion))}%` }}
+          />
+        </div>
+      </div>
+
       {/* KPI Cards */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <div className="studio-section min-w-0 rounded-xl p-3">
-          <div className="text-[10px] text-neutral-500 uppercase">Total Rows</div>
-          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-white">{totalTrans}</div>
-        </div>
-        <div className="studio-section min-w-0 rounded-xl p-3">
-          <div className="text-[10px] text-neutral-500 uppercase">AI Policy</div>
-          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#D97757]">{aiTrans}</div>
-        </div>
-        <div className="studio-section min-w-0 rounded-xl p-3">
-          <div className="text-[10px] text-neutral-500 uppercase">Human BC</div>
-          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-amber-400">{humanTrans}</div>
-        </div>
-        <div className="studio-section min-w-0 rounded-xl p-3">
-          <div className="text-[10px] text-neutral-500 uppercase">Episodes</div>
-          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-white">
-            {datasetSummary?.episodes ?? episodes.length}
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Episode return</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-emerald-400">
+            {formatNum(episodeReturn, 2)}
           </div>
         </div>
         <div className="studio-section min-w-0 rounded-xl p-3">
-          <div className="text-[10px] text-neutral-500 uppercase">Avg Return</div>
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Tracking error</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-white">
+            {formatNum(trackingError, 2)} m
+          </div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Control effort</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-white">
+            {formatNum(controlEffort, 3)}
+          </div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Success rate</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-white">
+            {formatNum((datasetSummary?.success_rate ?? 0) * 100, 1)}%
+          </div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Policy / value loss</div>
+          <div className="mt-0.5 text-[15px] font-semibold tabular-nums text-white">
+            {formatNum(simFrame?.policy_loss ?? training.policy_loss ?? 0, 4)}
+            <span className="text-neutral-500"> / </span>
+            {formatNum(simFrame?.value_loss ?? training.value_loss ?? 0, 4)}
+          </div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Violations</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-amber-400">{violationCount}</div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Episode length</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-white">
+            {simFrame?.episode_step ?? training.episode_step ?? datasetSummary?.current_episode?.steps ?? 0}
+          </div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Avg return</div>
           <div className="mt-0.5 text-[18px] font-semibold tabular-nums whitespace-nowrap text-emerald-400">
             {formatNum(datasetSummary?.avg_episode_reward ?? datasetSummary?.avg_reward ?? 0, 2)}
           </div>
         </div>
         <div className="studio-section min-w-0 rounded-xl p-3">
-          <div className="text-[10px] text-neutral-500 uppercase">Crashes</div>
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Total rows</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-white">{totalTrans}</div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">AI policy</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#D97757]">{aiTrans}</div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Human BC</div>
+          <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-amber-400">{humanTrans}</div>
+        </div>
+        <div className="studio-section min-w-0 rounded-xl p-3">
+          <div className="text-[10px] tracking-[0.06em] text-neutral-500 uppercase">Crashes</div>
           <div className="mt-0.5 text-[18px] font-semibold tabular-nums text-rose-400">
             {datasetSummary?.crash_count ?? 0}
           </div>
@@ -772,8 +919,12 @@ export function DatasetExplorer() {
                 <tr className="border-b border-white/10 text-neutral-400">
                   <th className="py-1 pr-3">Env</th>
                   <th className="py-1 pr-3">Ep</th>
+                  <th className="py-1 pr-3">Complete</th>
                   <th className="py-1 pr-3">Steps</th>
                   <th className="py-1 pr-3">Return</th>
+                  <th className="py-1 pr-3">Track err</th>
+                  <th className="py-1 pr-3">Effort</th>
+                  <th className="py-1 pr-3">Violations</th>
                   <th className="py-1 pr-3">Human Steps</th>
                   <th className="py-1">Outcome</th>
                 </tr>
@@ -783,13 +934,21 @@ export function DatasetExplorer() {
                   <tr key={`${ep.env_id ?? 0}_${ep.episode}_${idx}`} className="border-b border-white/5 text-neutral-200">
                     <td className="py-1 pr-3 text-cyan-300">E{ep.env_id ?? 0}</td>
                     <td className="py-1 pr-3">#{ep.episode}</td>
+                    <td className="py-1 pr-3 tabular-nums text-white">
+                      {formatNum(Number(ep.completion_pct ?? 0), 1)}%
+                    </td>
                     <td className="py-1 pr-3">{ep.steps}</td>
                     <td className="py-1 pr-3 text-emerald-400">
                       {formatNum(Number(ep.total_reward ?? 0), 2)}
                     </td>
+                    <td className="py-1 pr-3">{formatNum(Number(ep.mean_tracking_error_m ?? 0), 2)}</td>
+                    <td className="py-1 pr-3">{formatNum(Number(ep.mean_control_effort ?? 0), 3)}</td>
+                    <td className="py-1 pr-3 text-amber-300">{ep.violation_count ?? 0}</td>
                     <td className="py-1 pr-3 text-amber-300">{ep.human_steps ?? 0}</td>
                     <td className="py-1">
-                      {ep.crashed ? (
+                      {ep.success || ep.task_completed ? (
+                        <span className="text-emerald-400">Success</span>
+                      ) : ep.crashed ? (
                         <span className="text-rose-400">{ep.crash_reason || 'Crashed'}</span>
                       ) : (
                         <span className="text-emerald-400">Active / Done</span>

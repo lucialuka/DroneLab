@@ -393,6 +393,7 @@ class SSHConfig(BaseModel):
     username: str = ""
     password: Optional[str] = None
     key_path: Optional[str] = None
+    private_key: Optional[str] = None
     remote_dir: str = "~/dronelab_runs"
     python_bin: str = "python3"
     gpu_ids: str = "0"

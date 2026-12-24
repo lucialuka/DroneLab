@@ -38,14 +38,29 @@ import type {
 
 import { apiUrl } from '@/lib/runtimeConfig'
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(apiUrl(url), {
-    ...init,
-    headers: {
-      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(init?.headers ?? {}),
-    },
-  })
+async function requestJson<T>(url: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
+  const { timeoutMs, ...fetchInit } = init ?? {}
+  const controller = timeoutMs ? new AbortController() : null
+  const timer =
+    timeoutMs && controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null
+  let res: Response
+  try {
+    res = await fetch(apiUrl(url), {
+      ...fetchInit,
+      signal: fetchInit.signal ?? controller?.signal,
+      headers: {
+        ...(fetchInit.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(fetchInit.headers ?? {}),
+      },
+    })
+  } catch (err) {
+    if (timer !== null) window.clearTimeout(timer)
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Request timed out')
+    }
+    throw err
+  }
+  if (timer !== null) window.clearTimeout(timer)
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`
     try {
@@ -151,10 +166,12 @@ export const api = {
     requestJson<Record<string, unknown>>('/api/rl/start', {
       method: 'POST',
       body: JSON.stringify(cfg ?? {}),
+      timeoutMs: 20000,
     }),
   pauseRL: () => requestJson<Record<string, unknown>>('/api/rl/pause', { method: 'POST' }),
   resumeRL: () => requestJson<Record<string, unknown>>('/api/rl/resume', { method: 'POST' }),
-  stopRL: () => requestJson<Record<string, unknown>>('/api/rl/stop', { method: 'POST' }),
+  stopRL: () =>
+    requestJson<Record<string, unknown>>('/api/rl/stop', { method: 'POST', timeoutMs: 12000 }),
   previewSim: () => requestJson<Record<string, unknown>>('/api/rl/sim/preview', { method: 'POST' }),
 
   startParallelCollect: (req: ParallelCollectRequest) =>
@@ -248,6 +265,15 @@ export const api = {
 
   getHFDownloadStatus: (jobId: string) =>
     requestJson<HFDownloadJob>(`/api/models/hf/download/${encodeURIComponent(jobId)}`),
+
+  getCheckpointStatus: () =>
+    requestJson<{
+      available: boolean
+      filename?: string | null
+      step?: number
+      episode?: number
+      policy_ready?: boolean
+    }>('/api/models/checkpoint'),
 
   exportEdgeModel: (precision: 'fp32' | 'fp16' | 'int8' = 'fp32') =>
     requestJson<{
