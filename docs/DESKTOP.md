@@ -47,7 +47,7 @@ git push --follow-tags                     # triggers .github/workflows/release-
 
 `release.sh` requires a clean tree, runs typecheck and tests, bumps `desktop/package.json`, and creates a local commit and `desktop-v<version>` tag. It does not push. CI builds arm64 on `macos-15` and x64 on `macos-15-intel`, and publishes the `.dmg`, `.zip`, checksums, and the stable download names above.
 
-Local build: `cd desktop && ./scripts/build-dmg.sh [arm64|x64|all]` writes `desktop/release/`. The engine bundle is produced by `node scripts/build-engine.mjs`.
+Local build: `cd desktop && ./scripts/build-dmg.sh [arm64|x64|all]` writes `desktop/release/`. Packaging signs and builds the DMG in a temp folder so an iCloud Desktop checkout cannot stamp Finder metadata onto the signed app. The engine bundle is produced by `node scripts/build-engine.mjs`.
 
 ### Signing and notarization
 
@@ -69,4 +69,5 @@ The packaged app carries `resources/engine/{python,app,ui}`. Development uses `d
 
 - *The studio stays on the splash screen*: use **Retry** on the splash screen, then open the logs folder.
 - *Gatekeeper blocks launch*: see Install above.
+- *`codesign --verify --deep --strict` fails on a copy sitting in iCloud Desktop*: File Provider can put `com.apple.FinderInfo` back on that copy. Check the app inside the DMG, or copy the app to `/tmp` and verify that copy.
 - *Lucia says the free service is unreachable*: add your own key, or wait until the relay host is deployed.

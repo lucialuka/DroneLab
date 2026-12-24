@@ -25,6 +25,7 @@ exports.default = async function afterPack(context) {
     // Ad-hoc signature so unsigned builds still open on Apple Silicon. A Developer ID
     // identity, when configured, re-signs over this afterwards.
     execFileSync('codesign', ['--force', '--deep', '--sign', '-', staged], { stdio: 'inherit' });
+    execFileSync('codesign', ['--verify', '--deep', '--strict', staged], { stdio: 'inherit' });
     fs.rmSync(appPath, { recursive: true, force: true });
     execFileSync('ditto', [staged, appPath], { stdio: 'inherit' });
   } finally {

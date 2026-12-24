@@ -59,13 +59,20 @@ jobs:
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npx electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
+        run: node scripts/package-mac.mjs --mac dmg zip --${{ matrix.arch }} --publish never
 
       - name: Launch the packaged app
         working-directory: desktop
         run: |
           APP=$(find release -maxdepth 2 -name DroneLab.app -type d | head -n 1)
+          test -n "$APP"
           codesign --verify --deep --strict "$APP"
+          DMG=$(find release -maxdepth 1 -name '*.dmg' | head -n 1)
+          test -n "$DMG"
+          MOUNT=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
+          codesign --verify --deep --strict "$MOUNT/DroneLab.app"
+          hdiutil detach "$MOUNT"
           export DRONELAB_SMOKE_TEST=1
           export DRONELAB_HOME="$(mktemp -d)"
           "$APP/Contents/MacOS/DroneLab" 2>&1 | tee smoke.log

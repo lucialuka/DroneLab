@@ -66,7 +66,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTS != '' && 'true' || 'false' }}
         run: |
-          npx electron-builder --mac dmg zip --arm64 --x64 --publish never
+          node scripts/package-mac.mjs --mac dmg zip --arm64 --x64 --publish never
 
       - name: Create stable download aliases & SHA256SUMS.txt
         run: |
