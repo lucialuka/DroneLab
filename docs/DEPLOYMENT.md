@@ -42,12 +42,13 @@ If you later move the custom domain to GitHub Pages, add a second hostname for R
 
 1. In GitHub → `lucialuka/DroneLab` → **Settings → Pages**:
    - **Source**: `GitHub Actions`
+   - **Custom domain**: leave this empty while `dronelab-web.lucaf.me` points at Railway. Do not set it to a `*.up.railway.app` hostname.
 2. Optional repository variable `VITE_API_BASE_URL`. If unset, the workflow builds with `https://dronelab-web.lucaf.me`.
 3. Push to `main` or run **Actions → Deploy Frontend to GitHub Pages**.
    - `frontend/public/CNAME` is `dronelab-web.lucaf.me`.
    - The workflow typechecks, builds, checks `dist/` for leaked API key prefixes, and deploys.
 
-Pages must be enabled for the deploy job to succeed. Until then, `https://dronelab-web.lucaf.me` is served by Railway.
+The live site remains `https://dronelab-web.lucaf.me` on Railway. GitHub Pages is a static mirror and still needs the Railway backend for `/api` and `/ws`.
 
 ---
 
