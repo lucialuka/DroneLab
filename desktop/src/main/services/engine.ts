@@ -34,6 +34,7 @@ export function buildEngineEnv(base: NodeJS.ProcessEnv, appDir: string, token: s
 export class Engine {
   private child: ChildProcess | null = null;
   private status: EngineStatus = { state: 'stopped', url: null, message: null };
+  private token: string | null = null;
   private listeners: Array<(status: EngineStatus) => void> = [];
   private restarts: number[] = [];
   private stopping = false;
@@ -44,6 +45,44 @@ export class Engine {
 
   getStatus(): EngineStatus {
     return { ...this.status };
+  }
+
+  getToken(): string | null {
+    return this.token;
+  }
+
+  /**
+   * Calls the local loopback engine API directly from the main process using
+   * the per-launch token (so menu bar controls work even with no open window).
+   */
+  async request<T = Record<string, unknown>>(
+    endpoint: string,
+    opts?: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }
+  ): Promise<T> {
+    if (this.status.state !== 'ready' || !this.status.url || !this.token) {
+      throw new Error('The DroneLab engine is not ready.');
+    }
+    if (!endpoint.startsWith('/api/')) {
+      throw new Error('Invalid engine endpoint.');
+    }
+    const method = opts?.method ?? 'GET';
+    const headers: Record<string, string> = { 'X-DroneLab-Token': this.token };
+    let body: string | undefined;
+    if (opts?.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(`${this.status.url}${endpoint}`, {
+      method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(opts?.timeoutMs ?? 5000),
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(detail ? `Engine API ${res.status}: ${detail.slice(0, 160)}` : `Engine API ${res.status}`);
+    }
+    return (await res.json()) as T;
   }
 
   onStatus(listener: (status: EngineStatus) => void): void {
@@ -67,6 +106,7 @@ export class Engine {
     this.recentErrors = [];
     fs.mkdirSync(this.opts.workDir, { recursive: true });
     const token = crypto.randomBytes(32).toString('hex');
+    this.token = token;
     const child = spawn(
       layout.python,
       ['-s', '-B', '-P', '-m', 'backend.desktop_server', '--ui-dir', layout.uiDir, '--watch-stdin'],
@@ -107,6 +147,7 @@ export class Engine {
     child.on('close', (code, signal) => {
       if (this.child !== child) return;
       this.child = null;
+      this.token = null;
       this.handleExit(code, signal);
     });
 
@@ -142,6 +183,7 @@ export class Engine {
     this.generation++;
     const child = this.child;
     this.child = null;
+    this.token = null;
     if (child && child.exitCode === null && child.signalCode === null) {
       await new Promise<void>((resolve) => {
         const signal = (name: NodeJS.Signals) => {

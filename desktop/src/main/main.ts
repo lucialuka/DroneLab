@@ -13,7 +13,7 @@ import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
-import { DesktopInfo, ThemeName } from '../shared/types';
+import { DesktopInfo, SimStatusSnapshot, StageId, ThemeName } from '../shared/types';
 import { buildApplicationMenu } from './menu';
 import { Engine } from './services/engine';
 import { resolveEngineLayout } from './services/engine-paths';
@@ -21,9 +21,11 @@ import { RollingFileLogger } from './services/logger';
 import { isAppUrl, isExternalUrl } from './services/navigation';
 import { DesktopUpdater } from './services/updater';
 import { SettingsStore } from './settings';
+import { DroneLabTray } from './tray';
 
 const SPLASH_FILE = path.join(__dirname, '..', 'renderer', 'splash.html');
 const SPLASH_URL = pathToFileURL(SPLASH_FILE).toString();
+const TRAY_ASSETS_DIR = path.join(__dirname, '..', 'assets', 'tray');
 const BACKGROUND: Record<ThemeName, string> = { dark: '#000000', light: '#f3eee3' };
 
 let mainWindow: BrowserWindow | null = null;
@@ -31,6 +33,8 @@ let engine: Engine;
 let settings: SettingsStore;
 let logger: RollingFileLogger;
 let updater: DesktopUpdater;
+let tray: DroneLabTray | null = null;
+let pendingStage: StageId | null = null;
 let quitting = false;
 const smokeTest = process.env.DRONELAB_SMOKE_TEST === '1';
 
@@ -46,6 +50,17 @@ function applyTheme(theme: ThemeName): void {
   settings.update({ theme });
   nativeTheme.themeSource = theme;
   mainWindow?.setBackgroundColor(BACKGROUND[theme]);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC_CHANNELS.THEME_CHANGED_EVENT, theme);
+  }
+  tray?.refresh();
+}
+
+function withStageQuery(url: string, stage: StageId | null): string {
+  if (!stage) return url;
+  const target = new URL(url);
+  target.searchParams.set('stage', stage);
+  return target.toString();
 }
 
 async function showContent(): Promise<void> {
@@ -55,7 +70,11 @@ async function showContent(): Promise<void> {
   const current = win.webContents.getURL();
   try {
     if (status.state === 'ready' && status.url) {
-      if (!current.startsWith(status.url)) await win.loadURL(status.url);
+      if (!current.startsWith(status.url)) {
+        const stage = pendingStage;
+        pendingStage = null;
+        await win.loadURL(withStageQuery(status.url, stage));
+      }
     } else if (!current.startsWith(SPLASH_URL)) {
       await win.loadURL(`${SPLASH_URL}?theme=${settings.get().theme}`);
     }
@@ -131,7 +150,21 @@ function createWindow(): void {
     event.preventDefault();
     if (isExternalUrl(url)) void shell.openExternal(url);
   });
+  win.webContents.on('did-finish-load', () => {
+    const { state, url } = engine.getStatus();
+    if (pendingStage && state === 'ready' && url && win.webContents.getURL().startsWith(url)) {
+      const stage = pendingStage;
+      pendingStage = null;
+      win.webContents.send(IPC_CHANNELS.NAVIGATE_STAGE_EVENT, stage);
+    }
+  });
   win.once('ready-to-show', () => win.show());
+  win.on('show', () => tray?.refresh());
+  win.on('hide', () => tray?.refresh());
+  win.on('focus', () => tray?.refresh());
+  win.on('blur', () => tray?.refresh());
+  win.on('minimize', () => tray?.refresh());
+  win.on('restore', () => tray?.refresh());
   win.on('enter-full-screen', () => win.webContents.send(IPC_CHANNELS.FULLSCREEN_EVENT, true));
   win.on('leave-full-screen', () => win.webContents.send(IPC_CHANNELS.FULLSCREEN_EVENT, false));
   win.on('close', () => {
@@ -139,11 +172,13 @@ function createWindow(): void {
   });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+    tray?.refresh();
   });
   void showContent();
 }
 
 function focusWindow(): void {
+  if (process.platform === 'darwin' && app.isHidden()) app.show();
   if (!mainWindow) {
     createWindow();
     return;
@@ -151,6 +186,35 @@ function focusWindow(): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  tray?.refresh();
+}
+
+function navigateStage(stage: StageId): void {
+  const { state, url } = engine.getStatus();
+  const win = mainWindow;
+  if (win && !win.isDestroyed() && state === 'ready' && url && win.webContents.getURL().startsWith(url) && !win.webContents.isLoading()) {
+    focusWindow();
+    win.webContents.send(IPC_CHANNELS.NAVIGATE_STAGE_EVENT, stage);
+    pendingStage = null;
+    return;
+  }
+  pendingStage = stage;
+  focusWindow();
+}
+
+async function runTrayEngineAction(label: string, fn: () => Promise<unknown>): Promise<void> {
+  try {
+    await fn();
+    await tray?.refreshSimNow();
+  } catch (err) {
+    const message = (err as Error).message;
+    log('error', `Menu bar action "${label}" failed: ${message}`);
+    await dialog.showMessageBox({
+      type: 'warning',
+      message: `${label} failed`,
+      detail: message,
+    });
+  }
 }
 
 function handle<T extends unknown[]>(
@@ -238,11 +302,13 @@ async function bootstrap(): Promise<void> {
   engine.onStatus((status) => {
     log(status.state === 'failed' ? 'error' : 'info', `Engine ${status.state}${status.url ? ` at ${status.url}` : ''}`);
     mainWindow?.webContents.send(IPC_CHANNELS.ENGINE_STATUS_EVENT, status);
+    tray?.refresh();
     void showContent();
   });
 
   updater = new DesktopUpdater(settings.get().updateChannel, settings.get().lastCheckedAt);
   updater.setOnCheckRecorded((iso) => settings.update({ lastCheckedAt: iso }));
+  updater.subscribe(() => tray?.refresh());
 
   setupSessionSecurity();
   registerIpc();
@@ -256,6 +322,79 @@ async function bootstrap(): Promise<void> {
       getMainWindow: () => mainWindow,
     })
   );
+
+  tray = new DroneLabTray({
+    assetsDir: TRAY_ASSETS_DIR,
+    getState: () => ({
+      version: app.getVersion(),
+      arch: process.arch,
+      theme: settings.get().theme,
+      engine: engine.getStatus(),
+      update: {
+        status: updater.getState().status,
+        availableVersion: updater.getState().availableVersion,
+      },
+      windowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()),
+      windowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+    }),
+    pollSimStatus: async (): Promise<SimStatusSnapshot | null> => {
+      try {
+        const res = await engine.request<{ mode?: unknown; episode?: unknown; step?: unknown }>(
+          '/api/rl/status',
+          { timeoutMs: 2500 }
+        );
+        return {
+          mode: typeof res.mode === 'string' ? res.mode : 'idle',
+          episode: typeof res.episode === 'number' ? res.episode : undefined,
+          step: typeof res.step === 'number' ? res.step : undefined,
+        };
+      } catch {
+        return null;
+      }
+    },
+    actions: {
+      onShowWindow: focusWindow,
+      onHideWindow: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (process.platform === 'darwin' && mainWindow.isFullScreen()) app.hide();
+          else mainWindow.hide();
+        }
+        tray?.refresh();
+      },
+      onReloadWindow: () => mainWindow?.webContents.reload(),
+      onNavigateStage: navigateStage,
+      onStartRL: () =>
+        void runTrayEngineAction('Start Online RL', () =>
+          engine.request('/api/rl/start', { method: 'POST', body: {}, timeoutMs: 20_000 })
+        ),
+      onPauseRL: () =>
+        void runTrayEngineAction('Pause Training', () =>
+          engine.request('/api/rl/pause', { method: 'POST' })
+        ),
+      onResumeRL: () =>
+        void runTrayEngineAction('Resume Training', () =>
+          engine.request('/api/rl/resume', { method: 'POST' })
+        ),
+      onStopRL: () =>
+        void runTrayEngineAction('Stop Training', () =>
+          engine.request('/api/rl/stop', { method: 'POST', timeoutMs: 12_000 })
+        ),
+      onPreviewSim: () =>
+        void runTrayEngineAction('Physics Preview', () =>
+          engine.request('/api/rl/sim/preview', { method: 'POST' })
+        ),
+      onTriggerIncident: () =>
+        void runTrayEngineAction('Trigger Incident', () =>
+          engine.request('/api/environments/incidents/trigger', { method: 'POST', body: {} })
+        ),
+      onSetTheme: applyTheme,
+      onRestartEngine: () => void engine.restart(),
+      onOpenData: () => void shell.openPath(dataDir()),
+      onOpenLogs: () => void shell.openPath(logger.getLogsDir()),
+      onCheckUpdates: () => void checkForUpdates(true),
+      onQuit: () => app.quit(),
+    },
+  });
 
   createWindow();
   log('info', `DroneLab ${app.getVersion()} (${process.platform}/${process.arch}) starting`);
@@ -285,6 +424,8 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting || !engine) return;
     event.preventDefault();
     quitting = true;
+    tray?.destroy();
+    tray = null;
     void engine.stop().finally(() => app.quit());
   });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {

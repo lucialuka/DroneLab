@@ -8,7 +8,9 @@ import { GlobeMapPicker, Viewport3D } from '@/components/Viewport3D'
 import { useKeyboardControl } from '@/hooks/useKeyboardControl'
 import { wsUrl } from '@/lib/runtimeConfig'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
-import type { SimFrame } from '@/types/dronelab'
+import type { SimFrame, StageId } from '@/types/dronelab'
+
+const VALID_STAGES = new Set<StageId>(['device', 'world', 'train', 'dataset'])
 
 class ViewportErrorBoundary extends Component<
   { children: ReactNode },
@@ -106,6 +108,7 @@ export function App() {
   const leftPanelOpen = useDroneLabStore((s) => s.leftPanelOpen)
   const rightPanelOpen = useDroneLabStore((s) => s.rightPanelOpen)
   const bootstrap = useDroneLabStore((s) => s.bootstrap)
+  const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
 
   useKeyboardControl()
   useSimWebSocket()
@@ -113,6 +116,16 @@ export function App() {
   useEffect(() => {
     bootstrap()
   }, [bootstrap])
+
+  useEffect(() => {
+    const initial = new URLSearchParams(window.location.search).get('stage')
+    if (initial && VALID_STAGES.has(initial as StageId)) {
+      setActiveStage(initial as StageId)
+    }
+    return window.dronelabDesktop?.onNavigateStage?.((stage) => {
+      if (VALID_STAGES.has(stage)) setActiveStage(stage)
+    })
+  }, [setActiveStage])
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-black text-ink">

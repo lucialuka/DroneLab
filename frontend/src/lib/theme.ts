@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { StageId } from '@/types/dronelab'
 
 export type ThemeName = 'dark' | 'light'
 
@@ -6,6 +7,8 @@ interface DesktopBridge {
   getInfo: () => Promise<{ platform: string; theme: ThemeName; fullscreen: boolean }>
   setTheme: (theme: ThemeName) => Promise<void>
   onFullscreen: (handler: (fullscreen: boolean) => void) => () => void
+  onThemeChanged?: (handler: (theme: ThemeName) => void) => () => void
+  onNavigateStage?: (handler: (stage: StageId) => void) => () => void
 }
 
 declare global {
@@ -66,6 +69,16 @@ export function initTheme() {
   if (!desktop) return
   const root = document.documentElement
   desktop.onFullscreen((full) => root.toggleAttribute('data-fullscreen', full))
+  desktop.onThemeChanged?.((next) => {
+    const normalized: ThemeName = next === 'light' ? 'light' : 'dark'
+    if (getTheme() === normalized) return
+    paint(normalized)
+    try {
+      window.localStorage.setItem(STORAGE_KEY, normalized)
+    } catch {
+      // Private windows may refuse storage; the choice still applies now.
+    }
+  })
   desktop
     .getInfo()
     .then((info) => {

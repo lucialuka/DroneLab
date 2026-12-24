@@ -8,20 +8,23 @@ const root = path.resolve(__dirname, '..');
 
 const srcRenderer = path.join(root, 'src', 'renderer');
 const distRenderer = path.join(root, 'dist', 'renderer');
+const srcTrayIcons = path.join(root, 'build', 'tray');
+const distTrayIcons = path.join(root, 'dist', 'assets', 'tray');
 
-function copyRecursive(srcDir, dstDir) {
+function copyRecursive(srcDir, dstDir, filter) {
   if (!fs.existsSync(srcDir)) return;
   fs.mkdirSync(dstDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     const srcPath = path.join(srcDir, entry.name);
     const dstPath = path.join(dstDir, entry.name);
     if (entry.isDirectory()) {
-      copyRecursive(srcPath, dstPath);
-    } else if (entry.isFile()) {
+      copyRecursive(srcPath, dstPath, filter);
+    } else if (entry.isFile() && (!filter || filter(entry.name))) {
       fs.copyFileSync(srcPath, dstPath);
     }
   }
 }
 
 copyRecursive(srcRenderer, distRenderer);
-console.log('[copy-assets] Recursively copied renderer assets to dist/renderer');
+copyRecursive(srcTrayIcons, distTrayIcons, (name) => name.endsWith('.png'));
+console.log('[copy-assets] Copied renderer assets to dist/renderer and tray icons to dist/assets/tray');

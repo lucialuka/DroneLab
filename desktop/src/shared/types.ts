@@ -1,7 +1,14 @@
 export type ThemeName = 'dark' | 'light';
 export type UpdateChannel = 'stable' | 'beta';
+export type StageId = 'device' | 'world' | 'train' | 'dataset';
 
 export type EngineState = 'starting' | 'ready' | 'restarting' | 'failed' | 'stopped';
+
+export interface SimStatusSnapshot {
+  mode: string;
+  episode?: number;
+  step?: number;
+}
 
 export interface EngineStatus {
   state: EngineState;
@@ -52,4 +59,6 @@ export interface DroneLabDesktopBridge {
   openLogsFolder: () => Promise<void>;
   onEngineStatus: (handler: (status: EngineStatus) => void) => () => void;
   onFullscreen: (handler: (fullscreen: boolean) => void) => () => void;
+  onThemeChanged: (handler: (theme: ThemeName) => void) => () => void;
+  onNavigateStage: (handler: (stage: StageId) => void) => () => void;
 }
