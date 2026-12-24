@@ -1,6 +1,6 @@
 {
   "minShellVersion": "1.0.0",
-  "recommendedShellVersion": "1.0.1",
+  "recommendedShellVersion": "1.1.1",
   "apiHealthPath": "/api/health",
   "uiPort": 5173,
   "apiPort": 8420
