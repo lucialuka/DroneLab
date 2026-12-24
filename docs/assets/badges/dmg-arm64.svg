@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="243" height="22" role="img" aria-label="DOWNLOAD: DroneLab-macOS-arm64.dmg">
+  <title>DOWNLOAD: DroneLab-macOS-arm64.dmg</title>
+  <g shape-rendering="crispEdges">
+    <rect width="69" height="22" fill="#18181B"/>
+    <rect x="69" width="174" height="22" fill="#000000"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
+    <text x="34.5" y="15" fill="#fff">DOWNLOAD</text>
+    <text x="156.0" y="15" fill="#fff" font-weight="600">DroneLab-macOS-arm64.dmg</text>
+  </g>
+</svg>

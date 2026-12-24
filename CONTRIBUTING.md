@@ -1,105 +1,121 @@
-<!-- readme-skill:begin hero -->
 # Contributing to DroneLab
 
-[English](CONTRIBUTING.md) · [中文](CONTRIBUTING.zh.md)
+<p>
+  <a href="CONTRIBUTING.md"><strong>English</strong></a> ·
+  <a href="CONTRIBUTING.zh.md">简体中文</a>
+</p>
 
-This guide is for people who want to run, test, or change DroneLab from source. Users who only want to fly should start with [`README.md`](README.md) or [`README.zh.md`](README.zh.md).
-<!-- readme-skill:end hero -->
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![Three.js](https://img.shields.io/badge/Three.js-000000?style=flat-square&logo=three.js&logoColor=white)
+![Electron](https://img.shields.io/badge/Electron-47848F?style=flat-square&logo=electron&logoColor=white)
 
-<!-- readme-skill:begin setup -->
-## Local setup
+Thanks for your interest in building DroneLab! This guide covers local source setup, testing, packaging, and contribution rules. If you only want to fly or try the studio, head back to [`README.md`](README.md) or [`README.zh.md`](README.zh.md).
 
-Work from the repository root.
+---
 
-`./start.sh` looks for `backend/.venv/bin/python` and then starts the frontend with `npm`. The backend imports PyTorch, FastAPI, NumPy, SciPy, and Hugging Face Hub. `backend/requirements.txt` does not list those base packages; `backend/requirements-prod.txt` lists the FastAPI stack, and the container image installs CPU PyTorch separately.
+## 1. Local Development Setup
+
+Run all commands from the repository root.
+
+`./start.sh` launches the backend with `backend/.venv/bin/python` and the frontend with `npm`. The backend requires PyTorch, FastAPI, NumPy, SciPy, and Hugging Face Hub (`backend/requirements-prod.txt` covers the FastAPI stack; PyTorch is installed separately).
 
 ```bash
+# 1. Create and populate the Python virtual environment
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install --upgrade pip
 backend/.venv/bin/pip install torch
 backend/.venv/bin/pip install -r backend/requirements-prod.txt
 backend/.venv/bin/pip install -r backend/requirements.txt
-cd frontend
-npm ci
-cd ..
+
+# 2. Install frontend dependencies
+cd frontend && npm ci && cd ..
+
+# 3. Create your local environment file (API keys are optional for local flights)
 cp .env.example .env
 ```
 
-The container image uses Python 3.10. The desktop engine builder currently stages CPython 3.12.16. Frontend and desktop CI use Node.js 22. `frontend/package-lock.json` and `desktop/package-lock.json` are the lockfiles.
+**Runtime versions:**
+- Container image: Python 3.10
+- Desktop bundled engine: CPython 3.12.16
+- Frontend & desktop CI: Node.js 22 (`frontend/package-lock.json` and `desktop/package-lock.json`)
 
-Keys in `.env` are optional for a first local flight. Copy from [`.env.example`](.env.example). Never commit `.env`.
-<!-- readme-skill:end setup -->
+---
 
-<!-- readme-skill:begin run -->
-## Run the studio
-
-From the repository root:
+## 2. Running the Studio Locally
 
 ```bash
 chmod +x start.sh
 ./start.sh
 ```
 
-Then open [http://127.0.0.1:5173](http://127.0.0.1:5173). The health check is [http://127.0.0.1:8420/api/health](http://127.0.0.1:8420/api/health). Press Ctrl+C to stop both services.
-<!-- readme-skill:end run -->
+- **Studio UI:** [http://127.0.0.1:5173](http://127.0.0.1:5173)
+- **Backend health check:** [http://127.0.0.1:8420/api/health](http://127.0.0.1:8420/api/health)
+- Press `Ctrl+C` to stop both services cleanly.
 
-<!-- readme-skill:begin test -->
-## Tests
+---
 
-Backend:
+## 3. Running Tests & Checks
 
+Before opening a pull request, run the relevant checks for the areas you touched:
+
+**Backend**
 ```bash
 backend/.venv/bin/pytest -v backend/tests/
 ```
 
-Frontend:
-
+**Frontend**
 ```bash
 cd frontend
 npx tsc --noEmit
 npm run build
 ```
 
-Desktop, from `desktop/`:
-
+**Desktop** (from `desktop/`)
 ```bash
+cd desktop
 npm ci
 npm run typecheck
 npm test
 ```
 
-GitHub workflows that exist today: desktop CI, desktop release, and frontend Pages deploy. A workflow file is not proof that a given commit is green.
-<!-- readme-skill:end test -->
+---
 
-<!-- readme-skill:begin desktop -->
-## Desktop app
+## 4. Packaging the macOS Desktop App
 
-User install notes live in [`docs/DESKTOP.md`](docs/DESKTOP.md). Local packaging, from `desktop/`:
+User installation notes live in [`docs/DESKTOP.md`](docs/DESKTOP.md). To build a local `.dmg` from `desktop/`:
 
 ```bash
+cd desktop
 ./scripts/build-dmg.sh arm64
 ```
 
-`desktop/package.json` also defines `dist:mac:arm64`, `dist:mac:x64`, and `dist:mac:all`. Release tagging is `bash desktop/scripts/release.sh patch` (or `minor` / `major` / an explicit version). That script creates a local commit and `desktop-v*` tag. It does not push.
-<!-- readme-skill:end desktop -->
+`desktop/package.json` also provides `dist:mac:arm64`, `dist:mac:x64`, and `dist:mac:all`. To create a local release commit and `desktop-v*` tag (does not push automatically):
 
-<!-- readme-skill:begin rules -->
-## Contribution rules
+```bash
+bash desktop/scripts/release.sh patch   # or minor | major | explicit version
+```
 
-- Keep user-facing setup in the README. Put architecture, API, physics, and deploy detail in `docs/`.
-- Do not commit `.env`, API keys, or files under `DroneLab_Workspace/`.
-- Match existing commands and ports. Local source uses `5173` and `8420`. Do not invent a second start path in the README.
-- If you change the real-world scene shape, update [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md) with additive fields only.
-- Nested package READMEs under `desktop/` and `DroneLab_DesktopApp/` are separate. Update them only when those packages change.
-- This repository has no root `LICENSE` file. Do not add a license claim unless a license file is actually added.
-<!-- readme-skill:end rules -->
+---
 
-<!-- readme-skill:begin docs -->
-## Docs map
+## 5. Contributor Rules
 
-- Users: [`README.md`](README.md) · [`README.zh.md`](README.zh.md)
-- Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Desktop: [`docs/DESKTOP.md`](docs/DESKTOP.md)
-- Deploy: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- Real-world contract: [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)
-<!-- readme-skill:end docs -->
+Please follow these rules to keep the repository clean, predictable, and easy to maintain:
+
+1. **Keep `README.md` / `README.zh.md` user-focused.** Put architecture internals, API schemas, physics math, and deployment details in `docs/` rather than the main README.
+2. **Never commit secrets or local artifacts.** Do not commit `.env`, API keys, or anything under `DroneLab_Workspace/`.
+3. **Preserve standard ports and commands.** Local source development uses port `5173` (frontend) and `8420` (backend) via `./start.sh`. Do not introduce conflicting start paths in docs.
+4. **Keep the real-world scene contract backwards-compatible.** If you modify the real-world scene payload, update [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md) using additive fields only.
+5. **Respect nested package READMEs.** `desktop/` and `DroneLab_DesktopApp/` have their own READMEs; only update them when those packages change.
+6. **Do not claim an unadded license.** This repository currently has no root `LICENSE` file — do not add license badges or legal claims until an actual `LICENSE` file is committed.
+7. **Keep pull requests focused.** Use clear commit messages, explain *why* the change is needed in the PR description, and include screenshots or clips for UI/3D visual changes.
+
+---
+
+## 6. Documentation Map
+
+- **User Guides:** [`README.md`](README.md) · [`README.zh.md`](README.zh.md)
+- **System Architecture:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **macOS Desktop App:** [`docs/DESKTOP.md`](docs/DESKTOP.md)
+- **Hosted Deployment:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **Real-World Scene Contract:** [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)

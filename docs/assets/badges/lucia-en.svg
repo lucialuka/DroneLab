@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="138" height="22" role="img" aria-label="AI CO-PILOT: Lucia">
+  <title>AI CO-PILOT: Lucia</title>
+  <g shape-rendering="crispEdges">
+    <rect width="89" height="22" fill="#18181B"/>
+    <rect x="89" width="49" height="22" fill="#8B5CF6"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
+    <text x="44.5" y="15" fill="#fff">AI CO-PILOT</text>
+    <text x="113.5" y="15" fill="#fff" font-weight="600">Lucia</text>
+  </g>
+</svg>

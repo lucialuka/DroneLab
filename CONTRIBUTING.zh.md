@@ -1,105 +1,121 @@
-<!-- readme-skill:begin hero -->
 # 为 DroneLab 做贡献
 
-[English](CONTRIBUTING.md) · [中文](CONTRIBUTING.zh.md)
+<p>
+  <a href="CONTRIBUTING.md">English</a> ·
+  <a href="CONTRIBUTING.zh.md"><strong>简体中文</strong></a>
+</p>
 
-这份指南面向要从源码运行、测试或修改 DroneLab 的人。只想飞行的使用者请先看 [`README.md`](README.md) 或 [`README.zh.md`](README.zh.md)。
-<!-- readme-skill:end hero -->
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![Three.js](https://img.shields.io/badge/Three.js-000000?style=flat-square&logo=three.js&logoColor=white)
+![Electron](https://img.shields.io/badge/Electron-47848F?style=flat-square&logo=electron&logoColor=white)
 
-<!-- readme-skill:begin setup -->
-## 本地安装
+感谢你关注并参与 DroneLab 的开发！本指南面向希望从源码运行、测试、打包或提交代码的开发者。如果你只想体验试飞与训练，请先查看 [`README.zh.md`](README.zh.md) 或 [`README.md`](README.md)。
 
-在仓库根目录操作。
+---
 
-`./start.sh` 会查找 `backend/.venv/bin/python`，然后用 `npm` 启动前端。后端会导入 PyTorch、FastAPI、NumPy、SciPy 和 Hugging Face Hub。`backend/requirements.txt` 没有列出这些基础包；`backend/requirements-prod.txt` 列出了 FastAPI 这一侧，容器镜像会单独安装 CPU 版 PyTorch。
+## 1. 本地开发环境配置
+
+请均在仓库根目录执行以下命令。
+
+`./start.sh` 会使用 `backend/.venv/bin/python` 启动后端，并用 `npm` 启动前端。后端依赖 PyTorch、FastAPI、NumPy、SciPy 和 Hugging Face Hub（`backend/requirements-prod.txt` 包含 FastAPI 侧依赖，PyTorch 需单独安装）。
 
 ```bash
+# 1. 创建并配置 Python 虚拟环境
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install --upgrade pip
 backend/.venv/bin/pip install torch
 backend/.venv/bin/pip install -r backend/requirements-prod.txt
 backend/.venv/bin/pip install -r backend/requirements.txt
-cd frontend
-npm ci
-cd ..
+
+# 2. 安装前端依赖
+cd frontend && npm ci && cd ..
+
+# 3. 创建本地环境变量文件（首次本地试飞时 API Key 为可选项）
 cp .env.example .env
 ```
 
-容器镜像使用 Python 3.10。桌面引擎构建目前放入 CPython 3.12.16。前端和桌面 CI 使用 Node.js 22。锁文件是 `frontend/package-lock.json` 和 `desktop/package-lock.json`。
+**运行环境版本参考：**
+- 容器镜像：Python 3.10
+- 桌面端内置引擎：CPython 3.12.16
+- 前端与桌面端 CI：Node.js 22（锁文件为 `frontend/package-lock.json` 与 `desktop/package-lock.json`）
 
-第一次本地飞行时，`.env` 里的密钥是可选的。请从 [`.env.example`](.env.example) 复制。不要提交 `.env`。
-<!-- readme-skill:end setup -->
+---
 
-<!-- readme-skill:begin run -->
-## 运行工作室
-
-在仓库根目录：
+## 2. 从源码运行工作室
 
 ```bash
 chmod +x start.sh
 ./start.sh
 ```
 
-然后打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。健康检查地址是 [http://127.0.0.1:8420/api/health](http://127.0.0.1:8420/api/health)。按 Ctrl+C 会同时停下两个服务。
-<!-- readme-skill:end run -->
+- **工作室界面：** [http://127.0.0.1:5173](http://127.0.0.1:5173)
+- **后端健康检查：** [http://127.0.0.1:8420/api/health](http://127.0.0.1:8420/api/health)
+- 按 `Ctrl+C` 可同时优雅停止前后端服务。
 
-<!-- readme-skill:begin test -->
-## 测试
+---
 
-后端：
+## 3. 运行测试与类型检查
 
+提交 Pull Request 前，请针对修改的模块运行对应检查：
+
+**后端**
 ```bash
 backend/.venv/bin/pytest -v backend/tests/
 ```
 
-前端：
-
+**前端**
 ```bash
 cd frontend
 npx tsc --noEmit
 npm run build
 ```
 
-桌面端，在 `desktop/` 中：
-
+**桌面端**（在 `desktop/` 目录中）
 ```bash
+cd desktop
 npm ci
 npm run typecheck
 npm test
 ```
 
-当前存在的 GitHub 工作流：桌面 CI、桌面发布、前端 Pages 部署。有工作流文件，并不等于某次提交已经通过。
-<!-- readme-skill:end test -->
+---
 
-<!-- readme-skill:begin desktop -->
-## 桌面应用
+## 4. 打包 macOS 桌面应用
 
-用户安装说明见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。本地打包，在 `desktop/` 中：
+面向用户的安装说明见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。如需在本地打包 `.dmg`（在 `desktop/` 目录中执行）：
 
 ```bash
+cd desktop
 ./scripts/build-dmg.sh arm64
 ```
 
-`desktop/package.json` 还定义了 `dist:mac:arm64`、`dist:mac:x64` 和 `dist:mac:all`。发布打标签使用 `bash desktop/scripts/release.sh patch`（或 `minor` / `major` / 明确版本号）。该脚本会创建本地提交和 `desktop-v*` 标签，但不会推送。
-<!-- readme-skill:end desktop -->
+`desktop/package.json` 同时定义了 `dist:mac:arm64`、`dist:mac:x64` 和 `dist:mac:all`。如需生成本地发布提交和 `desktop-v*` 标签（不会自动推送）：
 
-<!-- readme-skill:begin rules -->
-## 贡献规则
+```bash
+bash desktop/scripts/release.sh patch   # 也支持 minor | major | 指定版本号
+```
 
-- 面向使用者的安装步骤放在 README。架构、API、物理和部署细节放在 `docs/`。
-- 不要提交 `.env`、API 密钥，或 `DroneLab_Workspace/` 下的文件。
-- 沿用现有命令和端口。本地源码使用 `5173` 和 `8420`。不要在 README 里另造一条启动路径。
-- 如果改了真实场景的数据结构，只以新增字段的方式更新 [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)。
-- `desktop/` 和 `DroneLab_DesktopApp/` 下的嵌套 README 是分开的。只有那些包本身变化时才改它们。
-- 本仓库根目录没有 `LICENSE` 文件。在真正加入许可证文件之前，不要声称某种许可证。
-<!-- readme-skill:end rules -->
+---
 
-<!-- readme-skill:begin docs -->
-## 文档地图
+## 5. 贡献规则
 
-- 使用者：[`README.md`](README.md) · [`README.zh.md`](README.zh.md)
-- 架构：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- 桌面：[`docs/DESKTOP.md`](docs/DESKTOP.md)
-- 部署：[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- 真实场景约定：[`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)
-<!-- readme-skill:end docs -->
+为保持仓库整洁、稳定且易于维护，请遵守以下约定：
+
+1. **保持 `README.md` / `README.zh.md` 面向普通用户。** 架构细节、接口定义、物理建模与部署说明请统一放在 `docs/` 目录中。
+2. **严禁提交敏感信息或本地工作区文件。** 不要提交 `.env`、API 密钥或 `DroneLab_Workspace/` 下的任何文件。
+3. **沿用标准端口与启动方式。** 本地源码运行固定使用 `5173`（前端）与 `8420`（后端）端口，并通过 `./start.sh` 启动，不要在文档中另造启动入口。
+4. **保持真实世界场景协议向后兼容。** 若修改真实场景的数据结构，请仅以**新增字段**的方式同步更新 [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)。
+5. **独立维护子包 README。** `desktop/` 与 `DroneLab_DesktopApp/` 拥有各自独立的 README，仅在对应子包变更时更新。
+6. **不要虚构许可证声明。** 本仓库根目录目前没有 `LICENSE` 文件，在正式加入前请勿添加许可证徽章或声明。
+7. **保持 PR 聚焦清晰。** 使用明确的提交信息，在 PR 描述中说明改动背景；涉及界面或 3D 视觉效果的改动请附上截图或录屏。
+
+---
+
+## 6. 文档索引
+
+- **用户指南：** [`README.zh.md`](README.zh.md) · [`README.md`](README.md)
+- **系统架构：** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Mac 桌面应用：** [`docs/DESKTOP.md`](docs/DESKTOP.md)
+- **在线部署说明：** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **真实世界场景约定：** [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)

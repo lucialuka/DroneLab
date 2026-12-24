@@ -1,150 +1,156 @@
-<!-- readme-skill:begin hero -->
+<div align="center">
+
+<img src="desktop/build/icon.svg" alt="DroneLab 图标" width="92" height="92" />
+
 # DroneLab
 
-[English](README.md) · [中文](README.zh.md)
+### 在灵动的 3D 工作室中试飞、训练并重塑机器人 —— 打开浏览器或 Mac 即可起飞。
 
-在 3D 工作室里飞行、训练并改机器人。选一台机器，放进一个世界，看它动起来。
+<p>
+  <a href="README.md">English</a> ·
+  <a href="README.zh.md"><strong>简体中文</strong></a>
+</p>
 
-![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
-![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
-![Three.js](https://img.shields.io/badge/Three.js-000000?style=flat-square&logo=three.js&logoColor=white)
-![Electron](https://img.shields.io/badge/Electron-47848F?style=flat-square&logo=electron&logoColor=white)
+<p>
+  <a href="https://dronelab-web.lucaf.me"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: dronelab-web.lucaf.me" /></a>
+  <a href="https://github.com/lucialuka/DroneLab/releases"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
+  <img src="docs/assets/badges/robots-zh.svg" alt="内置机型: 25+ 款机器人" />
+  <img src="docs/assets/badges/earth-zh.svg" alt="真实世界: 3D 地球取景" />
+  <img src="docs/assets/badges/lucia-zh.svg" alt="AI 副驾驶: Lucia" />
+</p>
 
-可直接阅读“打开工作室”、“第一次飞行”或“下一步”。
-<!-- readme-skill:end hero -->
+<p>
+  <a href="https://dronelab-web.lucaf.me"><strong>🚀 打开在线工作室</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/lucialuka/DroneLab/releases"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
+  <a href="docs/dronelab_demo.mp4"><strong>🎬 观看高清演示视频</strong></a>
+</p>
 
-<!-- readme-skill:begin showcase -->
-## 演示
+<br />
 
-打开 [托管工作室](https://dronelab-web.lucaf.me) 即可在浏览器里飞默认的 X500，或下载下方的 Mac 应用。桌面安装包仍放在 [GitHub Releases](https://github.com/lucialuka/DroneLab/releases)。
-<!-- readme-skill:end showcase -->
+<a href="docs/dronelab_demo.mp4">
+  <img src="docs/assets/dronelab-showcase.gif" alt="DroneLab 3D 工作室演示" width="100%" />
+</a>
 
-<!-- readme-skill:begin audience -->
-## 这适合你吗
+<sub><i>挑选机型、旋转 3D 地球降落到任意真实地点、实时试飞并训练自主策略 —— 点击预览图即可观看完整高清演示（<a href="docs/dronelab_demo.mp4"><code>docs/dronelab_demo.mp4</code></a>）。</i></sub>
 
-适合。如果你想飞一台机器人、换一个世界、训练策略，或让 Lucia 改场景，就可以从这里开始。用浏览器或 Mac 应用都能进入工作室。不必先读引擎内部实现。
+</div>
 
-除非你要从本仓库在本地运行，否则可以跳过源码安装。
-<!-- readme-skill:end audience -->
+---
 
-<!-- readme-skill:begin try-the-studio -->
-## 打开工作室
+## ✨ 工作室一览
 
-按你的设备选一条路径。
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/studio-device.png" alt="机型配置与 Lucia AI 面板" width="100%" />
+      <br />
+      <strong>1. 自由定制你的机型</strong><br />
+      <sub>在 25+ 款机器人间一键切换，调节电池与 3D 激光雷达，或直接让 Lucia 帮你现场改装。</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/studio-globe.png" alt="3D 互动地球选点" width="100%" />
+      <br />
+      <strong>2. 飞越地球任意角落</strong><br />
+      <sub>转动 3D 地球仪，从杭州西湖到东京街头等 60+ 精选地标一键加载，也可在任意经纬度落点。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/studio-flight.png" alt="实时 3D 飞行与在线强化学习" width="100%" />
+      <br />
+      <strong>3. 实时试飞与在线训练</strong><br />
+      <sub>随时接管键盘手飞，或开启实时自主飞行训练，直观观察激光雷达射线与飞行轨迹。</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/studio-analytics.png" alt="实时数据集与训练分析" width="100%" />
+      <br />
+      <strong>4. 实时追踪与一键导出</strong><br />
+      <sub>实时查看奖励曲线与每一帧飞行数据，一键导出主流训练数据集或可部署模型。</sub>
+    </td>
+  </tr>
+</table>
 
-### 在线工作室
+---
 
-打开 [https://dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)。这是浏览器路径上的在线工作室。不用安装，也不用在本地起服务。
+## 🔥 为什么你会爱上 DroneLab
 
-### Mac 应用
+- **25+ 款开箱即飞的机器人** — 默认即可起飞 **Holybro X500 V2**，还可随时切换穿越机、垂直起降（VTOL）、固定翼、无人车、四足机器狗、人形机器人与水下潜航器。
+- **真实地球 3D 飞行场** — 内置 6 个精心设计的预设场景（如*高山峡谷与河流*），更能通过 3D 地球仪直接生成真实世界的地形、水域与城市建筑。
+- **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
+- **拖入你自己的 3D 模型** — 支持直接拖入 URDF、SDF、MJCF、STEP、USD、网格模型或 PX4 配置文件，让你的原创作品立刻在 3D 世界里动起来。
+- **丝滑的在线训练与数据导出** — 在工作室里直接训练自主飞行策略，随时手动接管示范纠偏，并一键导出 JSONL、CSV、Parquet、NPZ、LeRobot 数据集或 ONNX 模型。
 
-DroneLab 提供原生 macOS 应用，支持 Apple Silicon（`arm64`）和 Intel（`x64`），系统要求 macOS 12 或更高。下载后拖到“应用程序”并打开。应用会自己启动引擎。
+---
 
-| Mac | 下载 |
-| --- | --- |
-| Apple Silicon（`arm64`） | [DroneLab-macOS-arm64.dmg](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
-| Intel（`x64`） | [DroneLab-macOS-x64.dmg](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+## 🚀 60 秒快速起飞
 
-校验和与说明见 [GitHub Releases](https://github.com/lucialuka/DroneLab/releases)。如果 Gatekeeper 拦截未签名构建，请右键应用并选择 **Open**，或运行：
+选择最适合你的方式，无需复杂配置，立刻开飞。
+
+### 方式一：浏览器直接体验 *（最快）*
+
+直接打开 **[dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)**，无需任何安装，立刻在浏览器中试飞默认 X500 无人机。
+
+### 方式二：原生 Mac 桌面应用 *（本地高性能推荐）*
+
+支持 macOS 12 及以上系统，内置独立仿真引擎。下载后拖入**应用程序**文件夹即可启动。
+
+| Mac 芯片架构 | 直接下载 |
+| :--- | :--- |
+| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [![下载 arm64](docs/assets/badges/dmg-arm64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| **Intel** (`x64`) | [![下载 x64](docs/assets/badges/dmg-x64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+
+<details>
+<summary><strong>macOS 首次打开提示（Gatekeeper）处理方法</strong></summary>
+
+如果系统提示未签名应用无法打开，请在「应用程序」中**右键点击** `DroneLab.app` 选择**打开**，或在终端执行一次：
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/DroneLab.app
 ```
 
-更多 Mac 说明：[`docs/DESKTOP.md`](docs/DESKTOP.md)。
-<!-- readme-skill:end try-the-studio -->
+更多桌面端说明与安装包校验信息见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。
+</details>
 
-<!-- readme-skill:begin first-flight -->
-## 第一次飞行
+---
 
-工作室会停在 **Device** 标签。默认机器人是 Holybro X500 V2。默认世界是 Alpine Canyon and River。
+## 🎮 飞行快捷键速查
 
-1. 留在 **Device**，继续用默认机器人，或从目录里换一台。
-2. 打开 **World**。继续用 Alpine Canyon，换一个预设，或打开 3D 地球和地图选择器。
-3. 点击顶栏的 **Start Preview**，或按 `M` 进入手动控制。
-4. 开始飞。按 `R` 重置这一回合。
+打开工作室后，点击顶部 **Start Preview**（或直接按 `M`）即可接管飞行：
 
-| 按键 | 作用 |
-| --- | --- |
-| `W` `A` `S` `D` 或方向键 | 俯仰和滚转 |
-| `Q` `E` | 偏航 |
-| `Space` / `Shift` | 上升 / 下降 |
-| `M` | 开关手动控制 |
-| `H` | 悬停保持 |
-| `R` | 重置回合 |
-| `B` | 触发一次事件 |
+| 按键 | 功能 | 按键 | 功能 |
+| :--- | :--- | :--- | :--- |
+| `W` `A` `S` `D` / 方向键 | 俯仰与横滚 | `M` | 切换手动控制 |
+| `Q` / `E` | 左右偏航 | `H` | 悬停保持 |
+| `Space` / `Shift` | 上升 / 下降 | `R` | 重置本轮飞行 |
+| `B` | 触发飞行故障/突发事件 | — | — |
 
-3D 视口在工作室中央。工作室连上之后，实时遥测会出现。
-<!-- readme-skill:end first-flight -->
+---
 
-<!-- readme-skill:begin capabilities -->
-## 你能做什么
+## 🤖 随时向 Lucia 提问
 
-- **飞真实机型。** 目录里有 25 台机器人：多旋翼、VTOL、固定翼、地面车、四足、人形，以及一台水下 ROV。
-- **换世界。** 使用六个内置场地，或从地球选择器生成一个真实地点。
-- **导入自己的模型。** 把 URDF、SDF、MJCF、网格、STEP、USD 或 PX4 文件放到 Device，或交给 Lucia。
-- **在工作室里训练。** 运行 PPO、SAC、TD3 或 BC / DAgger，再查看实时数据集。
-- **问 Lucia。** 她可以在右侧面板改机器人、世界，以及控制或训练设置。
-<!-- readme-skill:end capabilities -->
+Lucia 位于工作室右侧面板，开箱即可通过免费 DroneLab 中继服务使用（也可以随时填入你自己的 API Key）。试试对她说：
 
-<!-- readme-skill:begin workflow -->
-## 一次使用怎么走
+> *“设计一台配 4S 电池的轻量化 5 寸穿越机。”*  
+> *“把天气改成大雾，并加上 8 m/s 的侧风。”*  
+> *“搭建一条有 20 个障碍物的绕桩赛道。”*
 
-打开工作室，选机器人和世界，然后飞行、训练，或让 Lucia 改场景。
+你可以自由决定 Lucia 的操作权限：
+- **Plan（规划模式）** — 先列出修改步骤，等你确认后再执行。
+- **Auto（自动模式）** — 直接完成场景与机型调整；涉及启动训练或清空数据前会先征求确认。
+- **Full Auto（全自动模式）** — 无需逐项确认，直接执行全部操作。
 
-```mermaid
-flowchart TD
-    A[打开工作室] --> B[在 Device 里选机器人]
-    B --> C[选择世界]
-    C --> D[用键盘飞行]
-    D --> E[在 Train 标签训练]
-    E --> F[查看 Dataset]
-    C --> G[让 Lucia 修改]
-    G --> D
-```
-<!-- readme-skill:end workflow -->
+---
 
-<!-- readme-skill:begin lucia -->
-## 问 Lucia
+## 📚 了解更多与参与贡献
 
-Lucia 在右侧面板。可以试试“Make it foggy with 8 m/s wind”，或“Build a slalom course with 20 obstacles.”
+想从源码运行 DroneLab、跑自动化测试，或者一起提交新功能与修复？非常欢迎你的加入！
 
-| 模式 | 会发生什么 |
-| --- | --- |
-| Plan | 她先提出步骤。你运行计划之前，什么都不会改。 |
-| Auto | 她会直接修改，并在训练或删除数据前询问。 |
-| Without permission | 她会执行每个动作，不再询问。 |
+- **贡献指南与源码本地运行：** [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **Mac 桌面端说明：** [`docs/DESKTOP.md`](docs/DESKTOP.md)
+- **在线部署指南：** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **系统架构说明：** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
-没有自己的密钥时，Lucia 可以使用免费的 DroneLab 中继。你也可以在连接设置里添加密钥或登录。如果连不上模型，她会退回到直接命令。
-<!-- readme-skill:end lucia -->
-
-<!-- readme-skill:begin local-run -->
-## 从源码运行
-
-当你已经克隆仓库，并想在自己的机器上打开工作室时，走这条路径。
-
-在本地环境准备好之后，于仓库根目录运行：
-
-```bash
-cp .env.example .env
-chmod +x start.sh
-./start.sh
-```
-
-`.env` 里的密钥是可选的。然后打开：
-
-- 工作室：[http://127.0.0.1:5173](http://127.0.0.1:5173)
-- 健康检查：[http://127.0.0.1:8420/api/health](http://127.0.0.1:8420/api/health)
-
-`start.sh` 需要 `backend/.venv` 和前端依赖。完整安装、测试和贡献规则见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)。
-<!-- readme-skill:end local-run -->
-
-<!-- readme-skill:begin where-next -->
-## 下一步
-
-- Mac 应用说明：[`docs/DESKTOP.md`](docs/DESKTOP.md)
-- 在线部署说明：[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- 引擎与工作室地图：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- 真实场景约定：[`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)
-- 参与贡献：[`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)
-<!-- readme-skill:end where-next -->
+<div align="center">
+  <br />
+  <sub>喜欢 DroneLab 吗？欢迎去 <a href="https://github.com/lucialuka/DroneLab">GitHub</a> 点一颗 ⭐，并分享你的飞行作品！</sub>
+</div>

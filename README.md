@@ -1,150 +1,156 @@
-<!-- readme-skill:begin hero -->
+<div align="center">
+
+<img src="desktop/build/icon.svg" alt="DroneLab Logo" width="92" height="92" />
+
 # DroneLab
 
-[English](README.md) · [中文](README.zh.md)
+### Fly, train, and reshape robots in a living 3D studio — right in your browser or on Mac.
 
-Fly, train, and reshape robots in a 3D studio. Pick a machine, drop it into a world, and watch it move.
+<p>
+  <a href="README.md"><strong>English</strong></a> ·
+  <a href="README.zh.md">简体中文</a>
+</p>
 
-![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
-![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
-![Three.js](https://img.shields.io/badge/Three.js-000000?style=flat-square&logo=three.js&logoColor=white)
-![Electron](https://img.shields.io/badge/Electron-47848F?style=flat-square&logo=electron&logoColor=white)
+<p>
+  <a href="https://dronelab-web.lucaf.me"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: dronelab-web.lucaf.me" /></a>
+  <a href="https://github.com/lucialuka/DroneLab/releases"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
+  <img src="docs/assets/badges/robots-en.svg" alt="Robots: 25+ Ready to Fly" />
+  <img src="docs/assets/badges/earth-en.svg" alt="Worlds: 3D Real Earth" />
+  <img src="docs/assets/badges/lucia-en.svg" alt="AI Co-Pilot: Lucia" />
+</p>
 
-Jump to Try the studio, First flight, or Where next.
-<!-- readme-skill:end hero -->
+<p>
+  <a href="https://dronelab-web.lucaf.me"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/lucialuka/DroneLab/releases"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
+  <a href="docs/dronelab_demo.mp4"><strong>🎬 Watch Full HD Demo</strong></a>
+</p>
 
-<!-- readme-skill:begin showcase -->
-## Showcase
+<br />
 
-Open the [hosted studio](https://dronelab-web.lucaf.me) to fly the default X500 in the browser, or download the Mac app below. The desktop installers stay on [GitHub Releases](https://github.com/lucialuka/DroneLab/releases).
-<!-- readme-skill:end showcase -->
+<a href="docs/dronelab_demo.mp4">
+  <img src="docs/assets/dronelab-showcase.gif" alt="DroneLab 3D Studio Showcase" width="100%" />
+</a>
 
-<!-- readme-skill:begin audience -->
-## Is this for you?
+<sub><i>Pick a robot, spin the 3D Earth to any real-world location, fly live, and train autonomous policies — click the preview to watch the full HD showcase (<a href="docs/dronelab_demo.mp4"><code>docs/dronelab_demo.mp4</code></a>).</i></sub>
 
-Yes, if you want to fly a robot, try a world, train a policy, or ask Lucia to edit the scene. You can start in the browser or with the Mac app. You do not need to read the engine internals first.
+</div>
 
-Skip the local source setup unless you want to run the studio from this repository.
-<!-- readme-skill:end audience -->
+---
 
-<!-- readme-skill:begin try-the-studio -->
-## Try the studio
+## ✨ Inside the Studio
 
-Pick the path that matches your machine.
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/studio-device.png" alt="Device Studio and Lucia AI" width="100%" />
+      <br />
+      <strong>1. Customize Your Machine</strong><br />
+      <sub>Swap between 25+ robots, tune batteries and 3D LiDAR sensors, or ask Lucia to redesign your craft on the spot.</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/studio-globe.png" alt="3D Interactive Earth Globe" width="100%" />
+      <br />
+      <strong>2. Drop Into Anywhere on Earth</strong><br />
+      <sub>Spin the 3D globe, pick from 60+ curated landmarks—from Hangzhou West Lake to Tokyo—or drop a pin anywhere.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/studio-flight.png" alt="Live 3D Flight and Online RL" width="100%" />
+      <br />
+      <strong>3. Fly Live & Train in Real Time</strong><br />
+      <sub>Take manual stick control anytime or kick off live autonomous training with real-time LiDAR rays and flight trails.</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/studio-analytics.png" alt="Live Dataset and RL Analytics" width="100%" />
+      <br />
+      <strong>4. Track Progress & Export Data</strong><br />
+      <sub>Watch reward curves climb live, inspect every flight step, and export ready-to-use datasets or models in one click.</sub>
+    </td>
+  </tr>
+</table>
 
-### Hosted studio
+---
 
-Open [https://dronelab-web.lucaf.me](https://dronelab-web.lucaf.me). That hosted studio is the browser path. No install, no local server.
+## 🔥 Why You'll Love DroneLab
 
-### Mac app
+- **25+ Ready-to-Fly Robots** — Start instantly with the **Holybro X500 V2**, or switch to racing quads, VTOLs, fixed-wing aircraft, rovers, quadrupeds, humanoids, and underwater ROVs.
+- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas like *Alpine Canyon & River*, or generate real terrain and city skylines straight from the interactive 3D Earth picker.
+- **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
+- **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
+- **Zero-Friction Training & Export** — Train autonomous flight policies live in the studio, take over mid-flight to teach by example, and export clean datasets (JSONL, CSV, Parquet, NPZ, LeRobot) or ONNX models.
 
-DroneLab ships a native macOS app for Apple Silicon (`arm64`) and Intel (`x64`), on macOS 12 or later. Download it, drag it to Applications, and open it. The app starts its own engine.
+---
 
-| Mac | Download |
-| --- | --- |
-| Apple Silicon (`arm64`) | [DroneLab-macOS-arm64.dmg](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
-| Intel (`x64`) | [DroneLab-macOS-x64.dmg](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+## 🚀 Get Flying in 60 Seconds
 
-Checksums and notes live on [GitHub Releases](https://github.com/lucialuka/DroneLab/releases). If Gatekeeper blocks an unsigned build, right-click the app and choose **Open**, or run:
+Choose whichever way fits you best — no complicated setup required.
+
+### Option 1: Open in Your Browser *(Fastest)*
+
+Head straight to **[dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)** and start flying the default X500 immediately. Nothing to install.
+
+### Option 2: Native Mac App *(Recommended for Local Power)*
+
+Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
+
+| Mac Architecture | Direct Download |
+| :--- | :--- |
+| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [![Download arm64](docs/assets/badges/dmg-arm64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| **Intel** (`x64`) | [![Download x64](docs/assets/badges/dmg-x64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+
+<details>
+<summary><strong>macOS Gatekeeper tip</strong> (if macOS blocks the first launch)</summary>
+
+Right-click `DroneLab.app` in Applications and choose **Open**, or run once in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/DroneLab.app
 ```
 
-More Mac details: [`docs/DESKTOP.md`](docs/DESKTOP.md).
-<!-- readme-skill:end try-the-studio -->
+See [`docs/DESKTOP.md`](docs/DESKTOP.md) for full Mac app details and release checksums.
+</details>
 
-<!-- readme-skill:begin first-flight -->
-## First flight
+---
 
-The studio opens on the **Device** tab. The default robot is the Holybro X500 V2. The default world is Alpine Canyon and River.
+## 🎮 Quick Flight Controls
 
-1. Stay on **Device** and keep the default robot, or pick another machine from the catalog.
-2. Open **World**. Keep Alpine Canyon, choose another preset, or open the 3D globe and map picker.
-3. Click **Start Preview** in the top bar, or press `M` to take manual control.
-4. Fly. Press `R` to reset the episode.
+Open the studio, hit **Start Preview** (or press `M`), and take the sticks:
 
-| Key | Action |
-| --- | --- |
-| `W` `A` `S` `D` or arrows | Pitch and roll |
-| `Q` `E` | Yaw |
-| `Space` / `Shift` | Climb / descend |
-| `M` | Toggle manual control |
-| `H` | Hover hold |
-| `R` | Reset episode |
-| `B` | Trigger an incident |
+| Keys | Action | Keys | Action |
+| :--- | :--- | :--- | :--- |
+| `W` `A` `S` `D` / Arrows | Pitch & roll | `M` | Toggle manual control |
+| `Q` / `E` | Yaw left / right | `H` | Hover hold |
+| `Space` / `Shift` | Climb / descend | `R` | Reset flight |
+| `B` | Trigger a mid-flight incident | — | — |
 
-The 3D viewport sits in the center of the studio. Live telemetry appears after the studio connects.
-<!-- readme-skill:end first-flight -->
+---
 
-<!-- readme-skill:begin capabilities -->
-## What you can do
+## 🤖 Ask Lucia Anything
 
-- **Fly real machines.** Start from 25 catalog robots: multirotors, VTOL, fixed-wing, rovers, quadrupeds, a humanoid, and an underwater ROV.
-- **Change the world.** Use six built-in arenas, or build a real place from the globe picker.
-- **Import your own model.** Drop URDF, SDF, MJCF, mesh, STEP, USD, or PX4 files onto Device, or hand them to Lucia.
-- **Train in the studio.** Run PPO, SAC, TD3, or BC / DAgger, then inspect the live dataset.
-- **Ask Lucia.** She can edit the robot, the world, and the control or training settings from the right-hand panel.
-<!-- readme-skill:end capabilities -->
+Lucia lives in the right-hand panel and works out of the box via the free DroneLab relay (or connect your own API key anytime). Try asking her:
 
-<!-- readme-skill:begin workflow -->
-## How a session flows
+> *"Design a light 5-inch racing quad with a 4S pack."*  
+> *"Make it foggy with 8 m/s crosswind."*  
+> *"Build a slalom course with 20 obstacles."*
 
-Open the studio, choose a robot and a world, then fly, train, or ask Lucia to change the scene.
+Pick how much autonomy you want to give her:
+- **Plan** — Lucia outlines every step first and waits for your go-ahead.
+- **Auto** — Lucia applies scene & robot edits right away, and checks before training or clearing data.
+- **Full Auto** — Lucia executes every action immediately with zero interruptions.
 
-```mermaid
-flowchart TD
-    A[Open the studio] --> B[Pick a robot in Device]
-    B --> C[Pick a world]
-    C --> D[Fly with the keyboard]
-    D --> E[Train in the Train tab]
-    E --> F[Inspect Dataset]
-    C --> G[Ask Lucia to edit]
-    G --> D
-```
-<!-- readme-skill:end workflow -->
+---
 
-<!-- readme-skill:begin lucia -->
-## Ask Lucia
+## 📚 Explore More & Contribute
 
-Lucia sits in the right panel. Try a prompt such as "Make it foggy with 8 m/s wind" or "Build a slalom course with 20 obstacles."
+Want to run DroneLab from source, run the test suite, or contribute features and bug fixes? We'd love to have you!
 
-| Mode | What happens |
-| --- | --- |
-| Plan | She proposes steps. Nothing changes until you run the plan. |
-| Auto | She makes edits, and asks before training or deleting data. |
-| Without permission | She runs every action without asking. |
+- **Contributor Guide & Local Source Setup:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)
+- **Mac Desktop Guide:** [`docs/DESKTOP.md`](docs/DESKTOP.md)
+- **Deployment Guide:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **Architecture Overview:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
-Without your own key, Lucia can use the free DroneLab relay. You can also add a key or sign in from the connection settings. If no model is reachable, she falls back to direct commands.
-<!-- readme-skill:end lucia -->
-
-<!-- readme-skill:begin local-run -->
-## Run from source
-
-Use this path when you cloned the repository and want the studio on your machine.
-
-From the repository root, after the local environment is ready:
-
-```bash
-cp .env.example .env
-chmod +x start.sh
-./start.sh
-```
-
-Keys in `.env` are optional. Then open:
-
-- Studio: [http://127.0.0.1:5173](http://127.0.0.1:5173)
-- Health check: [http://127.0.0.1:8420/api/health](http://127.0.0.1:8420/api/health)
-
-`start.sh` expects `backend/.venv` and a frontend install. Full setup, tests, and contributor rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md).
-<!-- readme-skill:end local-run -->
-
-<!-- readme-skill:begin where-next -->
-## Where next
-
-- Mac app notes: [`docs/DESKTOP.md`](docs/DESKTOP.md)
-- Hosted deploy notes: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- Engine and studio map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Real-world scene contract: [`docs/REALWORLD_CONTRACT.md`](docs/REALWORLD_CONTRACT.md)
-- Contribute: [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)
-<!-- readme-skill:end where-next -->
+<div align="center">
+  <br />
+  <sub>Enjoying DroneLab? Drop a ⭐ on <a href="https://github.com/lucialuka/DroneLab">GitHub</a> and share what you fly!</sub>
+</div>

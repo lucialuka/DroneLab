@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="119" height="22" role="img" aria-label="AI 副驾驶: Lucia">
+  <title>AI 副驾驶: Lucia</title>
+  <g shape-rendering="crispEdges">
+    <rect width="70" height="22" fill="#18181B"/>
+    <rect x="70" width="49" height="22" fill="#8B5CF6"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
+    <text x="35.0" y="15" fill="#fff">AI 副驾驶</text>
+    <text x="94.5" y="15" fill="#fff" font-weight="600">Lucia</text>
+  </g>
+</svg>

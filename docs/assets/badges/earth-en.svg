@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="158" height="22" role="img" aria-label="WORLDS: 3D Real Earth">
+  <title>WORLDS: 3D Real Earth</title>
+  <g shape-rendering="crispEdges">
+    <rect width="56" height="22" fill="#18181B"/>
+    <rect x="56" width="102" height="22" fill="#3B82F6"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
+    <text x="28.0" y="15" fill="#fff">WORLDS</text>
+    <text x="107.0" y="15" fill="#fff" font-weight="600">3D Real Earth</text>
+  </g>
+</svg>
