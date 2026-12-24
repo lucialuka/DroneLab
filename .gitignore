@@ -13,6 +13,11 @@ __pycache__/
 *.log
 DroneLab_Workspace/
 
+# Local agent/skill scratch, not part of the open-source tree
+.gemini-task/
+general-readme-skill/
+*.mov
+*.mp4
 
 # Desktop app (built separately, see docs/DESKTOP.md)
 desktop/node_modules/
