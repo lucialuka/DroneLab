@@ -1167,15 +1167,63 @@ async def fit_sysid_route(req: SysIDFitRequest, request: Request) -> Dict[str, A
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    applied_to_robot = False
     if req.apply_to_robot and isinstance(result, dict):
-        patched_robot = result.get("robot") or result.get("patched_robot")
-        if patched_robot is not None:
-            from backend.schemas.models import RobotSpec
-            from backend.sim_state import apply_robot
+        from backend.schemas.models import ActuatorSpec, RobotSpec
+        from backend.sim_state import apply_robot
 
+        patched_robot = result.get("robot") or result.get("patched_robot")
+        spec: Optional[RobotSpec] = None
+        if patched_robot is not None:
             spec = patched_robot if isinstance(patched_robot, RobotSpec) else RobotSpec(**patched_robot)
-            apply_robot(request.app, spec)
-    return {"ok": True, **result} if isinstance(result, dict) else {"ok": True, "result": result}
+        elif isinstance(result.get("recommended_robot_patch"), dict):
+            patch = result["recommended_robot_patch"]
+            updates: Dict[str, Any] = {}
+            if isinstance(patch.get("drag_coeffs"), list) and len(patch["drag_coeffs"]) >= 3:
+                updates["drag_coeffs"] = [float(c) for c in patch["drag_coeffs"][:3]]
+            if isinstance(patch.get("actuators"), list) and patch["actuators"]:
+                patch_by_id = {
+                    str(item["id"]): item for item in patch["actuators"] if isinstance(item, dict) and "id" in item
+                }
+                new_acts: List[ActuatorSpec] = []
+                for act in robot.actuators:
+                    p = patch_by_id.get(act.id)
+                    if p:
+                        act_updates: Dict[str, Any] = {}
+                        for k in (
+                            "thrust_coeff_kt",
+                            "torque_coeff_kq",
+                            "motor_time_constant_s",
+                            "motor_tau_down_s",
+                        ):
+                            if k in p and p[k] is not None:
+                                act_updates[k] = float(p[k])
+                        new_acts.append(act.model_copy(update=act_updates))
+                    else:
+                        new_acts.append(act)
+                updates["actuators"] = new_acts
+            if updates:
+                spec = robot.model_copy(update=updates)
+
+            # Sync estimated action_delay_ms onto active env physics without double-archiving history
+            if patch.get("action_delay_ms") is not None:
+                updated_phys = env.physics.model_copy(
+                    update={"action_delay_ms": float(patch["action_delay_ms"])}
+                )
+                updated_env = env.model_copy(update={"physics": updated_phys})
+                request.app.state.active_env = updated_env
+                request.app.state.physics_engine.set_environment(updated_env)
+
+        if spec is not None:
+            applied_spec = apply_robot(request.app, spec)
+            applied_to_robot = True
+            result = {**result, "applied_robot": applied_spec.model_dump()}
+
+    return (
+        {"ok": True, "applied_to_robot": applied_to_robot, **result}
+        if isinstance(result, dict)
+        else {"ok": True, "applied_to_robot": applied_to_robot, "result": result}
+    )
 
 
 @rl_router.post("/api/dataset/export")
