@@ -48,6 +48,7 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 export function ConnectionSettings() {
   const aiStatus = useDroneLabStore((s) => s.aiStatus)
   const refreshAIStatus = useDroneLabStore((s) => s.refreshAIStatus)
+  const luciaStatus = useLuciaStore((s) => s.status)
   const refreshLucia = useLuciaStore((s) => s.refreshStatus)
   const setNotice = useLuciaStore((s) => s.setNotice)
 
@@ -248,7 +249,7 @@ export function ConnectionSettings() {
 
   const freeNote = aiStatus.public_mode
     ? 'Free hosted Lucia combines Nemotron 3.5 Super VL, Lightning, and DeepSeek. Rate limits apply and keys stay on the server.'
-    : 'Default routing tries configured API keys first, then connected OAuth accounts, then relay if reachable. Switch tabs to add a key or sign in.'
+    : 'Default routing automatically tries configured API keys, connected OAuth accounts, local Ollama / LM Studio, and any reachable relay — falling back cleanly to the built-in local assistant.'
 
   return (
     <div className="max-h-[60%] shrink-0 overflow-y-auto border-b border-white/10 bg-panel p-3 text-[12px]">
@@ -279,6 +280,27 @@ export function ConnectionSettings() {
 
       {(aiStatus.public_mode || tab === 'free') && (
         <div className="flex flex-col gap-2">
+          {luciaStatus && (
+            <div className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2 text-[11px]">
+              <div className="flex items-center gap-1.5 font-medium text-ink">
+                <span
+                  className={`size-1.5 shrink-0 rounded-full ${
+                    luciaStatus.reachable ? 'bg-emerald-400' : 'bg-sky-400'
+                  }`}
+                />
+                <span>
+                  {luciaStatus.reachable
+                    ? luciaStatus.connection === 'local'
+                      ? `Local LLM (${luciaStatus.active_models?.[0] ?? luciaStatus.provider})`
+                      : `Connected (${luciaStatus.connection})`
+                    : 'Built-in local assistant active'}
+                </span>
+              </div>
+              {luciaStatus.detail && (
+                <p className="mt-1 leading-snug text-neutral-400">{luciaStatus.detail}</p>
+              )}
+            </div>
+          )}
           <p className="leading-relaxed text-neutral-400">{freeNote}</p>
           {!aiStatus.public_mode && (
             <GlassButton size="sm" material="tinted" onClick={useFree} className="bg-ink text-black">
@@ -318,13 +340,18 @@ export function ConnectionSettings() {
             className="studio-input h-9 w-full"
           />
           {provider === 'ollama' && (
-            <input
-              type="text"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="http://127.0.0.1:11434/v1"
-              className="studio-input h-9 w-full font-mono text-[11px]"
-            />
+            <>
+              <input
+                type="text"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="http://127.0.0.1:11434/v1"
+                className="studio-input h-9 w-full font-mono text-[11px]"
+              />
+              <p className="text-[10.5px] leading-snug text-neutral-500">
+                Works with Ollama (127.0.0.1:11434/v1) or LM Studio (127.0.0.1:1234/v1) — no API key required.
+              </p>
+            </>
           )}
           <div className="flex gap-2">
             <GlassButton size="sm" material="tinted" disabled={saving} onClick={saveKey} className="flex-1 bg-ink text-black">

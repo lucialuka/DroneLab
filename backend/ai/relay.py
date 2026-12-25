@@ -93,7 +93,7 @@ class RelayPayload(BaseModel):
     role: Literal["analyst", "math", "builder", "critic"] = "builder"
     system: str = ""
     messages: List[Message] = Field(min_length=1, max_length=64)
-    effort: Literal["medium", "high", "xhigh", "max"] = "medium"
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     max_tokens: int = Field(default=2000, ge=16, le=20000)
 
 
@@ -101,10 +101,11 @@ class RelayPayload(BaseModel):
 async def info() -> Dict[str, Any]:
     if not relay_enabled():
         raise HTTPException(status_code=404, detail="Relay is not enabled on this server.")
+    allow_paid = os.getenv("LUCIA_RELAY_ALLOW_PAID", "0").strip() == "1"
     return {
         "enabled": True,
-        "available": bool(available_routes("builder", allow_paid=os.getenv("LUCIA_RELAY_ALLOW_PAID", "0").strip() == "1")),
-        "models": sorted({m.split("/")[-1] for r in ("analyst", "math", "builder") for _, m, _ in available_routes(r, allow_paid=os.getenv("LUCIA_RELAY_ALLOW_PAID", "0").strip() == "1")[:1]}),
+        "available": bool(available_routes("builder", allow_paid=allow_paid)),
+        "models": sorted({m.split("/")[-1] for r in ("analyst", "math", "builder") for _, m, _ in available_routes(r, allow_paid=allow_paid)[:1]}),
     }
 
 

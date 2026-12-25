@@ -16,6 +16,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 
@@ -331,10 +332,9 @@ class AIProviderStore:
         for p, defaults in BYOK_DEFAULTS.items():
             raw_key, src = self.resolve_api_key(p)
             entry = self.get_provider_entry(p)
-            configured = bool(raw_key) or (p in ("ollama", "custom") and bool(entry["base_url"]) and src == "byok")
-            if p == "ollama" and not raw_key:
-                # Local Ollama may not need a key
-                configured = bool(self._state.get("providers", {}).get("ollama", {}).get("base_url"))
+            saved_p = self._state.get("providers", {}).get(p, {})
+            has_saved_local = isinstance(saved_p, dict) and bool(saved_p.get("base_url") or saved_p.get("model"))
+            configured = bool(raw_key) or (p in ("ollama", "custom") and has_saved_local)
             providers_out[p] = {
                 "configured": configured if not public else bool(get_env_api_key(p)),
                 "masked": "" if public else (mask_secret(raw_key) if raw_key else ""),
@@ -546,6 +546,11 @@ async def chat_completion(
         eff_base = defaults["base_url"].rstrip("/")
     else:
         eff_base = (base_url or entry["base_url"] or defaults["base_url"]).strip().rstrip("/")
+    # Normalize Ollama/LM Studio bare host URLs (e.g. http://127.0.0.1:11434 -> .../v1) to prevent 404s
+    if p in ("ollama", "custom") and eff_base:
+        parsed_base = urlparse(eff_base)
+        if parsed_base.path in ("", "/") and parsed_base.port in (11434, 1234):
+            eff_base = f"{eff_base}/v1"
     protocol = defaults["protocol"]
 
     if oauth_bearer:
@@ -580,8 +585,14 @@ async def chat_completion(
 
     t0 = time.perf_counter()
     codex_error = ""
+    parsed_host = (urlparse(eff_base).hostname or "").lower()
+    is_loopback = parsed_host in ("127.0.0.1", "localhost", "::1")
+    client_kwargs: Dict[str, Any] = {"timeout": timeout_s}
+    if is_loopback:
+        # Never route loopback local LLM calls (Ollama/LM Studio) through system HTTP proxies.
+        client_kwargs["trust_env"] = False
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
+        async with httpx.AsyncClient(**client_kwargs) as client:
             if protocol == "anthropic":
                 url = f"{eff_base}/messages" if not eff_base.endswith("/messages") else eff_base
                 headers = {

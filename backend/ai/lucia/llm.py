@@ -1,19 +1,22 @@
 """Where Lucia's reasoning comes from.
 
 triad    the user's own NVIDIA / OpenRouter keys (or server keys when hosted)
-byok     one provider the user chose with their own key
+byok     one provider the user chose with their own key (or configured env key)
 oauth    ChatGPT or Gemini sign-in
+local    auto-detected local Ollama / LM Studio OpenAI-compatible runtime
 relay    the hosted DroneLab relay: free, no key on this machine
-offline  no model reachable; Lucia falls back to deterministic commands
+offline  no model reachable; Lucia runs its built-in local assistant & commands
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 
@@ -32,8 +35,34 @@ ROLE_NAMES = {
     "critic": "Nemotron 3.5 Super VL",
 }
 
+_DISABLED_VALUES = {"", "off", "none", "0", "false", "disabled"}
+_RELAY_STRIP_SUFFIXES = (
+    "/api/relay/v1/chat",
+    "/api/relay/v1/info",
+    "/api/relay/v1",
+    "/api/ai/relay/chat",
+    "/api/ai/relay/info",
+    "/api/ai/relay",
+    "/v1/chat/completions",
+)
+
+_OTHER_BYOK_ORDER = ("anthropic", "openai", "gemini", "deepseek", "qwen")
+
 _RELAY_HEALTH_TTL_S = 60.0
-_RELAY_HEALTH_CACHE: Optional[Tuple[str, float, Dict[str, Any]]] = None
+_RELAY_DEAD_TTL_S = 180.0
+_RELAY_HEALTH_CACHE: Optional[Tuple[str, float, float, Dict[str, Any]]] = None
+
+_LOCAL_LLM_TTL_S = 60.0
+_LOCAL_LLM_CACHE: Optional[Tuple[float, Optional["Connection"]]] = None
+_RAW_ASYNC_CLIENT = httpx.AsyncClient
+
+
+def _local_async_client(timeout: httpx.Timeout) -> httpx.AsyncClient:
+    """Loopback-only HTTP client with trust_env=False so system proxies never hijack localhost."""
+    return _RAW_ASYNC_CLIENT(timeout=timeout, trust_env=False)
+
+_EMBED_TOKENS = ("embed", "bge-", "e5-", "minilm", "rerank", "text-embedding")
+_PREFERRED_CHAT_TOKENS = ("qwen", "deepseek", "llama", "gemma", "mistral", "codestral", "phi", "nemotron", "gpt", "claude")
 
 
 def clear_relay_health_cache() -> None:
@@ -42,92 +71,204 @@ def clear_relay_health_cache() -> None:
     _RELAY_HEALTH_CACHE = None
 
 
+def clear_local_llm_cache() -> None:
+    """Clear cached local Ollama/LM Studio discovery result (used by tests)."""
+    global _LOCAL_LLM_CACHE
+    _LOCAL_LLM_CACHE = None
+
+
+def normalize_relay_url(raw: str) -> str:
+    """Normalize a relay base URL and strip accidentally appended endpoint paths."""
+    cleaned = (raw or "").strip().rstrip("/")
+    if cleaned.lower() in _DISABLED_VALUES:
+        return ""
+    low = cleaned.lower()
+    for suffix in _RELAY_STRIP_SUFFIXES:
+        if low.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].rstrip("/")
+            break
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return cleaned
+
+
+def relay_urls() -> List[str]:
+    """Return ordered normalized relay base URLs (empty if relay is disabled)."""
+    raw_env = os.getenv("DRONELAB_LUCIA_RELAY_URL")
+    if raw_env is not None:
+        stripped = raw_env.strip()
+        if stripped.lower() in _DISABLED_VALUES:
+            return []
+        raw_items = [part for part in stripped.split(",") if part.strip()]
+    else:
+        try:
+            baked = RELAY_URL_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            baked = ""
+        if baked.lower() in ("off", "none", "0", "false", "disabled"):
+            return []
+        base = baked or DEFAULT_RELAY_URL
+        raw_items = [part for part in base.split(",") if part.strip()]
+
+    extra = os.getenv("DRONELAB_LUCIA_RELAY_FALLBACK_URLS", "").strip()
+    if extra and extra.lower() not in _DISABLED_VALUES:
+        raw_items.extend(part for part in extra.split(",") if part.strip())
+
+    out: List[str] = []
+    for item in raw_items:
+        norm = normalize_relay_url(item)
+        if norm and norm not in out:
+            out.append(norm)
+    return out
+
+
 def relay_url() -> str:
     """Env var wins, then a URL baked in at build time, then the default host."""
-    raw = os.getenv("DRONELAB_LUCIA_RELAY_URL")
-    if raw is None:
-        try:
-            raw = RELAY_URL_FILE.read_text(encoding="utf-8")
-        except OSError:
-            raw = ""
-        raw = raw.strip() or DEFAULT_RELAY_URL
-    raw = raw.strip().rstrip("/")
-    if raw.lower() in ("", "off", "none", "0"):
-        return ""
-    return raw
+    urls = relay_urls()
+    return urls[0] if urls else ""
+
+
+def _relay_cache_key(urls: List[str]) -> str:
+    return ",".join(urls)
+
+
+def cached_relay_health() -> Optional[Dict[str, Any]]:
+    """Non-blocking read of cached relay health for the current relay URL(s)."""
+    urls = relay_urls()
+    if not urls or _RELAY_HEALTH_CACHE is None:
+        return None
+    cached_key, cached_at, ttl_s, cached_res = _RELAY_HEALTH_CACHE
+    if cached_key == _relay_cache_key(urls) and (time.monotonic() - cached_at) < ttl_s:
+        return dict(cached_res)
+    return None
+
+
+def mark_relay_unhealthy(
+    url: str,
+    detail: str,
+    *,
+    status_code: Optional[int] = None,
+    error_kind: str = "relay_unreachable",
+) -> None:
+    """Cache an observed relay failure immediately so subsequent turns don't hammer a dead host."""
+    global _RELAY_HEALTH_CACHE
+    urls = relay_urls()
+    key = _relay_cache_key(urls) if urls else normalize_relay_url(url)
+    if not key:
+        return
+    ttl = _RELAY_DEAD_TTL_S if status_code == 404 else _RELAY_HEALTH_TTL_S
+    _RELAY_HEALTH_CACHE = (
+        key,
+        time.monotonic(),
+        ttl,
+        {
+            "configured": True,
+            "reachable": False,
+            "url": url or (urls[0] if urls else ""),
+            "detail": detail,
+            "models": [],
+            "status_code": status_code,
+            "error_kind": error_kind,
+        },
+    )
 
 
 async def check_relay_health(force: bool = False) -> Dict[str, Any]:
-    """Cached async probe of GET {relay_url}/api/relay/v1/info (3s timeout, 60s TTL)."""
+    """Cached async probe of GET {relay_url}/api/relay/v1/info (3s timeout, TTL cached)."""
     global _RELAY_HEALTH_CACHE
-    url = relay_url()
-    if not url:
+    urls = relay_urls()
+    if not urls:
         return {
             "configured": False,
             "reachable": False,
             "url": "",
             "detail": "Relay is disabled.",
             "models": [],
+            "status_code": None,
+            "error_kind": "disabled",
         }
+    key = _relay_cache_key(urls)
     now = time.monotonic()
     if not force and _RELAY_HEALTH_CACHE is not None:
-        cached_url, cached_at, cached_res = _RELAY_HEALTH_CACHE
-        if cached_url == url and (now - cached_at) < _RELAY_HEALTH_TTL_S:
+        cached_key, cached_at, ttl_s, cached_res = _RELAY_HEALTH_CACHE
+        if cached_key == key and (now - cached_at) < ttl_s:
             return dict(cached_res)
 
-    info_url = f"{url}/api/relay/v1/info"
-    result: Dict[str, Any]
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.get(info_url)
-        if resp.status_code == 200:
-            data = resp.json() if resp.content else {}
-            enabled = bool(data.get("enabled", True))
-            available = bool(data.get("available", True))
-            models = [str(m) for m in (data.get("models") or []) if isinstance(m, str)]
-            if enabled and available:
-                result = {
-                    "configured": True,
-                    "reachable": True,
-                    "url": url,
-                    "detail": "Hosted relay is reachable.",
-                    "models": models,
-                }
-            else:
-                result = {
+    last_result: Optional[Dict[str, Any]] = None
+    ttl = _RELAY_HEALTH_TTL_S
+
+    for url in urls:
+        info_url = f"{url}/api/relay/v1/info"
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                resp = await client.get(info_url)
+            if resp.status_code == 200:
+                data = resp.json() if resp.content else {}
+                enabled = isinstance(data, dict) and data.get("enabled") is True
+                available = isinstance(data, dict) and bool(data.get("available", False))
+                models = [str(m) for m in (data.get("models") or []) if isinstance(m, str)] if isinstance(data, dict) else []
+                if enabled and available:
+                    result: Dict[str, Any] = {
+                        "configured": True,
+                        "reachable": True,
+                        "url": url,
+                        "detail": "Hosted relay is reachable.",
+                        "models": models,
+                        "status_code": 200,
+                        "error_kind": "",
+                    }
+                    _RELAY_HEALTH_CACHE = (key, now, _RELAY_HEALTH_TTL_S, result)
+                    return dict(result)
+                last_result = {
                     "configured": True,
                     "reachable": False,
                     "url": url,
                     "detail": "Hosted relay is online but has no available models.",
                     "models": models,
+                    "status_code": 200,
+                    "error_kind": "relay_no_models",
                 }
-        elif resp.status_code == 404:
-            result = {
+            elif resp.status_code == 404:
+                ttl = _RELAY_DEAD_TTL_S
+                last_result = {
+                    "configured": True,
+                    "reachable": False,
+                    "url": url,
+                    "detail": (
+                        f"Hosted relay returned HTTP 404 at {info_url}. "
+                        "Built-in local assistant is active; configure API keys, OAuth, local Ollama, or DRONELAB_LUCIA_RELAY_URL for full AI."
+                    ),
+                    "models": [],
+                    "status_code": 404,
+                    "error_kind": "relay_404",
+                }
+            else:
+                last_result = {
+                    "configured": True,
+                    "reachable": False,
+                    "url": url,
+                    "detail": f"Hosted relay returned HTTP {resp.status_code} at {info_url}.",
+                    "models": [],
+                    "status_code": resp.status_code,
+                    "error_kind": "relay_http_error",
+                }
+        except (httpx.HTTPError, ValueError) as exc:
+            last_result = {
                 "configured": True,
                 "reachable": False,
                 "url": url,
-                "detail": f"Hosted relay returned HTTP 404 at {info_url}. Configure local API keys, OAuth, or DRONELAB_LUCIA_RELAY_URL.",
+                "detail": f"Hosted relay is unreachable ({type(exc).__name__}).",
                 "models": [],
+                "status_code": None,
+                "error_kind": "relay_network_error",
             }
-        else:
-            result = {
-                "configured": True,
-                "reachable": False,
-                "url": url,
-                "detail": f"Hosted relay returned HTTP {resp.status_code} at {info_url}.",
-                "models": [],
-            }
-    except (httpx.HTTPError, ValueError) as exc:
-        result = {
-            "configured": True,
-            "reachable": False,
-            "url": url,
-            "detail": f"Hosted relay is unreachable ({type(exc).__name__}).",
-            "models": [],
-        }
 
-    _RELAY_HEALTH_CACHE = (url, now, result)
-    return dict(result)
+    assert last_result is not None
+    _RELAY_HEALTH_CACHE = (key, now, ttl, last_result)
+    return dict(last_result)
 
 
 def short_model(model: str) -> str:
@@ -139,10 +280,94 @@ class Connection:
     kind: str
     provider: str = ""
     model: str = ""
+    base_url: str = ""
 
     @property
     def uses_triad(self) -> bool:
         return self.kind in ("triad", "relay")
+
+
+def local_llm_autodetect_enabled() -> bool:
+    if is_public_mode():
+        return False
+    raw = os.getenv("DRONELAB_LOCAL_LLM_AUTODETECT", "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _pick_chat_model(names: List[str]) -> str:
+    usable = [n.strip() for n in names if isinstance(n, str) and n.strip()]
+    non_embed = [n for n in usable if not any(tok in n.lower() for tok in _EMBED_TOKENS)]
+    pool = non_embed or usable
+    if not pool:
+        return ""
+    for pref in _PREFERRED_CHAT_TOKENS:
+        for name in pool:
+            if pref in name.lower():
+                return name
+    return pool[0]
+
+
+async def probe_local_llm(force: bool = False) -> Optional[Connection]:
+    """Fast loopback auto-discovery for running local Ollama or LM Studio servers."""
+    global _LOCAL_LLM_CACHE
+    if not local_llm_autodetect_enabled():
+        return None
+    now = time.monotonic()
+    if not force and _LOCAL_LLM_CACHE is not None:
+        cached_at, cached_conn = _LOCAL_LLM_CACHE
+        if (now - cached_at) < _LOCAL_LLM_TTL_S:
+            return cached_conn
+
+    found: Optional[Connection] = None
+    timeout = httpx.Timeout(0.6, connect=0.35)
+    try:
+        async with _local_async_client(timeout) as client:
+            # 1. Explicit DRONELAB_LOCAL_LLM_URL override (OpenAI-compatible)
+            custom_local = (os.getenv("DRONELAB_LOCAL_LLM_URL") or "").strip().rstrip("/")
+            if custom_local:
+                models_url = f"{custom_local}/models" if custom_local.endswith("/v1") else f"{custom_local}/v1/models"
+                base = custom_local if custom_local.endswith("/v1") else f"{custom_local}/v1"
+                try:
+                    resp = await client.get(models_url)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        ids = [str(m.get("id") or "") for m in (data.get("data") or []) if isinstance(m, dict)]
+                        model_id = _pick_chat_model(ids)
+                        if model_id:
+                            found = Connection("local", "custom", model_id, base_url=base)
+                except (httpx.HTTPError, ValueError):
+                    pass
+
+            # 2. Ollama default loopback (127.0.0.1:11434)
+            if found is None:
+                try:
+                    resp = await client.get("http://127.0.0.1:11434/api/tags")
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        names = [str(m.get("name") or "") for m in (data.get("models") or []) if isinstance(m, dict)]
+                        model_name = _pick_chat_model(names)
+                        if model_name:
+                            found = Connection("local", "ollama", model_name, base_url="http://127.0.0.1:11434/v1")
+                except (httpx.HTTPError, ValueError):
+                    pass
+
+            # 3. LM Studio / local OpenAI-compatible server (127.0.0.1:1234)
+            if found is None:
+                try:
+                    resp = await client.get("http://127.0.0.1:1234/v1/models")
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        ids = [str(m.get("id") or "") for m in (data.get("data") or []) if isinstance(m, dict)]
+                        model_id = _pick_chat_model(ids)
+                        if model_id:
+                            found = Connection("local", "custom", model_id, base_url="http://127.0.0.1:1234/v1")
+                except (httpx.HTTPError, ValueError):
+                    pass
+    except Exception:
+        found = None
+
+    _LOCAL_LLM_CACHE = (now, found)
+    return found
 
 
 def _connected_oauth_providers() -> List[str]:
@@ -152,8 +377,26 @@ def _connected_oauth_providers() -> List[str]:
     return [p for p in ("openai_codex", "google_gemini") if status.get(p, {}).get("connected")]
 
 
+def _configured_other_byok_connections() -> List[Connection]:
+    """Find non-triad providers with an API key (saved or env) or explicitly saved local endpoint."""
+    store = get_provider_store()
+    out: List[Connection] = []
+    for p in _OTHER_BYOK_ORDER:
+        key, _ = store.resolve_api_key(p)
+        if key:
+            entry = store.get_provider_entry(p)
+            out.append(Connection("byok", p, entry["model"]))
+    saved_map = store._state.get("providers", {}) if isinstance(store._state, dict) else {}
+    for p in ("ollama", "custom"):
+        saved = saved_map.get(p) if isinstance(saved_map, dict) else None
+        if isinstance(saved, dict) and (saved.get("base_url") or saved.get("model")):
+            entry = store.get_provider_entry(p)
+            out.append(Connection("byok", p, entry["model"], base_url=entry["base_url"]))
+    return out
+
+
 def resolve_connection() -> Connection:
-    """Priority: BYOK -> OAuth -> Triad keys -> connected OAuth fallback -> Relay -> Offline."""
+    """Priority: explicit BYOK/OAuth -> Triad keys -> connected OAuth -> other BYOK/env keys -> Relay -> Offline."""
     store = get_provider_store()
     has_triad_keys = bool(available_routes("builder", allow_paid=paid_allowed_on_server()))
     if is_public_mode():
@@ -163,7 +406,13 @@ def resolve_connection() -> Connection:
     if mode == "byok" and active != "triad":
         key, _ = store.resolve_api_key(active)
         if key or active in ("ollama", "custom"):
-            return Connection("byok", active, store.get_active_model() or store.get_provider_entry(active)["model"])
+            entry = store.get_provider_entry(active)
+            return Connection(
+                "byok",
+                active,
+                store.get_active_model() or entry["model"],
+                base_url=entry["base_url"] if active in ("ollama", "custom") else "",
+            )
     if mode == "oauth" and active in ("openai_codex", "google_gemini"):
         status = get_oauth_manager().get_public_status().get(active, {})
         if status.get("connected"):
@@ -173,13 +422,16 @@ def resolve_connection() -> Connection:
     connected_oauth = _connected_oauth_providers()
     if connected_oauth:
         return Connection("oauth", connected_oauth[0], "")
+    other_byok = _configured_other_byok_connections()
+    if other_byok:
+        return other_byok[0]
     if relay_url():
         return Connection("relay")
     return Connection("offline")
 
 
 def resolve_fallback_connections(exclude: Optional[Connection] = None) -> List[Connection]:
-    """Return locally configured non-relay fallback connections (BYOK, OAuth, Triad)."""
+    """Return locally configured non-relay fallback connections (BYOK, OAuth, Triad, other env keys)."""
     if is_public_mode():
         return []
     store = get_provider_store()
@@ -187,7 +439,7 @@ def resolve_fallback_connections(exclude: Optional[Connection] = None) -> List[C
     seen = set()
 
     def _add(conn: Connection) -> None:
-        key = (conn.kind, conn.provider, conn.model)
+        key = (conn.kind, conn.provider)
         if exclude and (conn.kind, conn.provider) == (exclude.kind, exclude.provider):
             return
         if key not in seen:
@@ -198,7 +450,15 @@ def resolve_fallback_connections(exclude: Optional[Connection] = None) -> List[C
     if active and active not in ("triad", "openai_codex", "google_gemini"):
         api_key, _ = store.resolve_api_key(active)
         if api_key or active in ("ollama", "custom"):
-            _add(Connection("byok", active, store.get_active_model() or store.get_provider_entry(active)["model"]))
+            entry = store.get_provider_entry(active)
+            _add(
+                Connection(
+                    "byok",
+                    active,
+                    store.get_active_model() or entry["model"],
+                    base_url=entry["base_url"] if active in ("ollama", "custom") else "",
+                )
+            )
 
     for oauth_p in _connected_oauth_providers():
         _add(Connection("oauth", oauth_p, store.get_active_model() if active == oauth_p else ""))
@@ -206,11 +466,38 @@ def resolve_fallback_connections(exclude: Optional[Connection] = None) -> List[C
     if available_routes("builder", allow_paid=paid_allowed_on_server()):
         _add(Connection("triad"))
 
+    for conn in _configured_other_byok_connections():
+        _add(conn)
+
+    # If the user was on a single NVIDIA or OpenRouter BYOK key and it failed, also allow the sibling provider directly.
+    for p in ("openrouter", "nvidia"):
+        api_key, _ = store.resolve_api_key(p)
+        if api_key:
+            _add(Connection("byok", p, store.get_provider_entry(p)["model"]))
+
     return candidates
 
 
-async def _relay_complete(role: str, system: str, user: str, history: List[Dict[str, str]], effort: Optional[str], max_tokens: int, timeout_s: float) -> Dict[str, Any]:
-    url = f"{relay_url()}/api/relay/v1/chat"
+async def _relay_complete(
+    role: str,
+    system: str,
+    user: str,
+    history: List[Dict[str, str]],
+    effort: Optional[str],
+    max_tokens: int,
+    timeout_s: float,
+) -> Dict[str, Any]:
+    urls = relay_urls()
+    if not urls:
+        return {
+            "ok": False,
+            "text": "",
+            "model": "",
+            "error": "The free Lucia relay is disabled.",
+            "error_kind": "disabled",
+            "status_code": None,
+        }
+
     payload = {
         "role": role,
         "system": system,
@@ -218,19 +505,90 @@ async def _relay_complete(role: str, system: str, user: str, history: List[Dict[
         "effort": effort or "medium",
         "max_tokens": max_tokens,
     }
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s + 10, connect=8.0)) as client:
-            resp = await client.post(url, json=payload)
-        if resp.status_code == 429:
-            return {"ok": False, "text": "", "model": "", "error": "The free Lucia quota is used up for now. Try again later or add your own key."}
-        if resp.status_code == 404:
-            return {"ok": False, "text": "", "model": "", "error": "The free Lucia relay returned HTTP 404 (not found / unreachable)."}
-        resp.raise_for_status()
-        data = resp.json()
-        text = str(data.get("text") or "")
-        return {"ok": bool(data.get("ok") and text), "text": text, "model": str(data.get("model") or ""), "error": str(data.get("error") or "Empty reply")}
-    except (httpx.HTTPError, ValueError) as exc:
-        return {"ok": False, "text": "", "model": "", "error": f"The free Lucia service is unreachable ({type(exc).__name__})."}
+    last_err: Dict[str, Any] = {
+        "ok": False,
+        "text": "",
+        "model": "",
+        "error": "The free Lucia service is unreachable.",
+        "error_kind": "relay_unreachable",
+        "status_code": None,
+    }
+
+    for base in urls:
+        url = f"{base}/api/relay/v1/chat"
+        # Retry once ONLY on transient 502/503/504 or timeout; never retry permanent 404/429.
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s + 10, connect=6.0)) as client:
+                    resp = await client.post(url, json=payload)
+                if resp.status_code == 429:
+                    return {
+                        "ok": False,
+                        "text": "",
+                        "model": "",
+                        "error": "The free Lucia quota is used up for now. Try again later or add your own key.",
+                        "error_kind": "quota",
+                        "status_code": 429,
+                    }
+                if resp.status_code == 404:
+                    detail = "The free Lucia relay returned HTTP 404 (not found / unreachable)."
+                    mark_relay_unhealthy(base, detail, status_code=404, error_kind="relay_404")
+                    last_err = {
+                        "ok": False,
+                        "text": "",
+                        "model": "",
+                        "error": detail,
+                        "error_kind": "relay_404",
+                        "status_code": 404,
+                    }
+                    break
+                if resp.status_code in (502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(0.3)
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                text = str(data.get("text") or "")
+                return {
+                    "ok": bool(data.get("ok") and text),
+                    "text": text,
+                    "model": str(data.get("model") or ""),
+                    "error": str(data.get("error") or "Empty reply"),
+                    "error_kind": "" if (data.get("ok") and text) else "upstream",
+                    "status_code": resp.status_code,
+                }
+            except (httpx.TimeoutException, httpx.RemoteProtocolError) as exc:
+                if attempt == 0:
+                    await asyncio.sleep(0.3)
+                    continue
+                detail = f"The free Lucia service timed out ({type(exc).__name__})."
+                mark_relay_unhealthy(base, detail, status_code=None, error_kind="relay_unreachable")
+                last_err = {
+                    "ok": False,
+                    "text": "",
+                    "model": "",
+                    "error": detail,
+                    "error_kind": "relay_unreachable",
+                    "status_code": None,
+                }
+            except (httpx.HTTPError, ValueError) as exc:
+                status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                detail = f"The free Lucia service is unreachable ({type(exc).__name__})."
+                mark_relay_unhealthy(base, detail, status_code=status_code, error_kind="relay_unreachable")
+                last_err = {
+                    "ok": False,
+                    "text": "",
+                    "model": "",
+                    "error": detail,
+                    "error_kind": "relay_unreachable",
+                    "status_code": status_code,
+                }
+                break
+    return last_err
+
+
+def _looks_like_auth_error(error: str) -> bool:
+    low = (error or "").lower()
+    return any(tok in low for tok in ("http 401", "http 403", "unauthorized", "invalid_token", "token expired"))
 
 
 async def complete(
@@ -258,6 +616,18 @@ async def complete(
             timeout_s=timeout_s,
             allow_paid=paid_allowed_on_server(),
         )
+    if connection.kind == "local":
+        return await chat_completion(
+            provider=connection.provider or "ollama",
+            model=connection.model or None,
+            base_url=connection.base_url or None,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            history=history,
+            reasoning_effort=None,
+            max_tokens=max_tokens,
+            timeout_s=timeout_s,
+        )
     provider, bearer = connection.provider, None
     oauth_provider: Optional[str] = None
     oauth_meta: Optional[Dict[str, Any]] = None
@@ -271,10 +641,47 @@ async def complete(
             return {"ok": False, "text": "", "model": "", "error": f"Sign-in expired ({type(exc).__name__}). Sign in again."}
         if not bearer:
             return {"ok": False, "text": "", "model": "", "error": f"{provider} sign-in has no valid token. Sign in again."}
-        provider = "openai" if provider == "openai_codex" else "gemini"
+        call_provider = "openai" if provider == "openai_codex" else "gemini"
+        res = await chat_completion(
+            provider=call_provider,
+            model=connection.model or None,
+            oauth_bearer=bearer,
+            oauth_provider=oauth_provider,
+            oauth_meta=oauth_meta,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            history=history,
+            reasoning_effort=effort,
+            max_tokens=max_tokens,
+            timeout_s=timeout_s,
+        )
+        # Auto-refresh token once on HTTP 401/403 auth expiry before failing over
+        if not res.get("ok") and _looks_like_auth_error(str(res.get("error") or "")):
+            try:
+                refreshed = await oauth.get_access_token(provider, force_refresh=True)
+            except Exception:
+                refreshed = None
+            if refreshed and refreshed != bearer:
+                oauth_meta = oauth.get_oauth_metadata(provider)
+                res = await chat_completion(
+                    provider=call_provider,
+                    model=connection.model or None,
+                    oauth_bearer=refreshed,
+                    oauth_provider=oauth_provider,
+                    oauth_meta=oauth_meta,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    history=history,
+                    reasoning_effort=effort,
+                    max_tokens=max_tokens,
+                    timeout_s=timeout_s,
+                )
+        return res
+
     return await chat_completion(
         provider=provider,
         model=connection.model or None,
+        base_url=connection.base_url or None,
         oauth_bearer=bearer,
         oauth_provider=oauth_provider,
         oauth_meta=oauth_meta,

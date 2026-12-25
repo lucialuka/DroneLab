@@ -63,12 +63,25 @@ async def status() -> Dict[str, Any]:
         if is_public_mode()
         else [p for p, st in get_oauth_manager().get_public_status().items() if st.get("connected")]
     )
+    local_llm_detected = False
+
     if connection.kind == "relay":
         health = await llm.check_relay_health()
-        models = ["DeepSeek-V4.1-Flash", "Nemotron 3.5 Super VL", "Nemotron 3.5 Lightning"]
-        active_models = [llm.short_model(m) for m in (health.get("models") or [])] or models
         reachable = bool(health.get("reachable"))
-        detail = str(health.get("detail") or "")
+        if not reachable and not is_public_mode():
+            local_conn = await llm.probe_local_llm()
+            if local_conn is not None:
+                connection = local_conn
+                local_llm_detected = True
+        if connection.kind == "relay":
+            models = ["DeepSeek-V4.1-Flash", "Nemotron 3.5 Super VL", "Nemotron 3.5 Lightning"]
+            active_models = [llm.short_model(m) for m in (health.get("models") or [])] or models
+            detail = str(health.get("detail") or "")
+        else:
+            models = [llm.short_model(connection.model or connection.provider)]
+            active_models = list(models)
+            reachable = True
+            detail = f"Using local {connection.provider} ({connection.model})."
     elif connection.kind == "triad":
         models = ["DeepSeek-V4.1-Flash", "Nemotron 3.5 Super VL", "Nemotron 3.5 Lightning"]
         seen_models: List[str] = []
@@ -82,10 +95,27 @@ async def status() -> Dict[str, Any]:
         reachable = bool(seen_models)
         detail = f"Using configured API keys ({len(active_models)} active model(s))."
     elif connection.kind == "offline":
-        models = []
-        active_models = []
-        reachable = False
-        detail = "No AI model configured or reachable; offline commands available."
+        if not is_public_mode():
+            local_conn = await llm.probe_local_llm()
+            if local_conn is not None:
+                connection = local_conn
+                local_llm_detected = True
+        if connection.kind == "local":
+            models = [llm.short_model(connection.model or connection.provider)]
+            active_models = list(models)
+            reachable = True
+            detail = f"Using local {connection.provider} ({connection.model})."
+        else:
+            models = []
+            active_models = []
+            reachable = False
+            detail = "Built-in local assistant is active. Connect an API key, OAuth sign-in, or local Ollama in Settings for full AI."
+    elif connection.kind == "local":
+        local_llm_detected = True
+        models = [llm.short_model(connection.model or connection.provider)]
+        active_models = list(models)
+        reachable = True
+        detail = f"Using local {connection.provider} ({connection.model})."
     else:
         models = [llm.short_model(connection.model or connection.provider)]
         active_models = list(models)
@@ -98,6 +128,8 @@ async def status() -> Dict[str, Any]:
         "models": models,
         "active_models": active_models,
         "reachable": reachable,
+        "builtin_ready": True,
+        "local_llm_detected": local_llm_detected,
         "detail": detail,
         "oauth_connected": oauth_connected,
         "modes": list(agent.MODES),
