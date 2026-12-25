@@ -88,9 +88,41 @@ export interface ActuatorSpec {
   esc_protocol: string
 }
 
+export type BatteryChemistry =
+  | 'LiPo'
+  | 'LiHV'
+  | 'Li-ion NMC'
+  | 'Li-ion NCA'
+  | 'LiFePO4'
+  | 'Solid-State'
+
+export type BatteryFailsafeState =
+  | 'nominal'
+  | 'low_warning'
+  | 'critical_rtl'
+  | 'forced_land'
+  | 'cutoff'
+
+export type CoolingProfile = 'passive' | 'propwash' | 'heatsink' | 'active_fan'
+export type EarthSeason = 'spring' | 'summer' | 'autumn' | 'winter'
+export type ComputeExecutionTarget = 'local' | 'remote_ssh'
+
+export type TrainingCaseId =
+  | 'hover_stabilize'
+  | 'racing_slalom'
+  | 'waypoint_nav'
+  | 'payload_delivery'
+  | 'inspection_orbit'
+  | 'obstacle_avoidance'
+  | 'fault_wind_recovery'
+  | 'endurance_energy'
+
+export type RewardComponentCategory = 'task' | 'safety' | 'energy' | 'thermal' | 'smoothness'
+
 export interface BatterySpec {
-  chemistry: string
+  chemistry: BatteryChemistry | string
   cells_s: number
+  cells_p?: number
   nominal_voltage_v: number
   max_voltage_v: number
   cutoff_voltage_v: number
@@ -99,6 +131,78 @@ export interface BatterySpec {
   internal_resistance_ohm: number
   avionics_power_w: number
   compute_power_w: number
+  soh_pct?: number
+  initial_soc?: number
+  peukert_exponent?: number
+  low_soc_warning_pct?: number
+  rtl_soc_pct?: number
+  critical_soc_pct?: number
+  battery_mass_kg?: number
+  thermal_max_c?: number
+  thermal_min_c?: number
+}
+
+export interface BatteryTelemetry {
+  soc_pct: number
+  voltage_v: number
+  ocv_v?: number
+  voltage_sag_v?: number
+  current_a: number
+  power_w: number
+  remaining_wh?: number
+  temperature_c?: number
+  internal_resistance_ohm?: number
+  c_rate?: number
+  soh_pct?: number
+  failsafe_state: BatteryFailsafeState | string
+  est_remaining_min?: number
+}
+
+export interface ThermalConfig {
+  cooling_profile: CoolingProfile
+  motor_max_temp_c: number
+  motor_derate_start_c: number
+  battery_max_temp_c: number
+  battery_min_temp_c: number
+  compute_tdp_w: number
+  compute_throttle_temp_c: number
+  compute_shutdown_temp_c: number
+  thermal_throttling_enabled: boolean
+  solar_heating_enabled: boolean
+}
+
+export interface ThermalTelemetry {
+  motor_temp_c: number
+  esc_temp_c?: number
+  battery_temp_c: number
+  compute_temp_c: number
+  ambient_temp_c?: number
+  thermal_throttle_factor: number
+  motor_derating_factor?: number
+  battery_cold_derating_factor?: number
+  compute_power_w?: number
+  overheating?: boolean
+  warnings?: string[]
+}
+
+export interface EarthThermalConditions {
+  lat: number
+  lon: number
+  elevation_m: number
+  location_name: string
+  biome?: string
+  source?: string
+  ambient_temp_c: number
+  humidity_pct: number
+  pressure_hpa: number
+  air_density_kgm3: number
+  solar_irradiance_wm2: number
+  albedo: number
+  wind_speed_mps: number
+  wind_direction_deg?: number
+  cloud_cover_pct?: number
+  time_of_day_hours: number
+  season: EarthSeason
 }
 
 export interface SensorSuiteSpec {
@@ -123,6 +227,9 @@ export interface EdgeHardwareTarget {
   vram_mb: number
   target_hz: number
   precision: PrecisionType
+  tdp_w?: number
+  cooling_profile?: CoolingProfile
+  throttle_temp_c?: number
 }
 
 export interface DerivedMetrics {
@@ -198,6 +305,7 @@ export interface RobotSpec {
   battery: BatterySpec
   sensors: SensorSuiteSpec
   edge_target: EdgeHardwareTarget
+  thermal?: ThermalConfig | null
   model_asset_url?: string | null
   model_format?: string | null
   procedural_style?: string | null
@@ -249,6 +357,9 @@ export interface PhysicsParams {
   rotor_gyro_enabled?: boolean
   air_density_thrust_scaling?: boolean
   asymmetric_motor_lag?: boolean
+  solar_irradiance_wm2?: number
+  albedo?: number
+  elevation_m?: number
 }
 
 export interface TerrainData {
@@ -315,7 +426,43 @@ export interface EnvironmentSpec {
   world_asset_url?: string | null
   real_world_scene_id?: string | null
   weather: WeatherType
+  earth_thermal?: EarthThermalConditions | null
   source_metadata?: Record<string, unknown>
+}
+
+export interface RewardComponentSpec {
+  id: string
+  label: string
+  description: string
+  formula: string
+  category: RewardComponentCategory
+  default_weight: number
+  min_weight: number
+  max_weight: number
+  step?: number
+  enabled_by_default: boolean
+  unit?: string
+}
+
+export interface RewardProfileSpec {
+  id: TrainingCaseId
+  name: string
+  category?: string
+  tagline: string
+  recommended_task: RLTaskType
+  recommended_worlds?: string[]
+  components: RewardComponentSpec[]
+  shaping_params: Record<string, number>
+  formula_summary: string
+  legacy_weights?: Partial<RewardConfig>
+}
+
+export interface RewardPreviewResponse {
+  case_id: string
+  total_reward: number
+  components: Record<string, number>
+  formula_summary?: string
+  warnings?: string[]
 }
 
 export interface RewardConfig {
@@ -331,6 +478,10 @@ export interface RewardConfig {
   human_bc_weight: number
   custom_expression: string
   preset_name: string
+  case_id?: TrainingCaseId
+  component_weights?: Record<string, number>
+  component_enabled?: Record<string, boolean>
+  shaping_params?: Record<string, number>
 }
 
 export interface DomainRandomizationConfig {
@@ -392,6 +543,62 @@ export interface RLConfig {
   user_data_weight?: number
   user_data_batch_size?: number
   fresh_model_on_start?: boolean
+  execution_target?: ComputeExecutionTarget
+  enforce_onboard_budget?: boolean
+}
+
+export interface HardwareRealismIssue {
+  code: string
+  severity: 'error' | 'warning'
+  metric: string
+  message: string
+  required?: number | string
+  available?: number | string
+}
+
+export interface ComputeBudgetSummary {
+  device_name: string
+  max_tops: number
+  effective_tops: number
+  vram_mb: number
+  required_vram_mb: number
+  required_tops: number
+  tdp_w: number
+  inference_latency_ms: number
+  control_period_ms: number
+  max_control_hz: number
+  target_hz: number
+  thermal_throttle_factor: number
+  num_parallel_envs: number
+  per_task_capped: boolean
+  execution_target: ComputeExecutionTarget
+}
+
+export interface HardwareRealismValidation {
+  valid: boolean
+  rejected: boolean
+  status: 'compatible' | 'warning' | 'rejected'
+  reason: string
+  bottleneck?: string | null
+  issues: HardwareRealismIssue[]
+  recommended_model_ids: string[]
+  budget: ComputeBudgetSummary
+}
+
+export interface SSHRemoteStatus {
+  connected: boolean
+  running: boolean
+  pure_remote: boolean
+  zero_local_compute: boolean
+  host?: string
+  remote_gpu?: string
+  remote_step?: number
+  remote_episode?: number
+  streamed_frames?: number
+  imported_transitions?: number
+  last_sync_at?: number
+  message?: string
+  error?: string | null
 }
 
 export interface ModelHostConfig {
@@ -483,6 +690,10 @@ export interface SimStateSnapshot {
   min_incident_dist_m?: number
   jerk?: number
   events?: Record<string, unknown>[]
+  battery?: BatteryTelemetry
+  thermal?: ThermalTelemetry
+  compute_budget?: ComputeBudgetSummary
+  reward_components?: Record<string, number>
 }
 
 export interface SimFrame {
@@ -934,12 +1145,18 @@ export interface ModelCatalogEntry {
   family: ModelFamily
   architecture: string
   param_count: number
+  size_label?: string
+  memory_mb?: number
+  flops_per_step?: number
+  min_tops_required?: number
+  est_latency_ms?: number
   within_2b_cap: boolean
   min_ram_gb: number
   preferred_devices: string[]
   requires_hf_download: boolean
   local_available?: boolean
   description: string
+  one_line_summary?: string
 }
 
 export interface ModelSelectionDecision {

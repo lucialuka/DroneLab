@@ -1,14 +1,24 @@
 import { create } from 'zustand'
-import { api } from '@/lib/api'
+import { api, registerStopRLHooks } from '@/lib/api'
 import { isFixtureModeEnabled, realworldApi } from '@/lib/realworldApi'
 import { API_BASE } from '@/lib/runtimeConfig'
 import { FIXTURE_SCENE_ID } from '@/realworld/fixtures/demoScene'
 import { buildRoadGraph, findRoadRouteAStar } from '@/realworld/routing'
+import {
+  DEFAULT_RANKED_RL_MODELS,
+  DEFAULT_REWARD_PROFILES,
+} from '@/components/LeftPanel/rewardProfilesData'
+import {
+  computeOfflineEarthThermal,
+  evaluateHardwareRealismClient,
+} from '@/components/LeftPanel/realismEngine'
 import type {
   AIProgressEvent,
   AIStatus,
   BuildingSpec,
   CameraMode,
+  ComputeBudgetSummary,
+  ComputeExecutionTarget,
   ControlStatusResponse,
   CourseBuildRequest,
   DatasetIntegrityReport,
@@ -16,24 +26,32 @@ import type {
   DatasetSummary,
   DebugGizmos,
   DomainRandomizationConfig,
+  EarthSeason,
+  EarthThermalConditions,
   EnvironmentSpec,
   EvalPolicyState,
+  HardwareRealismValidation,
   HealthResponse,
   IncidentSpec,
   IncidentType,
   JobStatusResponse,
   ManualControlState,
   MetricsPoint,
+  ModelCatalogEntry,
   ModelSelectRequest,
   ModelSelectResponse,
   ModelsCatalogResponse,
   NewSimulationRequest,
   PolicyType,
+  RewardProfileSpec,
   RLConfig,
   RobotFamily,
   RobotSpec,
   ShaderMode,
   SimFrame,
+  SimStateSnapshot,
+  SSHConfig,
+  SSHRemoteStatus,
   StageId,
 } from '@/types/dronelab'
 import type {
@@ -489,6 +507,17 @@ export interface DroneLabState {
   evalPolicy: EvalPolicyState
   controlStatus: ControlStatusResponse | null
   modelCatalog: ModelsCatalogResponse | null
+  rankedModels: ModelCatalogEntry[]
+  rewardProfiles: RewardProfileSpec[]
+  hardwareValidation: HardwareRealismValidation | null
+  computeBudget: ComputeBudgetSummary | null
+
+  // Pure Remote SSH & Earth Thermal (Reqs #3, #9)
+  computeTarget: ComputeExecutionTarget
+  sshConfig: SSHConfig
+  sshRemoteStatus: SSHRemoteStatus
+  earthThermal: EarthThermalConditions
+  stopGuardUntilMs: number
 
   // UI feedback
   backendError: string | null
@@ -550,7 +579,27 @@ export interface DroneLabState {
   setControlStatus: (status: ControlStatusResponse | null) => void
   refreshControlStatus: () => Promise<ControlStatusResponse | null>
   refreshModelCatalog: () => Promise<ModelsCatalogResponse | null>
+  refreshRankedModels: () => Promise<ModelCatalogEntry[]>
+  refreshRewardProfiles: () => Promise<RewardProfileSpec[]>
   selectModel: (req: ModelSelectRequest) => Promise<ModelSelectResponse>
+  validateHardwareRealism: (overrideModelId?: string) => Promise<HardwareRealismValidation>
+
+  // Pure Remote SSH & Earth Thermal Actions (Reqs #3, #5, #9)
+  setComputeTarget: (target: ComputeExecutionTarget) => void
+  setSshConfig: (cfg: SSHConfig) => void
+  setSshRemoteStatus: (patch: Partial<SSHRemoteStatus>) => void
+  refreshSshStatus: () => Promise<SSHRemoteStatus | null>
+  setEarthThermal: (conditions: EarthThermalConditions) => void
+  fetchEarthThermal: (params: {
+    lat: number
+    lon: number
+    elevation_m?: number
+    time_of_day_hours?: number
+    season?: EarthSeason
+    location_name?: string
+  }) => Promise<EarthThermalConditions>
+  resetLocalSimStateImmediate: (resetSnapshot?: SimStateSnapshot | null) => void
+  stopTrainingAndReset: () => Promise<Record<string, unknown>>
 
   ingestSimFrame: (frame: SimFrame) => void
   clearMetricsHistory: () => void
@@ -629,6 +678,38 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   evalPolicy: { active: false, artifact_path: null, policy_type: null },
   controlStatus: null,
   modelCatalog: null,
+  rankedModels: DEFAULT_RANKED_RL_MODELS,
+  rewardProfiles: DEFAULT_REWARD_PROFILES,
+  hardwareValidation: null,
+  computeBudget: null,
+  computeTarget: 'local',
+  sshConfig: {
+    host: '',
+    port: 22,
+    username: '',
+    password: '',
+    key_path: '',
+    private_key: '',
+    remote_dir: '~/dronelab_runs',
+    python_bin: 'python3',
+    gpu_ids: '0',
+    auth_type: 'key',
+  },
+  sshRemoteStatus: {
+    connected: false,
+    running: false,
+    pure_remote: true,
+    zero_local_compute: true,
+  },
+  earthThermal: computeOfflineEarthThermal({
+    lat: 46.5472,
+    lon: 7.9821,
+    elevation_m: 1200,
+    time_of_day_hours: 14.5,
+    season: 'summer',
+    location_name: 'Alpine Canyon & River',
+  }),
+  stopGuardUntilMs: 0,
   backendError: null,
   leftPanelOpen: true,
   rightPanelOpen: true,
@@ -1133,11 +1214,246 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   refreshModelCatalog: async () => {
     try {
       const modelCatalog = await api.getModelCatalog()
-      set({ modelCatalog })
+      const sorted = [...(modelCatalog.models ?? [])].sort(
+        (a, b) => (b.param_count ?? 0) - (a.param_count ?? 0),
+      )
+      set({
+        modelCatalog,
+        rankedModels: sorted.length > 0 ? sorted : get().rankedModels,
+      })
       return modelCatalog
     } catch {
       return null
     }
+  },
+  refreshRankedModels: async () => {
+    try {
+      const list = await api.getRankedRLModels()
+      const sorted = [...list].sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
+      if (sorted.length > 0) {
+        set({ rankedModels: sorted })
+        return sorted
+      }
+      return get().rankedModels
+    } catch {
+      return get().rankedModels
+    }
+  },
+  refreshRewardProfiles: async () => {
+    try {
+      const list = await api.getRewardProfiles()
+      if (list.length > 0) {
+        set({ rewardProfiles: list })
+        return list
+      }
+      return get().rewardProfiles
+    } catch {
+      return get().rewardProfiles
+    }
+  },
+  validateHardwareRealism: async (overrideModelId) => {
+    const { robot, rlConfig, rankedModels, computeTarget, simFrame } = get()
+    const modelId =
+      overrideModelId ??
+      rlConfig.selected_model_id ??
+      rlConfig.policy_type ??
+      'edge_mlp'
+    const localVal = evaluateHardwareRealismClient({
+      robot,
+      rlConfig,
+      models: rankedModels,
+      selectedModelId: modelId,
+      executionTarget: computeTarget,
+      thermalThrottleFactor: simFrame?.state?.thermal?.thermal_throttle_factor ?? 1.0,
+    })
+    set({ hardwareValidation: localVal, computeBudget: localVal.budget })
+
+    try {
+      const remoteVal = await api.validateRLConfig({
+        robot,
+        rl_config: { ...rlConfig, selected_model_id: modelId },
+        model_id: modelId,
+        execution_target: computeTarget,
+      })
+      if (remoteVal) {
+        const mergedBudget = remoteVal.budget ?? localVal.budget
+        const merged: HardwareRealismValidation = {
+          ...localVal,
+          ...remoteVal,
+          issues: remoteVal.issues?.length ? remoteVal.issues : localVal.issues,
+          recommended_model_ids: remoteVal.recommended_model_ids?.length
+            ? remoteVal.recommended_model_ids
+            : localVal.recommended_model_ids,
+          budget: mergedBudget,
+        }
+        set({ hardwareValidation: merged, computeBudget: mergedBudget })
+        return merged
+      }
+    } catch {
+      // Keep deterministic client validation when backend endpoint is unavailable
+    }
+    return localVal
+  },
+  setComputeTarget: (computeTarget) => {
+    set((s) => ({
+      computeTarget,
+      rlConfig: { ...s.rlConfig, execution_target: computeTarget },
+    }))
+    get().validateHardwareRealism().catch(() => {})
+  },
+  setSshConfig: (sshConfig) => set({ sshConfig }),
+  setSshRemoteStatus: (patch) =>
+    set((s) => ({ sshRemoteStatus: { ...s.sshRemoteStatus, ...patch } })),
+  refreshSshStatus: async () => {
+    try {
+      const raw = await api.sshStatus()
+      const next: SSHRemoteStatus = {
+        ...get().sshRemoteStatus,
+        connected: Boolean(raw.connected ?? raw.running ?? get().sshRemoteStatus.connected),
+        running: Boolean(raw.running ?? raw.status === 'running'),
+        pure_remote: true,
+        zero_local_compute: true,
+        host: typeof raw.host === 'string' ? raw.host : get().sshConfig.host,
+        remote_gpu: typeof raw.remote_gpu === 'string' ? raw.remote_gpu : get().sshRemoteStatus.remote_gpu,
+        remote_step: typeof raw.remote_step === 'number' ? raw.remote_step : get().sshRemoteStatus.remote_step,
+        remote_episode:
+          typeof raw.remote_episode === 'number' ? raw.remote_episode : get().sshRemoteStatus.remote_episode,
+        streamed_frames:
+          typeof raw.streamed_frames === 'number' ? raw.streamed_frames : get().sshRemoteStatus.streamed_frames,
+        imported_transitions:
+          typeof raw.imported_transitions === 'number'
+            ? raw.imported_transitions
+            : get().sshRemoteStatus.imported_transitions,
+        message: typeof raw.message === 'string' ? raw.message : get().sshRemoteStatus.message,
+      }
+      set({ sshRemoteStatus: next })
+      return next
+    } catch {
+      return null
+    }
+  },
+  setEarthThermal: (earthThermal) => {
+    set((s) => ({
+      earthThermal,
+      timeOfDayHours: earthThermal.time_of_day_hours,
+      env: {
+        ...s.env,
+        earth_thermal: earthThermal,
+        physics: {
+          ...s.env.physics,
+          temperature_c: earthThermal.ambient_temp_c,
+          humidity_pct: earthThermal.humidity_pct,
+          pressure_hpa: earthThermal.pressure_hpa,
+          air_density_kgm3: earthThermal.air_density_kgm3,
+          solar_irradiance_wm2: earthThermal.solar_irradiance_wm2,
+          albedo: earthThermal.albedo,
+          elevation_m: earthThermal.elevation_m,
+          wind_mps: [
+            Number((earthThermal.wind_speed_mps * 0.85).toFixed(2)),
+            Number((earthThermal.wind_speed_mps * 0.35).toFixed(2)),
+            s.env.physics.wind_mps[2] ?? 0,
+          ],
+        },
+      },
+    }))
+  },
+  fetchEarthThermal: async (params) => {
+    let resolved: EarthThermalConditions
+    try {
+      const live = await api.getEarthThermal(params)
+      resolved = {
+        ...computeOfflineEarthThermal(params),
+        ...live,
+        location_name: live.location_name || params.location_name || `${params.lat.toFixed(2)}°, ${params.lon.toFixed(2)}°`,
+      }
+    } catch {
+      resolved = computeOfflineEarthThermal(params)
+    }
+    get().setEarthThermal(resolved)
+    return resolved
+  },
+  resetLocalSimStateImmediate: (resetSnapshot) => {
+    const { env, robot, simFrame } = get()
+    const spawn = env.spawn_position ?? [0, 0, 2.5]
+    const cleanState: SimStateSnapshot = resetSnapshot ?? {
+      t: 0,
+      position: [spawn[0] ?? 0, spawn[1] ?? 0, spawn[2] ?? 2.5],
+      velocity: [0, 0, 0],
+      acceleration: [0, 0, 0],
+      quaternion: [1, 0, 0, 0],
+      angular_velocity: [0, 0, 0],
+      actuator_outputs: new Array(Math.max(4, robot.actuators.length)).fill(0),
+      motor_rpms: new Array(Math.max(4, robot.actuators.length)).fill(0),
+      battery_voltage_v: robot.battery.max_voltage_v ?? 16.8,
+      battery_soc: 1.0,
+      power_w: (robot.battery.avionics_power_w ?? 8) + (robot.battery.compute_power_w ?? 10),
+      wind_mps: [...(env.physics.wind_mps ?? [0, 0, 0])] as [number, number, number],
+      lidar_ranges: [],
+      min_lidar_m: robot.sensors.lidar_max_range_m ?? 25,
+      dist_goal_m: 0,
+      goal_index: 0,
+      goal_position: env.waypoints?.[0] ?? [0, 0, 5],
+      crashed: false,
+      crash_reason: '',
+      in_water: false,
+      grounded: false,
+      gps_jammed: false,
+      failed_motors: [],
+    }
+    const cleanFrame: SimFrame = {
+      type: 'sim_frame',
+      mode: 'stopped',
+      control_source: 'idle',
+      step: 0,
+      episode: 0,
+      episode_step: 0,
+      reward: 0,
+      episode_reward: 0,
+      total_transitions: simFrame?.total_transitions ?? 0,
+      human_transitions: simFrame?.human_transitions ?? 0,
+      policy_loss: 0,
+      value_loss: 0,
+      bc_loss: 0,
+      state: cleanState,
+      active_incidents: [],
+      events: [],
+      lidar_rays_world: [],
+      trajectory: [],
+      fps: 0,
+    }
+    set({
+      stopGuardUntilMs: Date.now() + 900,
+      simFrame: cleanFrame,
+      metricsHistory: [],
+      activeRLJob: null,
+      evalPolicy: { active: false, artifact_path: null, policy_type: null },
+      manualControlState: { ...DEFAULT_MANUAL_CONTROL },
+    })
+  },
+  stopTrainingAndReset: async () => {
+    const { computeTarget, sshRemoteStatus } = get()
+    get().resetLocalSimStateImmediate()
+    if (computeTarget === 'remote_ssh' || sshRemoteStatus.running) {
+      api.sshStop().catch(() => {})
+      set((s) => ({
+        sshRemoteStatus: {
+          ...s.sshRemoteStatus,
+          running: false,
+          message: 'Remote training stopped & local viewport reset',
+        },
+      }))
+    }
+    const res = await api.stopRL()
+    const maybeState =
+      res && typeof res.state === 'object' && res.state !== null
+        ? (res.state as SimStateSnapshot)
+        : null
+    if (maybeState) {
+      get().resetLocalSimStateImmediate(maybeState)
+    }
+    get().refreshDatasetSummary().catch(() => {})
+    get().refreshControlStatus().catch(() => {})
+    return res
   },
   selectModel: async (req) => {
     const res = await api.selectModel(req)
@@ -1172,6 +1488,11 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
 
   ingestSimFrame: (frame) => {
     set((s) => {
+      // Ignore stale in-flight training WS frames right after Stop & Reset (Req #5)
+      if (Date.now() < s.stopGuardUntilMs && frame.mode === 'training') {
+        return {}
+      }
+      const nextGuard = frame.mode !== 'training' ? 0 : s.stopGuardUntilMs
       const prev = s.metricsHistory
       const last = prev[prev.length - 1]
       const shouldAppend =
@@ -1192,7 +1513,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         metricsHistory =
           prev.length >= MAX_METRICS_POINTS ? [...prev.slice(-(MAX_METRICS_POINTS - 1)), pt] : [...prev, pt]
       }
-      return { simFrame: frame, metricsHistory }
+      return { simFrame: frame, metricsHistory, stopGuardUntilMs: nextGuard }
     })
   },
 
@@ -1341,6 +1662,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       api.getModelCatalog(),
       api.listHistory(),
       api.listUserDatasets(),
+      api.getRankedRLModels(),
+      api.getRewardProfiles(),
     ])
     const patch: Partial<DroneLabState> = { backendError: null }
     if (results[0].status === 'fulfilled') patch.health = results[0].value
@@ -1374,6 +1697,17 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     if (results[13].status === 'fulfilled' && results[13].value) {
       patch.userDatasetsCount = results[13].value.count ?? results[13].value.datasets.length
     }
+    if (results[14].status === 'fulfilled' && results[14].value?.length) {
+      patch.rankedModels = [...results[14].value].sort(
+        (a, b) => (b.param_count ?? 0) - (a.param_count ?? 0),
+      )
+    }
+    if (results[15].status === 'fulfilled' && results[15].value?.length) {
+      patch.rewardProfiles = results[15].value
+    }
+    if (patch.env?.earth_thermal) {
+      patch.earthThermal = patch.env.earth_thermal
+    }
 
     const allFailed = results.slice(0, 4).every((r) => r.status === 'rejected')
     if (allFailed && !isFixtureModeEnabled()) {
@@ -1399,5 +1733,23 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     if (activeEnv.source === 'real_world_map' && activeEnv.real_world_scene_id) {
       get().loadRealWorldScene(activeEnv.real_world_scene_id).catch(() => {})
     }
+    get().validateHardwareRealism().catch(() => {})
   },
 }))
+
+// Wire Req #5 global Stop Training hook so clicking Stop in TopBar or Train panel
+// immediately stops local polling/jobs and resets viewport telemetry & trajectory.
+registerStopRLHooks({
+  beforeStop: () => {
+    useDroneLabStore.getState().resetLocalSimStateImmediate()
+  },
+  afterStop: (res) => {
+    const maybeState =
+      res && typeof res.state === 'object' && res.state !== null
+        ? (res.state as SimStateSnapshot)
+        : null
+    if (maybeState) {
+      useDroneLabStore.getState().resetLocalSimStateImmediate(maybeState)
+    }
+  },
+})
