@@ -146,6 +146,44 @@ def derive_context_control_config(
         cfg.kp_att = max(2.2, cfg.kp_att * 0.92)
         cfg.kd_att = max(0.20, cfg.kd_att * 0.92)
 
+    # Incorporate robot.structure_profile and robot.control_profile when populated
+    sp = robot.structure_profile if (robot is not None and isinstance(robot.structure_profile, dict)) else {}
+    cp = robot.control_profile if (robot is not None and isinstance(robot.control_profile, dict)) else {}
+
+    if sp.get("prop_guard"):
+        cfg.cbf_safety_dist_m = max(1.5, cfg.cbf_safety_dist_m - 0.45)
+        cfg.kp_att += 0.35
+        adjustments["prop_guard"] = "ducted_compact_clearance"
+    if sp.get("foldable"):
+        cfg.max_accel_mps2 *= 0.90
+        cfg.max_tilt_rad = min(cfg.max_tilt_rad, 0.44)
+        adjustments["foldable"] = "hinge_load_limiting"
+    wind_rating = sp.get("wind_rating_mps")
+    if isinstance(wind_rating, (int, float)) and math.isfinite(float(wind_rating)) and float(wind_rating) > 0.0:
+        wr = float(wind_rating)
+        if wr >= 12.0:
+            cfg.k_wind += 0.12
+            adjustments["wind_rating"] = "high_wind_airframe"
+        elif wr <= 6.0:
+            cfg.max_speed_mps = min(cfg.max_speed_mps, 4.5)
+            cfg.k_wind = max(0.15, cfg.k_wind - 0.05)
+            adjustments["wind_rating"] = "low_wind_airframe"
+
+    flight_stack = str(cp.get("flight_stack") or "").strip().lower()
+    if flight_stack in ("betaflight", "kiss", "inav"):
+        cfg.kp_att += 0.45
+        cfg.max_yaw_rate_radps += 0.40
+        adjustments["flight_stack"] = "acro_high_rate"
+    elif flight_stack in ("px4", "ardupilot"):
+        cfg.kd_att += 0.06
+        cfg.kp_z += 0.12
+        adjustments["flight_stack"] = "autopilot_damped"
+
+    cp_tilt = cp.get("max_tilt_rad")
+    if isinstance(cp_tilt, (int, float)) and math.isfinite(float(cp_tilt)) and float(cp_tilt) > 0.0:
+        cfg.max_tilt_rad = 0.4 * cfg.max_tilt_rad + 0.6 * float(cp_tilt)
+        adjustments["control_profile_tilt"] = f"blended_to_{round(float(cp_tilt), 3)}"
+
     # 2. Environment conditions (EnvironmentSpec)
     wind_vec = np.asarray(env.physics.wind_mps[:3], dtype=np.float64) if env is not None else np.zeros(3)
     wind_mag = float(np.linalg.norm(wind_vec))
@@ -229,6 +267,8 @@ def derive_context_control_config(
         "turbulence_intensity": round(turbulence, 3),
         "air_density_kgm3": round(air_density, 3),
         "obstacle_count": int(obstacle_count),
+        "structure_profile_used": bool(sp),
+        "control_profile_used": bool(cp),
         "adjustments": adjustments,
     }
     return clamped, summary

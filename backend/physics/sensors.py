@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
 
@@ -52,6 +52,8 @@ class SensorSuite:
             "optical_flow_valid": False,
             "lidar_ranges_m": [],
             "min_lidar_m": float(self.spec.lidar_max_range_m),
+            "latency_ms": 0.0,
+            "vibration_level": 0.0,
             "camera_frame": None,
         }
 
@@ -69,35 +71,71 @@ class SensorSuite:
         gravity_mps2: float = G0,
         render_vision: bool = False,
         camera_frame: Optional[np.ndarray] = None,
+        motor_rpms: Optional[Sequence[float] | np.ndarray] = None,
+        noise_scale: float = 1.0,
+        latency_ms: float = 0.0,
     ) -> Dict[str, Any]:
         R = _quat_to_rotmat(quat)
         R_T = R.T
+        n_scale = max(0.0, float(noise_scale))
+        lat_ms = max(0.0, float(latency_ms))
 
-        # 1. IMU (specific force + angular rate in body frame)
+        # Rotor RPM-induced vibration intensity: mean((rpm / 10000)^2)
+        vib_power = 0.0
+        if motor_rpms is not None:
+            rpm_arr = np.asarray(motor_rpms, dtype=np.float64).ravel()
+            if rpm_arr.size > 0:
+                rpm_norm = np.clip(np.abs(rpm_arr) / 10000.0, 0.0, 3.0)
+                vib_power = float(np.mean(rpm_norm * rpm_norm))
+
+        # Slow bias random walk (bounded so long horizons remain realistic)
+        base_accel_noise = max(0.0, float(self.spec.imu_accel_noise)) * n_scale
+        base_gyro_noise = max(0.0, float(self.spec.imu_gyro_noise)) * n_scale
+        if base_accel_noise > 0.0:
+            accel_lim = max(0.05, 3.0 * base_accel_noise)
+            self._accel_bias = np.clip(
+                self._accel_bias + self._rng.normal(0.0, 0.005 * base_accel_noise, size=3),
+                -accel_lim,
+                accel_lim,
+            )
+        if base_gyro_noise > 0.0:
+            gyro_lim = max(0.005, 3.0 * base_gyro_noise)
+            self._gyro_bias = np.clip(
+                self._gyro_bias + self._rng.normal(0.0, 0.005 * base_gyro_noise, size=3),
+                -gyro_lim,
+                gyro_lim,
+            )
+
+        accel_vib_std = 0.12 * vib_power * n_scale
+        gyro_vib_std = 0.010 * vib_power * n_scale
+        accel_std = float(np.hypot(base_accel_noise, accel_vib_std))
+        gyro_std = float(np.hypot(base_gyro_noise, gyro_vib_std))
+
+        # 1. IMU (specific force + angular rate in body frame + rotor vibration noise)
         f_spec_world = np.asarray(acc_world, dtype=np.float64) - np.array([0.0, 0.0, -float(gravity_mps2)], dtype=np.float64)
         accel_mps2 = (
             R_T @ f_spec_world
             + self._accel_bias
-            + self._rng.normal(0.0, max(0.0, float(self.spec.imu_accel_noise)), size=3)
+            + self._rng.normal(0.0, accel_std, size=3)
         )
         gyro_rads = (
             np.asarray(omega, dtype=np.float64)
             + self._gyro_bias
-            + self._rng.normal(0.0, max(0.0, float(self.spec.imu_gyro_noise)), size=3)
+            + self._rng.normal(0.0, gyro_std, size=3)
         )
 
         # 2. Barometer
         baro_alt_m = (
             float(pos[2])
             + self._baro_bias
-            + float(self._rng.normal(0.0, max(0.0, float(self.spec.baro_noise_m))))
+            + float(self._rng.normal(0.0, max(0.0, float(self.spec.baro_noise_m)) * n_scale))
         )
 
         # 3. GPS (with jamming hold + bounded random-walk drift)
         pos_arr = np.asarray(pos, dtype=np.float64)
         if not gps_jammed:
             gps_valid = True
-            gps_pos_m = pos_arr + self._rng.normal(0.0, max(0.0, float(self.spec.gps_noise_m)), size=3)
+            gps_pos_m = pos_arr + self._rng.normal(0.0, max(0.0, float(self.spec.gps_noise_m)) * n_scale, size=3)
             self._last_gps_fix = gps_pos_m.copy()
             self._gps_jam_drift[:] = 0.0
         else:
@@ -105,7 +143,7 @@ class SensorSuite:
             if self._last_gps_fix is None:
                 self._last_gps_fix = pos_arr.copy()
             self._gps_jam_drift = np.clip(
-                self._gps_jam_drift + self._rng.normal(0.0, 0.35, size=3),
+                self._gps_jam_drift + self._rng.normal(0.0, 0.35 * max(0.25, n_scale), size=3),
                 -25.0,
                 25.0,
             )
@@ -124,7 +162,7 @@ class SensorSuite:
         ranges_arr = np.asarray(lidar_ranges, dtype=np.float64)
         if self.spec.lidar_enabled and ranges_arr.size > 0:
             noisy_lidar = np.clip(
-                ranges_arr + self._rng.normal(0.0, 0.015, size=ranges_arr.shape),
+                ranges_arr + self._rng.normal(0.0, 0.015 * n_scale, size=ranges_arr.shape),
                 0.05,
                 max_r,
             )
@@ -148,6 +186,8 @@ class SensorSuite:
             "optical_flow_valid": flow_active,
             "lidar_ranges_m": [round(float(x), 3) for x in noisy_lidar],
             "min_lidar_m": round(float(min_lidar_m), 3),
+            "latency_ms": round(lat_ms, 3),
+            "vibration_level": round(vib_power, 4),
             "camera_frame": None,
             "camera_frame_shape": list(self.camera_frame.shape) if self.camera_frame is not None else None,
         }

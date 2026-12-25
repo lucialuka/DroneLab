@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -142,10 +143,24 @@ class PhysicsEngine:
         self.motor_omegas = np.zeros(max(1, len(robot.actuators)), dtype=np.float64)
         self.actuator_outputs = np.zeros(max(1, len(robot.actuators)), dtype=np.float64)
         self.prev_action = np.zeros(self.action_dim, dtype=np.float64)
+        self.prev_prev_action = np.zeros(self.action_dim, dtype=np.float64)
         self.last_jerk: float = 0.0
+        self.last_action_accel: float = 0.0
         self._last_acc_world = np.zeros(3, dtype=np.float64)
         self.contact_count: int = 0
         self.contact_impulse_n_s: float = 0.0
+
+        # Sim2Real overrides & transport latency ring buffers
+        self._hide_wind_in_obs: bool = False
+        self._action_delay_ms_override: Optional[float] = None
+        self._obs_delay_ms_override: Optional[float] = None
+        self._sensor_noise_scale: float = 1.0
+        self._action_queue: Deque[np.ndarray] = deque()
+        self._obs_queue: Deque[np.ndarray] = deque()
+        self._latest_obs: np.ndarray = np.zeros(self.obs_dim, dtype=np.float32)
+        self._delayed_obs: np.ndarray = np.zeros(self.obs_dim, dtype=np.float32)
+        self.last_action_delay_ms: float = 0.0
+        self.last_obs_delay_ms: float = 0.0
 
         # Power / battery
         self.battery_soc: float = 1.0
@@ -231,8 +246,11 @@ class PhysicsEngine:
         self.motor_omegas = np.zeros(n_act, dtype=np.float64)
         self.actuator_outputs = np.zeros(n_act, dtype=np.float64)
         self.prev_action = np.zeros(self.action_dim, dtype=np.float64)
+        self.prev_prev_action = np.zeros(self.action_dim, dtype=np.float64)
         self.incidents.num_motors = n_act
         self._build_lidar_directions()
+        self._latest_obs = np.zeros(self.obs_dim, dtype=np.float32)
+        self._delayed_obs = np.zeros(self.obs_dim, dtype=np.float32)
 
     def _rebuild_env_cache(self) -> None:
         if self.env.real_world_scene_id:
@@ -423,7 +441,13 @@ class PhysicsEngine:
                     self.actuator_outputs[i] = float(hover_cmds[i])
 
         self.prev_action = np.zeros(self.action_dim, dtype=np.float64)
+        self.prev_prev_action = np.zeros(self.action_dim, dtype=np.float64)
         self.last_jerk = 0.0
+        self.last_action_accel = 0.0
+        self._action_queue.clear()
+        self._obs_queue.clear()
+        self.last_action_delay_ms = self._effective_action_delay_ms()
+        self.last_obs_delay_ms = self._effective_obs_delay_ms()
         self._last_acc_world = np.zeros(3, dtype=np.float64)
         self.contact_count = 0
         self.contact_impulse_n_s = 0.0
@@ -467,7 +491,24 @@ class PhysicsEngine:
         self.sensors.reset(seed=seed)
         self._update_lidar()
         self._update_sensors(render_vision=False)
+        use_noisy = self._use_noisy_obs()
+        self._latest_obs = self._build_obs_now(use_noisy=use_noisy)
+        self._delayed_obs = self._latest_obs.copy()
         return self.get_obs()
+
+    def _effective_action_delay_ms(self) -> float:
+        if self._action_delay_ms_override is not None:
+            return max(0.0, float(self._action_delay_ms_override))
+        return max(0.0, float(getattr(self.env.physics, "action_delay_ms", 0.0)))
+
+    def _effective_obs_delay_ms(self) -> float:
+        if self._obs_delay_ms_override is not None:
+            return max(0.0, float(self._obs_delay_ms_override))
+        return max(0.0, float(getattr(self.env.physics, "obs_delay_ms", 0.0)))
+
+    def _use_noisy_obs(self) -> bool:
+        p = self.env.physics
+        return bool(getattr(p, "sim2real_enabled", False) or getattr(p, "use_noisy_obs", False))
 
     def current_goal(self) -> np.ndarray:
         if not self.env.waypoints:
@@ -545,6 +586,17 @@ class PhysicsEngine:
                 thrust = sign_w * float(act.thrust_coeff_kt) * (w_m * w_m)
                 drag_q = sign_w * float(act.torque_coeff_kq) * (w_m * w_m)
 
+                # Air-density thrust & torque scaling (exact 1.0 at sea-level rho == RHO_STD)
+                if act.type == "rotor" and bool(getattr(p, "air_density_thrust_scaling", True)):
+                    rho_scale = max(0.05, rho / RHO_STD)
+                    thrust *= rho_scale
+                    drag_q *= rho_scale
+
+                # Coaxial interference efficiency (e.g., 0.84 on lower stacked rotors)
+                if act.type == "rotor":
+                    coax_eff = float(np.clip(getattr(act, "coaxial_efficiency", 1.0), 0.3, 1.2))
+                    thrust *= coax_eff
+
                 # Ground effect (Cheeseman-Bennett) for downward-blowing rotors near terrain
                 if act.type == "rotor" and p.ground_effect_enabled and axis[2] > 0.4 and agl < 4.0 * max(0.1, act.prop_diameter_m):
                     rad = max(0.05, 0.5 * act.prop_diameter_m)
@@ -570,8 +622,8 @@ class PhysicsEngine:
                 f_b = thrust * axis
                 F_world += R @ f_b
                 if act.type == "rotor":
-                    # Rotor induced / blade-flapping translational drag
-                    k_flapping = 0.015
+                    # Rotor advance-ratio / blade-flapping translational drag & pitch-up/roll moment
+                    k_flapping = float(np.clip(getattr(act, "blade_flapping_coeff", 0.015), 0.0, 0.5))
                     f_inflow_b = np.array(
                         [
                             -k_flapping * abs(thrust) * float(v_air_body[0]),
@@ -583,6 +635,23 @@ class PhysicsEngine:
                     f_inflow_b = np.clip(f_inflow_b, -50.0, 50.0)
                     if np.all(np.isfinite(f_inflow_b)):
                         F_world += R @ f_inflow_b
+
+                    d_prop = max(0.05, float(act.prop_diameter_m))
+                    v_h = np.array([float(v_air_body[0]), float(v_air_body[1]), 0.0], dtype=np.float64)
+                    # ENU right-handed: cross([vx, vy, 0], [0, 0, 1]) = [vy, -vx, 0] -> nose pitch-up (-tau_y) for +vx
+                    tau_flap_b = (0.08 * k_flapping * abs(thrust) * d_prop) * np.cross(v_h, axis)
+                    tau_flap_b = np.clip(tau_flap_b, -15.0, 15.0)
+                    if np.all(np.isfinite(tau_flap_b)):
+                        tau_body += tau_flap_b
+
+                    # Rotor gyroscopic precession torque: -omega x (J_r * spin_dir * w_m * axis)
+                    if bool(getattr(p, "rotor_gyro_enabled", True)):
+                        j_r = max(0.0, float(act.rotor_inertia_kgm2))
+                        if j_r > 0.0 and float(act.spin_direction) != 0.0:
+                            h_rotor = j_r * float(act.spin_direction) * w_m * axis
+                            tau_gyro = np.clip(-np.cross(omega, h_rotor), -20.0, 20.0)
+                            if np.all(np.isfinite(tau_gyro)):
+                                tau_body += tau_gyro
                 tau_body += np.cross(r_arm, f_b) + float(act.spin_direction) * drag_q * axis
 
                 # Electrical motor power: mechanical + copper loss
@@ -615,7 +684,14 @@ class PhysicsEngine:
             elif act.type == "joint":
                 cmd_norm = float(self.actuator_outputs[i]) if i < len(self.actuator_outputs) else 0.0
                 if self.grounded:
-                    f_b = cmd_norm * min(60.0, mass * 1.4) * axis
+                    # Quadruped / humanoid torque-speed droop & terrain slope factor
+                    v_fwd_leg = float((R_T @ vel)[0])
+                    sp_leg = self.robot.structure_profile if isinstance(self.robot.structure_profile, dict) else {}
+                    v_max_leg = max(0.5, float(sp_leg.get("max_speed_mps", 3.5)))
+                    droop = max(0.25, 1.0 - abs(v_fwd_leg) / v_max_leg)
+                    n_ter = self.terrain_normal(float(pos[0]), float(pos[1]))
+                    slope_factor = max(0.4, float(n_ter[2]))
+                    f_b = cmd_norm * min(60.0, mass * 1.4) * droop * slope_factor * axis
                     F_world += R @ f_b
                     tau_body += np.cross(r_arm, f_b) * 0.15
                 elec_power_w += abs(cmd_norm) * 8.0
@@ -653,7 +729,25 @@ class PhysicsEngine:
                 # Static pitch weathervane stability
                 tau_body[1] += -0.6 * alpha * min(10.0, 0.5 * rho * speed * speed * wing_area) * 0.12
 
-        # Water buoyancy, hydrodynamic drag, and current
+                # Aerodynamic rate damping (C_lp, C_mq, C_nr) & sideslip weathervane yaw moment
+                v_air_mag = float(np.linalg.norm(v_air_body))
+                q_bar = 0.5 * rho * v_air_mag * v_air_mag
+                sp_fw = self.robot.structure_profile if isinstance(self.robot.structure_profile, dict) else {}
+                wingspan = max(0.5, float(sp_fw.get("wing_span_m", self.robot.dimensions_m[1])))
+                chord = max(0.12, wing_area / wingspan)
+                p_hat = float(omega[0]) * wingspan / (2.0 * max(1.0, v_air_mag))
+                q_hat = float(omega[1]) * chord / (2.0 * max(1.0, v_air_mag))
+                r_hat = float(omega[2]) * wingspan / (2.0 * max(1.0, v_air_mag))
+                tau_body[0] += float(np.clip(-0.45 * p_hat * q_bar * wing_area * wingspan, -25.0, 25.0))
+                tau_body[1] += float(np.clip(-12.0 * q_hat * q_bar * wing_area * chord, -25.0, 25.0))
+                tau_body[2] += float(np.clip(-0.25 * r_hat * q_bar * wing_area * wingspan, -25.0, 25.0))
+                # Incoming wind sideslip beta in ENU (positive when relative wind arrives from starboard/-Y)
+                # yields weathervane restoring torque -c_nbeta * beta * q_bar * S * b turning nose into wind.
+                beta = math.asin(float(np.clip(-v_air_body[1] / max(0.5, v_air_mag), -1.0, 1.0)))
+                c_nbeta = 0.12
+                tau_body[2] += float(np.clip(-c_nbeta * beta * q_bar * wing_area * wingspan, -25.0, 25.0))
+
+        # Water buoyancy, hydrodynamic drag, added-mass damping, and CB-CG righting moment
         over_water, water_lvl, water_flow = self.water_level_at(float(pos[0]), float(pos[1]))
         if over_water:
             h_body = max(0.1, self.robot.dimensions_m[2])
@@ -671,7 +765,30 @@ class PhysicsEngine:
                     np.abs(v_rel_w_b) * v_rel_w_b + 0.6 * v_rel_w_b
                 )
                 F_world += R @ f_hdrag_b
-                # Restoring metacentric righting torque underwater
+                # Anisotropic added-mass damping from structure_profile
+                sp_auv = self.robot.structure_profile if isinstance(self.robot.structure_profile, dict) else {}
+                am_raw = sp_auv.get("added_mass_ratio", [0.25, 0.55, 0.75])
+                if isinstance(am_raw, (list, tuple)) and len(am_raw) >= 3:
+                    am_ratio = np.clip(
+                        np.array([float(am_raw[0]), float(am_raw[1]), float(am_raw[2])], dtype=np.float64),
+                        0.0,
+                        3.0,
+                    )
+                else:
+                    am_ratio = np.array([0.25, 0.55, 0.75], dtype=np.float64)
+                f_am_b = -sub_frac * am_ratio * (
+                    0.5 * rho_w * area * np.abs(v_rel_w_b) * v_rel_w_b + 1.2 * mass * v_rel_w_b
+                )
+                F_world += R @ np.clip(f_am_b, -500.0, 500.0)
+                # Explicit (r_cb - r_com) x F_buoy hydrostatic righting moment
+                cb_raw = sp_auv.get("cb_offset_m", [0.0, 0.0, 0.03])
+                if isinstance(cb_raw, (list, tuple)) and len(cb_raw) >= 3:
+                    r_cb = np.array([float(cb_raw[0]), float(cb_raw[1]), float(cb_raw[2])], dtype=np.float64)
+                else:
+                    r_cb = np.array([0.0, 0.0, 0.03], dtype=np.float64)
+                F_buoy_body = R_T @ np.array([0.0, 0.0, buoy_n], dtype=np.float64)
+                tau_body += np.clip(np.cross(r_cb - com, F_buoy_body), -50.0, 50.0)
+                # Restoring metacentric righting torque & rotational drag underwater
                 roll, pitch, _ = _quat_to_euler(quat)
                 tau_body[0] += -1.8 * sub_frac * mass * roll - 0.6 * sub_frac * omega[0]
                 tau_body[1] += -1.8 * sub_frac * mass * pitch - 0.6 * sub_frac * omega[1]
@@ -683,11 +800,31 @@ class PhysicsEngine:
             tau_body[0] += (-22.0 * roll - 6.0 * omega[0]) * self.mass_scale()
             tau_body[1] += (-22.0 * pitch - 6.0 * omega[1]) * self.mass_scale()
 
-        # Grounded rover upright stabilization
+        # Grounded rover upright stabilization, lateral tire cornering grip, & Ackermann yaw coupling
         if self.robot.category == "ugv_rover" and self.grounded:
             roll, pitch, _ = _quat_to_euler(quat)
             tau_body[0] += (-28.0 * roll - 8.0 * omega[0]) * self.mass_scale()
             tau_body[1] += (-20.0 * pitch - 6.0 * omega[1]) * self.mass_scale()
+            v_rover_b = R_T @ vel
+            v_fwd_r = float(v_rover_b[0])
+            v_lat_r = float(v_rover_b[1])
+            mu_s = max(0.1, float(p.ground_friction_static))
+            c_alpha = 6.0 * mass
+            if abs(v_lat_r) > 1e-4:
+                f_lat = -min(mu_s * mass * p.gravity_mps2, c_alpha * abs(v_lat_r)) * math.copysign(1.0, v_lat_r)
+                F_world += R @ np.array([0.0, f_lat, 0.0], dtype=np.float64)
+            steer_cmds = [
+                float(self.actuator_outputs[i])
+                for i, act_r in enumerate(self.robot.actuators)
+                if act_r.type == "steering" and i < len(self.actuator_outputs)
+            ]
+            if steer_cmds:
+                sp_rv = self.robot.structure_profile if isinstance(self.robot.structure_profile, dict) else {}
+                max_steer_rad = float(np.clip(sp_rv.get("max_steer_rad", 0.45), 0.1, 0.9))
+                delta = float(np.clip(np.mean(steer_cmds), -1.0, 1.0)) * max_steer_rad
+                L_wb = max(0.15, float(self.robot.wheelbase_m))
+                r_des = (v_fwd_r * math.tan(delta)) / L_wb
+                tau_body[2] += float(self._I[2, 2]) * 8.0 * (r_des - float(omega[2]))
 
         # Battery voltage sag & SoC clamp
         if self.battery_soc <= 0.01 and self.robot.category not in ("ugv_rover", "auv_underwater"):
@@ -721,7 +858,15 @@ class PhysicsEngine:
                 raw_w = float(motor_cmds[i]) * omega_max
                 cap_w = omega_max * sag_ratio
                 target_w = math.copysign(min(abs(raw_w), cap_w), raw_w)
-            tau_m = max(MIN_MOTOR_TAU_S, float(act.motor_time_constant_s))
+            tau_up = max(MIN_MOTOR_TAU_S, float(act.motor_time_constant_s))
+            if bool(getattr(self.env.physics, "asymmetric_motor_lag", True)) and abs(target_w) < abs(self.motor_omegas[i]):
+                tau_down_raw = getattr(act, "motor_tau_down_s", None)
+                tau_m = max(
+                    MIN_MOTOR_TAU_S,
+                    float(tau_down_raw) if (tau_down_raw is not None and float(tau_down_raw) > 0.0) else (1.45 * tau_up),
+                )
+            else:
+                tau_m = tau_up
             alpha = 1.0 - math.exp(-dt / tau_m)
             self.motor_omegas[i] += alpha * (target_w - self.motor_omegas[i])
 
@@ -1338,6 +1483,7 @@ class PhysicsEngine:
     ) -> Dict[str, Any]:
         th = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
         agl = max(0.0, float(self.pos[2]) - th)
+        motor_rpms = self.motor_omegas * (60.0 / (2.0 * math.pi))
         return self.sensors.measure(
             pos=self.pos,
             vel=self.vel,
@@ -1351,6 +1497,9 @@ class PhysicsEngine:
             gravity_mps2=float(self.env.physics.gravity_mps2),
             render_vision=render_vision,
             camera_frame=camera_frame,
+            motor_rpms=motor_rpms,
+            noise_scale=self._sensor_noise_scale,
+            latency_ms=self._effective_obs_delay_ms(),
         )
 
     def get_sensor_dict(self) -> Dict[str, Any]:
@@ -1414,7 +1563,26 @@ class PhysicsEngine:
             act_vec = act_vec[: self.action_dim]
         act_vec = np.clip(act_vec, -1.0, 1.0)
         self.last_jerk = float(np.mean(np.abs(act_vec - self.prev_action)))
+        self.last_action_accel = float(np.mean(np.abs(act_vec - 2.0 * self.prev_action + self.prev_prev_action)))
+        self.prev_prev_action = self.prev_action.copy()
         self.prev_action = act_vec.copy()
+
+        # Action transport latency ring buffer (exact 0-delay bypass when disabled)
+        act_delay_ms = self._effective_action_delay_ms()
+        self.last_action_delay_ms = act_delay_ms
+        use_act_delay = bool(getattr(self.env.physics, "sim2real_enabled", False) or act_delay_ms > 0.0)
+        act_delay_steps = int(round(act_delay_ms / max(1e-3, step_dt * 1000.0))) if use_act_delay else 0
+        if act_delay_steps > 0:
+            while len(self._action_queue) < act_delay_steps:
+                self._action_queue.append(np.zeros(self.action_dim, dtype=np.float64))
+            self._action_queue.append(act_vec.copy())
+            while len(self._action_queue) > act_delay_steps + 1:
+                self._action_queue.popleft()
+            applied_act = self._action_queue.popleft()
+        else:
+            if self._action_queue:
+                self._action_queue.clear()
+            applied_act = act_vec
 
         # Wind + Dryden turbulence + boundary-layer wind shear near terrain surface
         base_wind = np.array(self.env.physics.wind_mps[:3], dtype=np.float64)
@@ -1444,7 +1612,7 @@ class PhysicsEngine:
         prev_vel_step = self.vel.copy()
         total_power = 0.0
         for _ in range(substeps):
-            cmds = self.mixer.mix(act_vec, self.quat, self.omega, sub_dt)
+            cmds = self.mixer.mix(applied_act, self.quat, self.omega, sub_dt)
             for idx in self.failed_motors:
                 if 0 <= idx < len(cmds):
                     cmds[idx] = 0.0
@@ -1539,32 +1707,81 @@ class PhysicsEngine:
         self._update_lidar()
         self._update_sensors(render_vision=render_vision)
 
+        # Observation transport latency ring buffer (noisy obs when sim2real/use_noisy_obs enabled)
+        obs_delay_ms = self._effective_obs_delay_ms()
+        self.last_obs_delay_ms = obs_delay_ms
+        use_obs_delay = bool(getattr(self.env.physics, "sim2real_enabled", False) or obs_delay_ms > 0.0)
+        obs_delay_steps = int(round(obs_delay_ms / max(1e-3, step_dt * 1000.0))) if use_obs_delay else 0
+        self._latest_obs = self._build_obs_now(use_noisy=self._use_noisy_obs())
+        if obs_delay_steps > 0:
+            while len(self._obs_queue) < obs_delay_steps:
+                self._obs_queue.append(self._delayed_obs.copy())
+            self._obs_queue.append(self._latest_obs.copy())
+            while len(self._obs_queue) > obs_delay_steps + 1:
+                self._obs_queue.popleft()
+            self._delayed_obs = self._obs_queue.popleft()
+        else:
+            if self._obs_queue:
+                self._obs_queue.clear()
+            self._delayed_obs = self._latest_obs.copy()
+
         obs = self.get_obs()
         state_dict = self.get_state_dict()
         return obs, state_dict
 
-    def get_obs(self) -> np.ndarray:
+    def _build_obs_now(self, use_noisy: bool = False) -> np.ndarray:
         goal = self.current_goal()
-        rel_goal = (goal - self.pos) / 25.0
-        if self.gps_jammed:
-            rel_goal = rel_goal + self._rng.normal(0.0, 0.25, size=3)
         roll, pitch, yaw = _quat_to_euler(self.quat)
-        th = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
-        agl = (float(self.pos[2]) - th) / 20.0
-        lidar_norm = self.lidar_ranges / max(1.0, self._lidar_max_range())
+        if use_noisy:
+            s = self.sensors.to_dict()
+            pos_obs = np.array(s.get("gps_pos_m", self.pos), dtype=np.float64)
+            rel_goal = (goal - pos_obs) / 25.0
+            n_scale = max(0.0, float(self._sensor_noise_scale))
+            vel_obs = self.vel + self._rng.normal(0.0, 0.04 * n_scale, size=3)
+            att_noise = self._rng.normal(0.0, 0.008 * n_scale, size=3)
+            roll_obs, pitch_obs, yaw_obs = roll + float(att_noise[0]), pitch + float(att_noise[1]), yaw + float(att_noise[2])
+            omega_obs = np.array(s.get("gyro_rads", self.omega), dtype=np.float64)
+            baro_alt = float(s.get("baro_alt_m", self.pos[2]))
+            th = self.terrain_height(float(pos_obs[0]), float(pos_obs[1]))
+            agl = (baro_alt - th) / 20.0
+            raw_lidar = s.get("lidar_ranges_m")
+            if isinstance(raw_lidar, list) and len(raw_lidar) == len(self.lidar_ranges):
+                lidar_arr = np.array(raw_lidar, dtype=np.float64)
+            else:
+                lidar_arr = self.lidar_ranges
+            lidar_norm = lidar_arr / max(1.0, self._lidar_max_range())
+        else:
+            rel_goal = (goal - self.pos) / 25.0
+            if self.gps_jammed:
+                rel_goal = rel_goal + self._rng.normal(0.0, 0.25, size=3)
+            vel_obs = self.vel
+            roll_obs, pitch_obs, yaw_obs = roll, pitch, yaw
+            omega_obs = self.omega
+            th = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
+            agl = (float(self.pos[2]) - th) / 20.0
+            lidar_norm = self.lidar_ranges / max(1.0, self._lidar_max_range())
 
+        wind_obs = np.zeros(3, dtype=np.float64) if self._hide_wind_in_obs else (self.current_wind / 15.0)
         obs = np.concatenate(
             [
                 np.clip(rel_goal, -4.0, 4.0),
-                np.clip(self.vel / 15.0, -4.0, 4.0),
-                np.array([roll / math.pi, pitch / math.pi, yaw / math.pi]),
-                np.clip(self.omega / 6.0, -4.0, 4.0),
-                np.clip(self.current_wind / 15.0, -4.0, 4.0),
+                np.clip(vel_obs / 15.0, -4.0, 4.0),
+                np.array([roll_obs / math.pi, pitch_obs / math.pi, yaw_obs / math.pi]),
+                np.clip(omega_obs / 6.0, -4.0, 4.0),
+                np.clip(wind_obs, -4.0, 4.0),
                 np.array([self.battery_soc, float(np.clip(agl, -1.0, 4.0)), 1.0 if self.in_water else 0.0]),
                 np.clip(lidar_norm, 0.0, 1.0),
             ]
         ).astype(np.float32)
         return np.nan_to_num(obs, nan=0.0, posinf=1.0, neginf=-1.0)
+
+    def get_obs(self) -> np.ndarray:
+        if self._use_noisy_obs() or self._effective_obs_delay_ms() > 0.0:
+            out = self._delayed_obs.copy()
+            if self._hide_wind_in_obs and out.shape[0] >= 15:
+                out[12:15] = 0.0
+            return out
+        return self._build_obs_now(use_noisy=False)
 
     def get_state_dict(self) -> Dict[str, Any]:
         goal = self.current_goal()
@@ -1602,6 +1819,7 @@ class PhysicsEngine:
             "contact_impulse_n_s": round(float(self.contact_impulse_n_s), 4),
             "min_incident_dist_m": round(self.min_incident_dist, 3),
             "jerk": round(self.last_jerk, 4),
+            "action_accel": round(self.last_action_accel, 4),
             "events": list(self._last_events),
         }
 
@@ -1638,6 +1856,7 @@ class PhysicsEngine:
             policy_loss=round(float(policy_loss), 6),
             value_loss=round(float(value_loss), 6),
             bc_loss=round(float(bc_loss), 6),
+            sim2real_latency_ms=round(float(self.last_action_delay_ms + self.last_obs_delay_ms), 3),
             state=snapshot,
             active_incidents=[i.to_dict() for i in self.incidents.active],
             events=list(self._last_events),

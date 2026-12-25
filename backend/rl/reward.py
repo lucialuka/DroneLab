@@ -182,6 +182,7 @@ def compute_reward(
     tilt_rad = _quat_tilt_rad(state_dict.get("quaternion", [1.0, 0.0, 0.0, 0.0]))
     power_w = float(state_dict.get("power_w", 0.0))
     jerk = float(state_dict.get("jerk", 0.0))
+    action_accel = float(state_dict.get("action_accel", 0.0))
     crashed = 1.0 if state_dict.get("crashed", False) else 0.0
     in_water = 1.0 if state_dict.get("in_water", False) else 0.0
     incident_dist = float(state_dict.get("min_incident_dist_m", 999.0))
@@ -260,8 +261,8 @@ def compute_reward(
 
     # Energy efficiency (scaled down so typical 100-500W doesn't swamp reward)
     r_energy = -reward_cfg.energy_weight * (power_w / 250.0)
-    # Control smoothness
-    r_jerk = -reward_cfg.jerk_weight * jerk
+    # Control smoothness (1st-order jerk + optional 2nd-order action acceleration)
+    r_jerk = -reward_cfg.jerk_weight * (jerk + 0.25 * action_accel)
 
     # Terminal/safety penalties
     r_crash = reward_cfg.crash_penalty if crashed > 0.5 else 0.0

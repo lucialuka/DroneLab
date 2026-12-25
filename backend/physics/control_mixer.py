@@ -187,6 +187,31 @@ def compute_derived_metrics(robot: RobotSpec) -> DerivedMetrics:
     )
 
 
+def _parse_profile_vec3(raw: object, default: Tuple[float, float, float], min_val: float = 0.0) -> np.ndarray:
+    """Parse scalar or 2/3-element control_profile gain entries safely."""
+    if raw is None:
+        return np.array(default, dtype=np.float64)
+    if isinstance(raw, (list, tuple, np.ndarray)):
+        vals = [float(x) for x in raw]
+        if len(vals) >= 3:
+            arr = np.array(vals[:3], dtype=np.float64)
+        elif len(vals) == 2:
+            arr = np.array([vals[0], vals[0], vals[1]], dtype=np.float64)
+        elif len(vals) == 1:
+            arr = np.array([vals[0], vals[0], vals[0]], dtype=np.float64)
+        else:
+            return np.array(default, dtype=np.float64)
+    else:
+        try:
+            scalar = float(raw)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return np.array(default, dtype=np.float64)
+        arr = np.array([scalar, scalar, scalar], dtype=np.float64)
+    if not np.all(np.isfinite(arr)):
+        return np.array(default, dtype=np.float64)
+    return np.maximum(arr, min_val)
+
+
 class ControlMixer:
     """Maps high-level actions or manual controls into per-actuator normalized commands."""
 
@@ -199,10 +224,30 @@ class ControlMixer:
             if self.n_actuators > 0
             else np.zeros((0, 6), dtype=np.float64)
         )
-        # Inner-loop PID state for CTBR mode
+        # Platform-specific control engineering profile with safe defaults
+        cp = robot.control_profile if isinstance(robot.control_profile, dict) else {}
+        self.rate_kp = _parse_profile_vec3(cp.get("rate_kp"), (10.0, 10.0, 6.0), min_val=0.1)
+        self.rate_ki = _parse_profile_vec3(cp.get("rate_ki"), (1.2, 1.2, 0.6), min_val=0.0)
+        self.rate_kd = _parse_profile_vec3(cp.get("rate_kd"), (0.35, 0.35, 0.15), min_val=0.0)
+        self.max_rate_rads = _parse_profile_vec3(cp.get("max_rate_rads"), (3.5, 3.5, 2.5), min_val=0.3)
+        try:
+            raw_tilt = float(cp.get("max_tilt_rad", 0.55))
+        except (TypeError, ValueError):
+            raw_tilt = 0.55
+        self.max_tilt_rad = float(np.clip(raw_tilt if math.isfinite(raw_tilt) else 0.55, 0.15, 1.2))
+        try:
+            raw_lpf = float(cp.get("d_lpf_hz", 1.0 / (2.0 * math.pi * 0.012)))
+        except (TypeError, ValueError):
+            raw_lpf = 1.0 / (2.0 * math.pi * 0.012)
+        self.d_lpf_hz = float(np.clip(raw_lpf if math.isfinite(raw_lpf) else 13.26, 1.0, 200.0))
+        self._d_lpf_tau_s = 1.0 / (2.0 * math.pi * self.d_lpf_hz)
+        self.airmode_desat = bool(cp.get("airmode_desat", True))
+
+        # Inner-loop PID state for CTBR/attitude mode
         self._rate_integral = np.zeros(3, dtype=np.float64)
         self._prev_rate_err = np.zeros(3, dtype=np.float64)
         self._d_err_filt = np.zeros(3, dtype=np.float64)
+        self._saturated_axes = np.zeros(3, dtype=bool)
 
         # Precompute weighted pseudoinverse for multirotors (prioritize Fz, Tx, Ty, Tz)
         if self.n_actuators > 0:
@@ -228,6 +273,7 @@ class ControlMixer:
         self._rate_integral[:] = 0.0
         self._prev_rate_err[:] = 0.0
         self._d_err_filt[:] = 0.0
+        self._saturated_axes[:] = False
 
     def action_dim(self) -> int:
         if self.robot.control_mode == "direct_motor":
@@ -267,33 +313,75 @@ class ControlMixer:
     ) -> np.ndarray:
         I_diag = np.maximum(np.diag(np.array(self.robot.inertia_matrix, dtype=np.float64)), 1e-4)
         err = desired_rates - omega
-        self._rate_integral = np.clip(self._rate_integral + err * dt, -1.5, 1.5)
+        # Anti-windup: freeze integrator accumulation on saturated axes (still allow unwinding)
+        for ax in range(3):
+            if (not bool(self._saturated_axes[ax])) or (float(err[ax]) * float(self._rate_integral[ax]) < 0.0):
+                self._rate_integral[ax] = float(
+                    np.clip(self._rate_integral[ax] + err[ax] * dt, -1.5, 1.5)
+                )
         raw_d_err = (err - self._prev_rate_err) / max(dt, 1e-4)
         self._prev_rate_err = err.copy()
-        alpha_d = dt / (0.012 + max(dt, 1e-6))
+        alpha_d = dt / (self._d_lpf_tau_s + max(dt, 1e-6))
         self._d_err_filt = self._d_err_filt + alpha_d * (raw_d_err - self._d_err_filt)
 
-        kp = np.array([10.0, 10.0, 6.0])
-        ki = np.array([1.2, 1.2, 0.6])
-        kd = np.array([0.35, 0.35, 0.15])
-        tau_des = I_diag * (kp * err + ki * self._rate_integral + kd * self._d_err_filt)
+        tau_des = I_diag * (
+            self.rate_kp * err
+            + self.rate_ki * self._rate_integral
+            + self.rate_kd * self._d_err_filt
+        )
         return tau_des
 
     def _allocate_wrench_to_cmds(self, wrench: np.ndarray) -> np.ndarray:
         if self.n_actuators == 0:
+            self._saturated_axes[:] = False
             return np.zeros(0, dtype=np.float64)
-        u_lin = self._B_att_pinv @ wrench
+        u_lin = (self._B_att_pinv @ wrench).astype(np.float64, copy=True)
+        u_lin_pre_clip = u_lin.copy()
+        self._saturated_axes[:] = False
+
+        # PX4-style airmode desaturation for unipolar lifting rotors before clipping differential moments
+        if self.airmode_desat:
+            lift_idx = [
+                i
+                for i, act in enumerate(self.robot.actuators)
+                if act.type == "rotor" and act.min_cmd >= 0.0 and act.axis[2] > 0.5
+            ]
+            if len(lift_idx) >= 2:
+                u_sub = u_lin[lift_idx]
+                u_min = float(np.min(u_sub))
+                u_max = float(np.max(u_sub))
+                if u_max > 1.0 or u_min < 0.0:
+                    span = u_max - u_min
+                    if span <= 1.0:
+                        shift = (1.0 - u_max) if u_max > 1.0 else -u_min
+                    else:
+                        # Shift midpoint into [0, 1] center so clipping preserves symmetric roll/pitch authority
+                        shift = 0.5 - 0.5 * (u_min + u_max)
+                    u_lin[lift_idx] = u_sub + shift
+                    u_lin_pre_clip = u_lin.copy()
+
         cmds = np.zeros(self.n_actuators, dtype=np.float64)
+        u_clipped = u_lin.copy()
         for i, act in enumerate(self.robot.actuators):
             if act.type in ("rotor", "thruster"):
                 if act.min_cmd < 0.0:
                     val = float(np.clip(u_lin[i], -1.0, 1.0))
+                    u_clipped[i] = val
                     cmds[i] = math.copysign(math.sqrt(abs(val)), val)
                 else:
                     val = float(np.clip(u_lin[i], 0.0, 1.0))
+                    u_clipped[i] = val
                     cmds[i] = math.sqrt(val)
             else:
-                cmds[i] = float(np.clip(u_lin[i], act.min_cmd, act.max_cmd))
+                val = float(np.clip(u_lin[i], act.min_cmd, act.max_cmd))
+                u_clipped[i] = val
+                cmds[i] = val
+
+        clip_err = u_clipped - u_lin_pre_clip
+        if np.any(np.abs(clip_err) > 1e-5):
+            for ax in range(3):
+                if abs(float(np.dot(self.B[3 + ax, :], clip_err))) > 1e-5:
+                    self._saturated_axes[ax] = True
         return self._clamp_actuator_cmds(cmds)
 
     def mix(
@@ -344,7 +432,10 @@ class ControlMixer:
             tilt_comp = max(0.55, math.cos(roll) * math.cos(pitch))
             base_thrust = weight_n / tilt_comp
             thrust_cmd = float(np.clip(base_thrust + a4[0] * (max_z - weight_n * 0.5) * 0.7, 0.0, max_z))
-            desired_rates = np.array([a4[1] * 3.5, a4[2] * 3.5, a4[3] * 2.5], dtype=np.float64)
+            desired_rates = np.array(
+                [a4[1] * self.max_rate_rads[0], a4[2] * self.max_rate_rads[1], a4[3] * self.max_rate_rads[2]],
+                dtype=np.float64,
+            )
             tau_des = self._body_rate_pid(desired_rates, omega, dt)
             wrench = np.array([0.0, 0.0, thrust_cmd, tau_des[0], tau_des[1], tau_des[2]], dtype=np.float64)
             return self._allocate_wrench_to_cmds(wrench)
@@ -355,17 +446,19 @@ class ControlMixer:
             weight_n = total_mass * G0
             max_z = max(weight_n * 1.2, float(np.sum(np.maximum(0.0, self.B[2, :]))))
             roll, pitch, _ = _quat_to_euler(quat)
-            des_roll = float(np.clip(a4[1], -1.0, 1.0)) * 0.55
-            des_pitch = float(np.clip(a4[2], -1.0, 1.0)) * 0.55
+            des_roll = float(np.clip(a4[1], -1.0, 1.0)) * self.max_tilt_rad
+            des_pitch = float(np.clip(a4[2], -1.0, 1.0)) * self.max_tilt_rad
+            yaw_scale = min(float(self.max_rate_rads[2]), 2.5) if "max_rate_rads" not in (self.robot.control_profile or {}) else float(self.max_rate_rads[2])
             des_rates = np.array(
                 [
                     4.2 * _wrap_angle(des_roll - roll),
                     4.2 * _wrap_angle(des_pitch - pitch),
-                    float(np.clip(a4[3], -1.0, 1.0)) * 2.2,
+                    float(np.clip(a4[3], -1.0, 1.0)) * min(yaw_scale, 2.2 if "max_rate_rads" not in (self.robot.control_profile or {}) else yaw_scale),
                 ],
                 dtype=np.float64,
             )
-            des_rates = np.clip(des_rates, -4.0, 4.0)
+            rate_lim = np.maximum(self.max_rate_rads, 4.0) if "max_rate_rads" not in (self.robot.control_profile or {}) else self.max_rate_rads
+            des_rates = np.clip(des_rates, -rate_lim, rate_lim)
             tilt_comp = max(0.55, math.cos(roll) * math.cos(pitch))
             thrust_cmd = float(np.clip((weight_n / tilt_comp) + a4[0] * weight_n * 0.65, 0.0, max_z))
             tau_des = self._body_rate_pid(des_rates, omega, dt)

@@ -139,6 +139,56 @@ class DomainRandomizer:
     def __init__(self, default_config: DomainRandomizationConfig | None = None) -> None:
         self.default_config = default_config or DomainRandomizationConfig()
 
+    @staticmethod
+    def sim2real_preset(level: str = "standard") -> DomainRandomizationConfig:
+        """Return a ready-to-use Sim2Real domain randomization preset."""
+        key = str(level or "standard").strip().lower()
+        if key == "standard":
+            return DomainRandomizationConfig(
+                enabled=True,
+                seed=42,
+                wind_range_mps=[-4.5, 4.5],
+                turbulence_range=[0.08, 0.45],
+                mass_scale_range=[0.85, 1.15],
+                battery_sag_scale_range=[0.85, 1.40],
+                initial_soc_range=[0.60, 1.0],
+                spawn_jitter_m=1.5,
+                obstacle_jitter_m=0.5,
+                extra_obstacles=0,
+                com_offset_jitter_m=0.015,
+                inertia_scale_range=[0.85, 1.18],
+                motor_kt_scale_range=[0.90, 1.10],
+                motor_tau_scale_range=[0.80, 1.35],
+                drag_scale_range=[0.75, 1.30],
+                action_delay_ms_range=[5.0, 35.0],
+                sensor_noise_scale_range=[0.80, 2.00],
+                friction_scale_range=[0.70, 1.30],
+                hide_wind_in_obs=True,
+            )
+        if key == "aggressive":
+            return DomainRandomizationConfig(
+                enabled=True,
+                seed=42,
+                wind_range_mps=[-8.0, 8.0],
+                turbulence_range=[0.15, 0.80],
+                mass_scale_range=[0.75, 1.30],
+                battery_sag_scale_range=[0.80, 1.80],
+                initial_soc_range=[0.40, 1.0],
+                spawn_jitter_m=2.5,
+                obstacle_jitter_m=1.2,
+                extra_obstacles=2,
+                com_offset_jitter_m=0.03,
+                inertia_scale_range=[0.72, 1.35],
+                motor_kt_scale_range=[0.82, 1.18],
+                motor_tau_scale_range=[0.65, 1.80],
+                drag_scale_range=[0.55, 1.65],
+                action_delay_ms_range=[10.0, 70.0],
+                sensor_noise_scale_range=[1.0, 3.5],
+                friction_scale_range=[0.50, 1.50],
+                hide_wind_in_obs=True,
+            )
+        raise ValueError(f"Unknown sim2real preset level: {level!r} (expected 'standard' or 'aggressive')")
+
     def randomize_instance(
         self,
         base_robot: RobotSpec,
@@ -169,6 +219,15 @@ class DomainRandomizer:
                 "spawn_position": [round(float(x), 4) for x in env.spawn_position[:3]],
                 "obstacle_jitter_m": 0.0,
                 "extra_obstacles_added": 0,
+                "com_offset_m": [round(float(x), 5) for x in robot.com_offset_m[:3]],
+                "inertia_scale": 1.0,
+                "motor_kt_scale": 1.0,
+                "motor_tau_scale": 1.0,
+                "drag_scale": 1.0,
+                "action_delay_ms": round(float(env.physics.action_delay_ms), 3),
+                "sensor_noise_scale": 1.0,
+                "friction_scale": 1.0,
+                "hide_wind_in_obs": bool(active_cfg.hide_wind_in_obs),
             }
             return robot, env, params
 
@@ -191,17 +250,89 @@ class DomainRandomizer:
         turb = float(rng.uniform(t_lo, t_hi))
         env.physics.turbulence_intensity = round(turb, 4)
 
-        # 2. Mass, payload, and scaled inertia
+        # 2. Mass, payload, CoM offset jitter, and scaled inertia
         m_lo, m_hi = _norm_range(active_cfg.mass_scale_range, 0.85, 1.15)
         m_lo = max(0.25, m_lo)
         m_hi = max(m_lo, m_hi)
         mass_scale = float(rng.uniform(m_lo, m_hi))
         robot.mass_kg = round(max(0.05, float(base_robot.mass_kg) * mass_scale), 5)
         robot.payload_kg = round(max(0.0, float(base_robot.payload_kg) * mass_scale), 5)
+
+        i_lo, i_hi = _norm_range(active_cfg.inertia_scale_range, 1.0, 1.0)
+        i_lo = max(0.25, i_lo)
+        i_hi = max(i_lo, i_hi)
+        inertia_scale = float(rng.uniform(i_lo, i_hi))
+        total_i_scale = mass_scale * inertia_scale
         robot.inertia_matrix = [
-            [round(float(v) * mass_scale, 7) for v in row]
+            [round(float(v) * total_i_scale, 7) for v in row]
             for row in base_robot.inertia_matrix
         ]
+
+        com_jitter = max(0.0, float(active_cfg.com_offset_jitter_m))
+        base_com = [float(x) for x in base_robot.com_offset_m[:3]]
+        while len(base_com) < 3:
+            base_com.append(0.0)
+        if com_jitter > 0.0:
+            com_delta = [
+                float(rng.uniform(-com_jitter, com_jitter)),
+                float(rng.uniform(-com_jitter, com_jitter)),
+                float(rng.uniform(-0.5 * com_jitter, 0.5 * com_jitter)),
+            ]
+        else:
+            com_delta = [0.0, 0.0, 0.0]
+        robot.com_offset_m = [round(base_com[idx] + com_delta[idx], 5) for idx in range(3)]
+
+        # 2b. Actuator thrust/torque (Kt/Kq) and motor lag (tau) scaling
+        kt_lo, kt_hi = _norm_range(active_cfg.motor_kt_scale_range, 1.0, 1.0)
+        kt_lo = max(0.25, kt_lo)
+        kt_hi = max(kt_lo, kt_hi)
+        motor_kt_scale = float(rng.uniform(kt_lo, kt_hi))
+
+        tau_lo, tau_hi = _norm_range(active_cfg.motor_tau_scale_range, 1.0, 1.0)
+        tau_lo = max(0.25, tau_lo)
+        tau_hi = max(tau_lo, tau_hi)
+        motor_tau_scale = float(rng.uniform(tau_lo, tau_hi))
+
+        for act in robot.actuators:
+            act.thrust_coeff_kt = round(float(act.thrust_coeff_kt) * motor_kt_scale, 9)
+            act.torque_coeff_kq = round(float(act.torque_coeff_kq) * motor_kt_scale, 10)
+            act.motor_time_constant_s = round(max(0.005, float(act.motor_time_constant_s) * motor_tau_scale), 5)
+            if act.motor_tau_down_s is not None:
+                act.motor_tau_down_s = round(max(0.005, float(act.motor_tau_down_s) * motor_tau_scale), 5)
+
+        # 2c. Aerodynamic drag scaling
+        dr_lo, dr_hi = _norm_range(active_cfg.drag_scale_range, 1.0, 1.0)
+        dr_lo = max(0.1, dr_lo)
+        dr_hi = max(dr_lo, dr_hi)
+        drag_scale = float(rng.uniform(dr_lo, dr_hi))
+        robot.drag_coeffs = [round(float(c) * drag_scale, 5) for c in base_robot.drag_coeffs[:3]]
+
+        # 2d. Action transport latency, sensor noise scaling, and ground friction scaling
+        ad_lo, ad_hi = _norm_range(active_cfg.action_delay_ms_range, 0.0, 0.0)
+        ad_lo = max(0.0, ad_lo)
+        ad_hi = max(ad_lo, ad_hi)
+        action_delay_ms = float(rng.uniform(ad_lo, ad_hi))
+        env.physics.action_delay_ms = round(action_delay_ms, 3)
+
+        sn_lo, sn_hi = _norm_range(active_cfg.sensor_noise_scale_range, 1.0, 1.0)
+        sn_lo = max(0.0, sn_lo)
+        sn_hi = max(sn_lo, sn_hi)
+        sensor_noise_scale = float(rng.uniform(sn_lo, sn_hi))
+        robot.sensors.imu_gyro_noise = round(float(base_robot.sensors.imu_gyro_noise) * sensor_noise_scale, 6)
+        robot.sensors.imu_accel_noise = round(float(base_robot.sensors.imu_accel_noise) * sensor_noise_scale, 6)
+        robot.sensors.gps_noise_m = round(float(base_robot.sensors.gps_noise_m) * sensor_noise_scale, 5)
+        robot.sensors.baro_noise_m = round(float(base_robot.sensors.baro_noise_m) * sensor_noise_scale, 5)
+
+        fr_lo, fr_hi = _norm_range(active_cfg.friction_scale_range, 1.0, 1.0)
+        fr_lo = max(0.1, fr_lo)
+        fr_hi = max(fr_lo, fr_hi)
+        friction_scale = float(rng.uniform(fr_lo, fr_hi))
+        env.physics.ground_friction_static = round(max(0.05, float(base_env.physics.ground_friction_static) * friction_scale), 4)
+        env.physics.ground_friction_dynamic = round(max(0.05, float(base_env.physics.ground_friction_dynamic) * friction_scale), 4)
+        robot.ground_friction = round(max(0.05, float(base_robot.ground_friction) * friction_scale), 4)
+
+        hide_wind_in_obs = bool(active_cfg.hide_wind_in_obs)
+
         robot.derived_metrics = compute_derived_metrics(robot)
 
         # 3. Battery internal resistance & initial SoC
@@ -359,6 +490,15 @@ class DomainRandomizer:
             "obstacle_jitter_m": round(obs_jitter, 4),
             "extra_obstacles_added": added_count,
             "total_buildings": len(env.buildings),
+            "com_offset_m": list(robot.com_offset_m[:3]),
+            "inertia_scale": round(inertia_scale, 4),
+            "motor_kt_scale": round(motor_kt_scale, 4),
+            "motor_tau_scale": round(motor_tau_scale, 4),
+            "drag_scale": round(drag_scale, 4),
+            "action_delay_ms": round(action_delay_ms, 3),
+            "sensor_noise_scale": round(sensor_noise_scale, 4),
+            "friction_scale": round(friction_scale, 4),
+            "hide_wind_in_obs": hide_wind_in_obs,
         }
         return robot, env, params
 
