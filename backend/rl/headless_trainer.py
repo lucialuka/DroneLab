@@ -23,6 +23,7 @@ from backend.control.dynamic_controller import (
 )
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
+from backend.rl.external_data import ExternalDatasetManager, UserSchemaCoTrainer
 from backend.rl.policies import (
     BaseActorCritic,
     EdgeGRUPolicy,
@@ -296,6 +297,7 @@ class HeadlessRLTrainer:
         config: Optional[RLConfig] = None,
         models_dir: Optional[Path] = None,
         bc_dataset: Optional[Sequence[Tuple[np.ndarray, np.ndarray]]] = None,
+        user_data_manager: Optional[ExternalDatasetManager] = None,
     ) -> None:
         self.robot = robot.model_copy(deep=True)
         self.env = env.model_copy(deep=True)
@@ -307,6 +309,8 @@ class HeadlessRLTrainer:
             if bc_dataset
             else []
         )
+        self.user_data_manager: Optional[ExternalDatasetManager] = user_data_manager
+        self.user_cotrainer = UserSchemaCoTrainer()
 
         # For compact edge MLP/GRU/CNN models under 'auto', CPU avoids per-step MPS launch overhead
         req_dev = (self.config.device or "auto").lower()
@@ -465,6 +469,20 @@ class HeadlessRLTrainer:
                 self.policy.set_obs_normalization(self.obs_rms.mean, self.obs_rms.std)
 
             self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=lr, eps=1e-5)
+            user_data_enabled = bool(self.config.user_data_enabled and self.user_data_manager is not None)
+            user_data_weight = max(0.0, float(self.config.user_data_weight))
+            user_data_bs = max(1, int(self.config.user_data_batch_size))
+            user_adapter_opt: Optional[torch.optim.Adam] = None
+            if user_data_enabled:
+                self.user_cotrainer.sync_datasets(
+                    self.user_data_manager,
+                    obs_dim,
+                    act_dim,
+                    self.device,
+                )
+                adapter_params = list(self.user_cotrainer.parameters())
+                if adapter_params:
+                    user_adapter_opt = torch.optim.Adam(adapter_params, lr=lr, eps=1e-5)
 
             eval_max_steps = min(max_ep_steps, 240)
             if progress_cb:
@@ -585,7 +603,7 @@ class HeadlessRLTrainer:
                 mb_size = min(n_samples, max(32, batch_size))
                 self.policy.train()
 
-                p_losses, v_losses, ent_vals, bc_losses = [], [], [], []
+                p_losses, v_losses, ent_vals, bc_losses, ud_losses = [], [], [], [], []
                 stop_early = False
                 for _ in range(ppo_epochs):
                     perm = torch.randperm(n_samples, device=self.device)
@@ -613,15 +631,34 @@ class HeadlessRLTrainer:
                                 total_loss = total_loss + bc_coef * bc_term
                                 bc_val = float(bc_term.item())
 
+                        ud_val = 0.0
+                        if user_data_enabled and user_data_weight > 0.0 and self.user_cotrainer.active_count() > 0:
+                            u_loss, u_stats = self.user_cotrainer.compute_loss(
+                                self.policy,
+                                critic=None,
+                                batch_size=user_data_bs,
+                                device=self.device,
+                            )
+                            if u_loss is not None:
+                                total_loss = total_loss + user_data_weight * u_loss
+                                ud_val = float(u_stats.get("user_data_loss", 0.0))
+
                         self.optimizer.zero_grad()
+                        if user_adapter_opt is not None:
+                            user_adapter_opt.zero_grad()
                         total_loss.backward()
                         nn.utils.clip_grad_norm_(self.policy.parameters(), 0.5)
+                        if user_adapter_opt is not None:
+                            nn.utils.clip_grad_norm_(self.user_cotrainer.parameters(), 0.5)
                         self.optimizer.step()
+                        if user_adapter_opt is not None:
+                            user_adapter_opt.step()
 
                         p_losses.append(float(p_loss.item()))
                         v_losses.append(float(v_loss.item()))
                         ent_vals.append(float(ent_mean.item()))
                         bc_losses.append(bc_val)
+                        ud_losses.append(ud_val)
 
                         if approx_kl > target_kl:
                             stop_early = True
@@ -639,6 +676,7 @@ class HeadlessRLTrainer:
                         "value_loss": round(float(np.mean(v_losses)), 5),
                         "entropy": round(float(np.mean(ent_vals)), 5),
                         "bc_loss": round(float(np.mean(bc_losses)), 5),
+                        "user_data_loss": round(float(np.mean(ud_losses)), 5),
                     }
                 )
                 if progress_cb:
@@ -701,6 +739,8 @@ class HeadlessRLTrainer:
                     "total_steps": actual_steps,
                     "policy_state_dict": {k: v.detach().cpu() for k, v in self.policy.state_dict().items()},
                     "obs_rms": self.obs_rms.to_dict(),
+                    "user_data_schemas": self.user_cotrainer.export_metadata(),
+                    "user_adapter_state_dict": {k: v.detach().cpu() for k, v in self.user_cotrainer.state_dict().items()},
                     "config": self.config.model_dump(),
                     "baseline_metrics": baseline_metrics,
                     "trained_metrics": trained_metrics,

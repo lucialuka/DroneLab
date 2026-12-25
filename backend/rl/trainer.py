@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import io
 import logging
 import random
 import threading
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
@@ -36,11 +38,13 @@ from backend.control.dynamic_controller import ControlEngineeringConfig
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
 from backend.rl.dataset import DatasetPipeline
+from backend.rl.external_data import ExternalDatasetManager, UserSchemaCoTrainer
 from backend.rl.hardware_selector import (
     ModelSelectionDecision,
     resolve_model_selection,
 )
 from backend.rl.headless_trainer import RunningMeanStd, normalize_obs_with_stats
+from backend.rl.history import SimulationHistoryStore
 from backend.rl.policies import (
     BaseActorCritic,
     TwinQCritic,
@@ -106,11 +110,24 @@ class OnlineRLManager:
         engine: Optional[PhysicsEngine] = None,
         dataset: Optional[DatasetPipeline] = None,
         config: Optional[RLConfig] = None,
+        external_data: Optional[ExternalDatasetManager] = None,
+        history_store: Optional[SimulationHistoryStore] = None,
     ) -> None:
         self._lock = threading.RLock()
         self.engine: Optional[PhysicsEngine] = engine
         self.dataset: DatasetPipeline = dataset or DatasetPipeline()
         self.config: RLConfig = config or RLConfig()
+        self.external_data: ExternalDatasetManager = external_data or ExternalDatasetManager()
+        self.user_cotrainer = UserSchemaCoTrainer()
+        self._user_adapter_opt: Optional[torch.optim.Adam] = None
+        self.history: SimulationHistoryStore = history_store or SimulationHistoryStore()
+        self._history_count: int = self.history.count()
+        self.current_run_id: str = self._new_run_id()
+        self._metrics_curve: List[Dict[str, Any]] = []
+        self._best_reward: Optional[float] = None
+        self._preserve_on_next_start: bool = False
+        self._active_robot_snap: Optional[RobotSpec] = engine.robot.model_copy(deep=True) if engine is not None else None
+        self._active_env_snap: Optional[EnvironmentSpec] = engine.env.model_copy(deep=True) if engine is not None else None
         self.device: torch.device = select_device(self.config.device)
 
         self.mode: str = "stopped"  # training | preview | paused | stopped
@@ -161,6 +178,10 @@ class OnlineRLManager:
         self.policy_loss: float = 0.0
         self.value_loss: float = 0.0
         self.bc_loss: float = 0.0
+        self.user_data_loss: float = 0.0
+        self.user_data_samples: int = 0
+        self.active_user_datasets: int = 0
+        self.sim2real_latency_ms: float = 0.0
         self.fps: float = 30.0
         self.last_checkpoint: str = ""
         self._last_obs: Optional[np.ndarray] = None
@@ -186,6 +207,54 @@ class OnlineRLManager:
 
     # --- Engine / Callback Binding ---
 
+    @staticmethod
+    def _new_run_id() -> str:
+        return f"run_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+
+    def _sync_user_cotrainer(self) -> bool:
+        if not bool(self.config.user_data_enabled):
+            self.active_user_datasets = 0
+            return False
+        changed = self.user_cotrainer.sync_datasets(
+            self.external_data,
+            self.obs_dim,
+            self.action_dim,
+            self.device,
+        )
+        self.active_user_datasets = self.user_cotrainer.active_count()
+        adapter_params = list(self.user_cotrainer.parameters())
+        if changed or (self._user_adapter_opt is None and adapter_params):
+            lr = max(1e-6, float(self.config.learning_rate))
+            self._user_adapter_opt = torch.optim.Adam(adapter_params, lr=lr) if adapter_params else None
+        elif not adapter_params:
+            self._user_adapter_opt = None
+        return self.active_user_datasets > 0
+
+    def _compute_user_loss_term(self, critic: Optional[nn.Module] = None) -> Optional[torch.Tensor]:
+        if self.policy is None or not bool(self.config.user_data_enabled):
+            self.user_data_loss = 0.0
+            self.user_data_samples = 0
+            self.active_user_datasets = 0
+            return None
+        if not self._sync_user_cotrainer():
+            self.user_data_loss = 0.0
+            self.user_data_samples = 0
+            return None
+        if float(self.config.user_data_weight) <= 0.0:
+            self.user_data_loss = 0.0
+            self.user_data_samples = 0
+            return None
+        u_loss, u_stats = self.user_cotrainer.compute_loss(
+            self.policy,
+            critic=critic,
+            batch_size=int(self.config.user_data_batch_size),
+            device=self.device,
+        )
+        self.user_data_loss = float(u_stats.get("user_data_loss", 0.0))
+        self.user_data_samples = int(u_stats.get("user_data_samples", 0))
+        self.active_user_datasets = int(u_stats.get("active_user_datasets", 0))
+        return u_loss
+
     def _apply_config_control_overrides(self, cfg: RLConfig) -> None:
         if cfg.control_config:
             merged = {**self.adaptive_ctrl.current_config.to_dict(), **cfg.control_config}
@@ -196,6 +265,8 @@ class OnlineRLManager:
     def bind_engine(self, engine: PhysicsEngine) -> None:
         with self._lock:
             self.engine = engine
+            self._active_robot_snap = engine.robot.model_copy(deep=True)
+            self._active_env_snap = engine.env.model_copy(deep=True)
             self.adaptive_ctrl.adaptive_enabled = bool(self.config.adaptive_control_enabled)
             self.adaptive_ctrl.set_context(
                 robot=engine.robot,
@@ -225,6 +296,10 @@ class OnlineRLManager:
         self.policy_loss = 0.0
         self.value_loss = 0.0
         self.bc_loss = 0.0
+        self.user_data_loss = 0.0
+        self.user_data_samples = 0
+        self._metrics_curve.clear()
+        self._best_reward = None
         self._td3_step_counter = 0
         if reset_engine and self.engine is not None:
             self._last_obs = self.engine.reset()
@@ -233,7 +308,14 @@ class OnlineRLManager:
     def on_robot_changed(self, robot: RobotSpec) -> None:
         if self.engine is None:
             return
+        if self.step_count > 0:
+            try:
+                self.archive_current_run(reason="robot_changed")
+            except Exception as exc:
+                logger.warning("History archive failed on robot change: %s", exc)
         with self._lock:
+            self._active_robot_snap = robot.model_copy(deep=True)
+            self.current_run_id = self._new_run_id()
             self.adaptive_ctrl.set_context(
                 robot=robot,
                 env=self.engine.env,
@@ -247,7 +329,14 @@ class OnlineRLManager:
     def on_env_changed(self, env: EnvironmentSpec) -> None:
         if self.engine is None:
             return
+        if self.step_count > 0:
+            try:
+                self.archive_current_run(reason="env_changed")
+            except Exception as exc:
+                logger.warning("History archive failed on env change: %s", exc)
         with self._lock:
+            self._active_env_snap = env.model_copy(deep=True)
+            self.current_run_id = self._new_run_id()
             self.adaptive_ctrl.set_context(
                 robot=self.engine.robot,
                 env=env,
@@ -355,6 +444,21 @@ class OnlineRLManager:
         lr = max(1e-6, float(self.config.learning_rate))
         self.actor_opt = torch.optim.Adam(self.policy.parameters(), lr=lr)
         self.critic_opt = torch.optim.Adam(self.critic.parameters(), lr=lr)
+        self._user_adapter_opt = None
+        if bool(self.config.user_data_enabled):
+            try:
+                self.user_cotrainer.sync_datasets(
+                    self.external_data,
+                    self.obs_dim,
+                    self.action_dim,
+                    self.device,
+                )
+                self.active_user_datasets = self.user_cotrainer.active_count()
+                adapter_params = list(self.user_cotrainer.parameters())
+                if adapter_params:
+                    self._user_adapter_opt = torch.optim.Adam(adapter_params, lr=lr)
+            except Exception:
+                self.active_user_datasets = 0
 
         self.log_alpha = torch.zeros(1, device=self.device, requires_grad=True)
         self.alpha_opt = torch.optim.Adam([self.log_alpha], lr=lr)
@@ -421,11 +525,15 @@ class OnlineRLManager:
                 self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
                 self._reset_training_state(reset_engine=True, clear_human_bc=True)
             elif self.actor_opt is not None:
+                lr_val = max(1e-6, float(new_cfg.learning_rate))
                 for pg in self.actor_opt.param_groups:
-                    pg["lr"] = max(1e-6, float(new_cfg.learning_rate))
+                    pg["lr"] = lr_val
                 if self.critic_opt is not None:
                     for pg in self.critic_opt.param_groups:
-                        pg["lr"] = max(1e-6, float(new_cfg.learning_rate))
+                        pg["lr"] = lr_val
+                if self._user_adapter_opt is not None:
+                    for pg in self._user_adapter_opt.param_groups:
+                        pg["lr"] = lr_val
             return self.config
 
     def set_manual_control(
@@ -537,10 +645,20 @@ class OnlineRLManager:
                         total_loss = total_loss + bc_w * bc_term
                         bc_val = float(bc_term.item())
 
+                u_term = self._compute_user_loss_term(critic=None)
+                if u_term is not None:
+                    total_loss = total_loss + float(self.config.user_data_weight) * u_term
+
                 self.actor_opt.zero_grad()
+                if self._user_adapter_opt is not None:
+                    self._user_adapter_opt.zero_grad()
                 total_loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 0.5)
+                if self._user_adapter_opt is not None:
+                    torch.nn.utils.clip_grad_norm_(self.user_cotrainer.parameters(), 0.5)
                 self.actor_opt.step()
+                if self._user_adapter_opt is not None:
+                    self._user_adapter_opt.step()
 
                 p_losses.append(float(p_loss.item()))
                 v_losses.append(float(v_loss.item()))
@@ -618,10 +736,20 @@ class OnlineRLManager:
                 p_loss = p_loss + bc_w * bc_term
                 bc_val = float(bc_term.item())
 
+        u_term = self._compute_user_loss_term(critic=self.critic)
+        if u_term is not None:
+            p_loss = p_loss + float(self.config.user_data_weight) * u_term
+
         self.actor_opt.zero_grad()
+        if self._user_adapter_opt is not None:
+            self._user_adapter_opt.zero_grad()
         p_loss.backward()
         torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 1.0)
+        if self._user_adapter_opt is not None:
+            torch.nn.utils.clip_grad_norm_(self.user_cotrainer.parameters(), 1.0)
         self.actor_opt.step()
+        if self._user_adapter_opt is not None:
+            self._user_adapter_opt.step()
 
         # Auto temperature alpha
         target_entropy = -float(self.action_dim)
@@ -687,10 +815,19 @@ class OnlineRLManager:
                 if bc_term is not None:
                     p_loss = p_loss + float(self.config.bc_coef) * bc_term
                     bc_val = float(bc_term.item())
+            u_term = self._compute_user_loss_term(critic=self.critic)
+            if u_term is not None:
+                p_loss = p_loss + float(self.config.user_data_weight) * u_term
             self.actor_opt.zero_grad()
+            if self._user_adapter_opt is not None:
+                self._user_adapter_opt.zero_grad()
             p_loss.backward()
             torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 1.0)
+            if self._user_adapter_opt is not None:
+                torch.nn.utils.clip_grad_norm_(self.user_cotrainer.parameters(), 1.0)
             self.actor_opt.step()
+            if self._user_adapter_opt is not None:
+                self._user_adapter_opt.step()
             with torch.no_grad():
                 for tp, p in zip(self.target_critic.parameters(), self.critic.parameters()):
                     tp.data.mul_(0.995).add_(0.005 * p.data)
@@ -705,21 +842,36 @@ class OnlineRLManager:
         return self.policy_loss, self.value_loss, self.bc_loss
 
     def update_bc_dagger(self) -> Tuple[float, float, float]:
-        """Run supervised BC / interactive DAgger update on human demonstrations."""
-        if self.policy is None or self.actor_opt is None or len(self.human_bc) == 0:
+        """Run supervised BC / interactive DAgger update on human demos + BYOD user datasets."""
+        if self.policy is None or self.actor_opt is None:
             return self.policy_loss, self.value_loss, self.bc_loss
-        bs = min(max(8, int(self.config.batch_size)), len(self.human_bc))
-        bc_term = self._compute_bc_loss_term(bs)
-        if bc_term is None:
+        bs = max(8, int(self.config.batch_size))
+        total_loss: Optional[torch.Tensor] = None
+        bc_val = self.bc_loss
+        if len(self.human_bc) > 0:
+            bc_term = self._compute_bc_loss_term(min(bs, len(self.human_bc)))
+            if bc_term is not None:
+                total_loss = bc_term
+                bc_val = float(bc_term.item())
+        u_term = self._compute_user_loss_term(critic=None)
+        if u_term is not None:
+            weighted_u = float(self.config.user_data_weight) * u_term
+            total_loss = weighted_u if total_loss is None else (total_loss + weighted_u)
+        if total_loss is None:
             return self.policy_loss, self.value_loss, self.bc_loss
         self.actor_opt.zero_grad()
-        bc_term.backward()
+        if self._user_adapter_opt is not None:
+            self._user_adapter_opt.zero_grad()
+        total_loss.backward()
         torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 1.0)
+        if self._user_adapter_opt is not None:
+            torch.nn.utils.clip_grad_norm_(self.user_cotrainer.parameters(), 1.0)
         self.actor_opt.step()
-        val = float(bc_term.item())
-        self.policy_loss = val
+        if self._user_adapter_opt is not None:
+            self._user_adapter_opt.step()
+        self.policy_loss = float(total_loss.item())
         self.value_loss = 0.0
-        self.bc_loss = val
+        self.bc_loss = bc_val
         if self.config.adaptive_control_enabled:
             self.adaptive_ctrl.sync_from_policy(self.policy)
         return self.policy_loss, self.value_loss, self.bc_loss
@@ -811,37 +963,15 @@ class OnlineRLManager:
             self.episode_step += 1
             self.last_reward = reward
             self.episode_reward += reward
+            if self._best_reward is None or self.episode_reward > self._best_reward:
+                self._best_reward = float(self.episode_reward)
 
-            if train_enabled or manual_active:
-                self.total_transitions += 1
-                if control_source == "human_override":
-                    self.human_transitions += 1
-                self.dataset.record({
-                    "step": self.step_count,
-                    "episode": self.episode,
-                    "episode_step": self.episode_step,
-                    "timestamp": round(time.time(), 4),
-                    "control_source": control_source,
-                    "reward": round(float(reward), 5),
-                    "action": [round(float(x), 4) for x in act_np],
-                    "obs": [round(float(x), 4) for x in obs],
-                    "position": state_dict["position"],
-                    "velocity": state_dict["velocity"],
-                    "acceleration": state_dict.get("acceleration", [0.0, 0.0, 0.0]),
-                    "quaternion": state_dict["quaternion"],
-                    "angular_velocity": state_dict["angular_velocity"],
-                    "lidar_ranges": state_dict["lidar_ranges"],
-                    "min_lidar_m": state_dict["min_lidar_m"],
-                    "dist_goal_m": state_dict["dist_goal_m"],
-                    "power_w": state_dict["power_w"],
-                    "crashed": crashed,
-                    "crash_reason": state_dict.get("crash_reason", ""),
-                    "in_water": bool(state_dict.get("in_water", False)),
-                    "task_completed": bool(state_dict.get("task_completed", False)),
-                    "waypoints_completed": int(state_dict.get("waypoints_completed", 0) or 0),
-                    "total_waypoints": int(state_dict.get("total_waypoints", 0) or 0),
-                    "dt_s": float(dt),
-                })
+            phys = self.engine.env.physics
+            self.sim2real_latency_ms = round(
+                float(getattr(phys, "action_delay_ms", 0.0) or 0.0)
+                + float(getattr(phys, "obs_delay_ms", 0.0) or 0.0),
+                2,
+            )
 
             if train_enabled:
                 self.replay.push(obs, act_np, reward, next_obs, done)
@@ -863,8 +993,60 @@ class OnlineRLManager:
                     if len(self.replay) >= max(16, int(self.config.batch_size) // 2):
                         self.update_td3()
                 elif algo == "bc_dagger":
-                    if len(self.human_bc) >= 4 and self.step_count % 4 == 0:
+                    if self.step_count % 4 == 0 and (
+                        len(self.human_bc) >= 4
+                        or (bool(self.config.user_data_enabled) and self._sync_user_cotrainer())
+                    ):
                         self.update_bc_dagger()
+
+            if train_enabled or manual_active:
+                self.total_transitions += 1
+                if control_source == "human_override":
+                    self.human_transitions += 1
+                self.dataset.record({
+                    "step": self.step_count,
+                    "episode": self.episode,
+                    "episode_step": self.episode_step,
+                    "timestamp": round(time.time(), 4),
+                    "control_source": control_source,
+                    "reward": round(float(reward), 5),
+                    "episode_reward": round(float(self.episode_reward), 4),
+                    "policy_loss": round(float(self.policy_loss), 6),
+                    "value_loss": round(float(self.value_loss), 6),
+                    "bc_loss": round(float(self.bc_loss), 6),
+                    "user_data_loss": round(float(self.user_data_loss), 6),
+                    "action": [round(float(x), 4) for x in act_np],
+                    "obs": [round(float(x), 4) for x in obs],
+                    "position": state_dict["position"],
+                    "velocity": state_dict["velocity"],
+                    "acceleration": state_dict.get("acceleration", [0.0, 0.0, 0.0]),
+                    "quaternion": state_dict["quaternion"],
+                    "angular_velocity": state_dict["angular_velocity"],
+                    "lidar_ranges": state_dict["lidar_ranges"],
+                    "min_lidar_m": state_dict["min_lidar_m"],
+                    "dist_goal_m": state_dict["dist_goal_m"],
+                    "power_w": state_dict["power_w"],
+                    "crashed": crashed,
+                    "crash_reason": state_dict.get("crash_reason", ""),
+                    "in_water": bool(state_dict.get("in_water", False)),
+                    "task_completed": bool(state_dict.get("task_completed", False)),
+                    "waypoints_completed": int(state_dict.get("waypoints_completed", 0) or 0),
+                    "total_waypoints": int(state_dict.get("total_waypoints", 0) or 0),
+                    "dt_s": float(dt),
+                })
+                if self.step_count % 5 == 0 or done or len(self._metrics_curve) < 20:
+                    self._metrics_curve.append({
+                        "step": int(self.step_count),
+                        "episode": int(self.episode),
+                        "reward": round(float(self.last_reward), 4),
+                        "episode_reward": round(float(self.episode_reward), 4),
+                        "policy_loss": round(float(self.policy_loss), 6),
+                        "value_loss": round(float(self.value_loss), 6),
+                        "bc_loss": round(float(self.bc_loss), 6),
+                        "user_data_loss": round(float(self.user_data_loss), 6),
+                    })
+                    if len(self._metrics_curve) > 500:
+                        self._metrics_curve = self._metrics_curve[::2]
 
             self._last_obs = next_obs
             is_training = self.mode == "training"
@@ -895,6 +1077,10 @@ class OnlineRLManager:
                 fps=self.fps,
             )
             frame["is_training"] = is_training
+            frame["user_data_loss"] = round(float(self.user_data_loss), 6)
+            frame["user_data_samples"] = int(self.user_data_samples)
+            frame["active_user_datasets"] = int(self.active_user_datasets)
+            frame["sim2real_latency_ms"] = float(self.sim2real_latency_ms)
 
             if train_enabled and self.policy is not None and self.step_count > 0 and self.step_count % 500 == 0:
                 try:
@@ -933,11 +1119,16 @@ class OnlineRLManager:
             steps = 0
             try:
                 while accumulator >= FIXED_CONTROL_DT and steps < 2:
+                    if self.mode not in ("training", "preview"):
+                        break
                     if self.engine is not None:
-                        frame = self.step_once(
-                            dt=FIXED_CONTROL_DT,
-                            train_enabled=(self.mode == "training"),
+                        frame = await asyncio.to_thread(
+                            self.step_once,
+                            FIXED_CONTROL_DT,
+                            self.mode == "training",
                         )
+                        if self.mode not in ("training", "preview"):
+                            break
                         self._emit_frame(frame)
                     accumulator -= FIXED_CONTROL_DT
                     steps += 1
@@ -1047,13 +1238,265 @@ class OnlineRLManager:
         self._ensure_loop()
         return self.get_status()
 
-    def start(self, override_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def _build_checkpoint_payload(self) -> Dict[str, Any]:
+        assert self.policy is not None
+        fov_deg = (
+            float(self._loaded_lidar_fov_deg)
+            if (self.eval_policy_active and self._loaded_lidar_fov_deg is not None)
+            else (
+                float(self.engine.robot.sensors.lidar_fov_deg)
+                if self.engine is not None
+                else float(getattr(self.policy, "lidar_fov_deg", 360.0))
+            )
+        )
+        ckpt_payload: Dict[str, Any] = {
+            "algorithm": self.config.algorithm,
+            "policy_type": self.config.policy_type,
+            "obs_dim": self.obs_dim,
+            "action_dim": self.action_dim,
+            "hidden_dims": list(self.config.hidden_dims or [128, 128]),
+            "use_control_prior": bool(hasattr(self.policy, "control_prior")),
+            "control_mode": str(getattr(self.policy, "control_mode", "ctbr")),
+            "control_config": self.adaptive_ctrl.current_config.to_dict(),
+            "lidar_fov_deg": fov_deg,
+            "step": self.step_count,
+            "episode": self.episode,
+            "policy_state_dict": {k: v.detach().cpu() for k, v in self.policy.state_dict().items()},
+            "user_data_schemas": self.user_cotrainer.export_metadata(),
+            "user_adapter_state_dict": {k: v.detach().cpu() for k, v in self.user_cotrainer.state_dict().items()},
+            "config": self.config.model_dump(),
+        }
+        if self._obs_rms is not None:
+            ckpt_payload["obs_rms"] = {
+                "mean": self._obs_rms["mean"].tolist(),
+                "std": self._obs_rms["std"].tolist(),
+            }
+        return ckpt_payload
+
+    def archive_current_run(self, reason: str = "stop") -> Optional[Dict[str, Any]]:
+        """Persist current run into the 5-slot history store when step_count > 0."""
+        with self._lock:
+            if self.step_count <= 0 or self.engine is None:
+                return None
+            run_id = self.current_run_id
+            robot = (self._active_robot_snap or self.engine.robot).model_copy(deep=True)
+            env = (self._active_env_snap or self.engine.env).model_copy(deep=True)
+            rl_cfg = self.config.model_copy(deep=True)
+            curve = list(self._metrics_curve)
+            rewards = [float(p.get("reward", 0.0) or 0.0) for p in curve]
+            avg_rew = sum(rewards) / len(rewards) if rewards else float(self.last_reward)
+            final_rew = float(self.episode_reward if self.episode_step > 0 else self.last_reward)
+            best_rew = float(self._best_reward) if self._best_reward is not None else max(rewards, default=final_rew)
+            stats = {
+                "steps": int(self.step_count),
+                "episodes": int(self.episode),
+                "best_reward": round(best_rew, 4),
+                "avg_reward": round(avg_rew, 4),
+                "final_reward": round(final_rew, 4),
+            }
+            ckpt_bytes: Optional[bytes] = None
+            if self.policy is not None:
+                buf = io.BytesIO()
+                torch.save(self._build_checkpoint_payload(), buf)
+                ckpt_bytes = buf.getvalue()
+
+        try:
+            uds_refs = [
+                {
+                    "id": m.get("id"),
+                    "name": m.get("name"),
+                    "source_format": m.get("source_format"),
+                    "row_count": m.get("row_count"),
+                    "obs_dim": m.get("obs_dim"),
+                    "action_dim": m.get("action_dim"),
+                    "active": m.get("active"),
+                    "training_mode": m.get("training_mode"),
+                }
+                for m in self.external_data.list_datasets()
+            ]
+        except Exception:
+            uds_refs = []
+
+        stats["user_datasets_count"] = len(uds_refs)
+        meta = self.history.save_run(
+            run_id=run_id,
+            robot=robot,
+            env=env,
+            rl_config=rl_cfg,
+            checkpoint_bytes_or_path=ckpt_bytes,
+            stats=stats,
+            metrics_curve=curve,
+            user_datasets=uds_refs,
+            reason=reason,
+        )
+        self._history_count = self.history.count()
+        return meta
+
+    def start_new_simulation(
+        self,
+        *,
+        archive_current: bool = True,
+        clear_dataset: bool = True,
+        reset_robot_pose: bool = True,
+        override_cfg: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Archive prior run (if any), reset model weights/buffers/counters fresh, preserve BYOD data."""
+        self.mode = "stopped"
+        loop_task = self._loop_task
+        if loop_task is not None and not loop_task.done():
+            loop_task.cancel()
+
+        try:
+            self.dataset.flush()
+        except Exception:
+            pass
+
+        if archive_current and self.step_count > 0:
+            try:
+                self.archive_current_run(reason="new_simulation")
+            except Exception as exc:
+                logger.warning("History archive failed before new simulation: %s", exc)
+
         if override_cfg:
             merged = self.config.model_dump()
             for k, v in override_cfg.items():
-                if v is not None:
+                if v is not None and k != "resume":
+                    merged[k] = v
+            self.config = RLConfig.model_validate(merged)
+
+        with self._lock:
+            self._preserve_on_next_start = False
+            self.current_run_id = self._new_run_id()
+            self.eval_policy_active = False
+            self.loaded_policy_path = None
+            if self.engine is not None:
+                self._active_robot_snap = self.engine.robot.model_copy(deep=True)
+                self._active_env_snap = self.engine.env.model_copy(deep=True)
+                self.adaptive_ctrl.adaptive_enabled = bool(self.config.adaptive_control_enabled)
+                self.adaptive_ctrl.set_context(
+                    robot=self.engine.robot,
+                    env=self.engine.env,
+                    task=self.config.task,
+                    policy=None,
+                )
+                self._apply_config_control_overrides(self.config)
+                self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+            else:
+                self._rebuild_networks(self.obs_dim, self.action_dim)
+            self._reset_training_state(reset_engine=reset_robot_pose, clear_human_bc=True)
+
+        if clear_dataset:
+            self.dataset.clear()
+        return self.get_status()
+
+    def restore_from_history(self, run_id: str) -> Dict[str, Any]:
+        """Restore robot, environment, RL config, and model checkpoint from 5-slot history."""
+        entry = self.history.load_entry(run_id)
+        self.mode = "stopped"
+        loop_task = self._loop_task
+        if loop_task is not None and not loop_task.done():
+            loop_task.cancel()
+
+        robot = RobotSpec(**entry["robot"])
+        env = EnvironmentSpec(**entry["env"])
+        rl_cfg = RLConfig(**entry["rl_config"])
+
+        with self._lock:
+            self.config = rl_cfg
+            self.current_run_id = str(entry["meta"]["run_id"])
+            if self.engine is not None:
+                self.engine.set_robot(robot)
+                self.engine.set_environment(env)
+                self._active_robot_snap = robot.model_copy(deep=True)
+                self._active_env_snap = env.model_copy(deep=True)
+                self.adaptive_ctrl.adaptive_enabled = bool(self.config.adaptive_control_enabled)
+                self.adaptive_ctrl.set_context(
+                    robot=self.engine.robot,
+                    env=self.engine.env,
+                    task=self.config.task,
+                    policy=None,
+                )
+                self._apply_config_control_overrides(self.config)
+                self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+            else:
+                self._active_robot_snap = robot.model_copy(deep=True)
+                self._active_env_snap = env.model_copy(deep=True)
+                self._rebuild_networks(self.obs_dim, self.action_dim)
+
+            ckpt_path = entry.get("checkpoint_path")
+            if ckpt_path and Path(ckpt_path).is_file() and self.policy is not None:
+                ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=False)
+                if isinstance(ckpt, dict) and "policy_state_dict" in ckpt:
+                    self.policy.load_state_dict(ckpt["policy_state_dict"], strict=False)
+                    self.target_policy = copy.deepcopy(self.policy).to(self.device).eval()
+                if isinstance(ckpt, dict) and isinstance(ckpt.get("obs_rms"), dict):
+                    raw_rms = ckpt["obs_rms"]
+                    if "mean" in raw_rms and "std" in raw_rms:
+                        self._obs_rms = {
+                            "mean": np.asarray(raw_rms["mean"], dtype=np.float32),
+                            "std": np.asarray(raw_rms["std"], dtype=np.float32),
+                        }
+                        if hasattr(self.policy, "set_obs_normalization"):
+                            self.policy.set_obs_normalization(self._obs_rms["mean"], self._obs_rms["std"])
+                if isinstance(ckpt, dict) and isinstance(ckpt.get("user_adapter_state_dict"), dict):
+                    self._sync_user_cotrainer()
+                    self.user_cotrainer.load_adapter_state_dict(ckpt["user_adapter_state_dict"])
+                if isinstance(ckpt, dict):
+                    self.step_count = int(ckpt.get("step", entry["meta"].get("steps", 0)) or 0)
+                    self.episode = int(ckpt.get("episode", entry["meta"].get("episodes", 0)) or 0)
+                self.last_checkpoint = str(ckpt_path)
+            else:
+                self.step_count = int(entry["meta"].get("steps", 0) or 0)
+                self.episode = int(entry["meta"].get("episodes", 0) or 0)
+
+            self._metrics_curve = list(entry.get("metrics_curve") or [])
+            self._best_reward = float(entry["meta"].get("best_reward", 0.0) or 0.0)
+            self._preserve_on_next_start = True
+            if self.engine is not None:
+                self._last_obs = self.engine.reset()
+                self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+
+        return {
+            "ok": True,
+            "run_id": self.current_run_id,
+            "meta": entry["meta"],
+            "robot": robot.model_dump(),
+            "env": env.model_dump(),
+            "rl_config": rl_cfg.model_dump(),
+            "status": self.get_status(),
+        }
+
+    def start(self, override_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        was_stopped = self.mode == "stopped"
+        resume_flag = bool((override_cfg or {}).get("resume", False))
+        if override_cfg:
+            merged = self.config.model_dump()
+            for k, v in override_cfg.items():
+                if v is not None and k != "resume":
                     merged[k] = v
             self.update_config(RLConfig.model_validate(merged))
+
+        if was_stopped:
+            if self._preserve_on_next_start:
+                self._preserve_on_next_start = False
+            elif not resume_flag and (self.step_count > 0 or bool(self.config.fresh_model_on_start)):
+                if self.step_count > 0:
+                    try:
+                        self.archive_current_run(reason="new_start")
+                    except Exception as exc:
+                        logger.warning("History archive failed at start: %s", exc)
+                with self._lock:
+                    self.current_run_id = self._new_run_id()
+                    self.eval_policy_active = False
+                    self.loaded_policy_path = None
+                    if self.engine is not None:
+                        self._active_robot_snap = self.engine.robot.model_copy(deep=True)
+                        self._active_env_snap = self.engine.env.model_copy(deep=True)
+                        self._rebuild_networks(self.engine.obs_dim, self.engine.action_dim)
+                    else:
+                        self._rebuild_networks(self.obs_dim, self.action_dim)
+                    self._reset_training_state(reset_engine=True, clear_human_bc=True)
+
         self.mode = "training"
         self._ensure_loop()
         if self.policy is not None and not self._checkpoint_file_exists():
@@ -1085,35 +1528,7 @@ class OnlineRLManager:
             return ""
         ckpt_name = f"checkpoint_{self.config.algorithm}_{tag}_{int(time.time())}.pt"
         ckpt_path = MODELS_DIR / ckpt_name
-        fov_deg = (
-            float(self._loaded_lidar_fov_deg)
-            if (self.eval_policy_active and self._loaded_lidar_fov_deg is not None)
-            else (
-                float(self.engine.robot.sensors.lidar_fov_deg)
-                if self.engine is not None
-                else float(getattr(self.policy, "lidar_fov_deg", 360.0))
-            )
-        )
-        ckpt_payload: Dict[str, Any] = {
-            "algorithm": self.config.algorithm,
-            "policy_type": self.config.policy_type,
-            "obs_dim": self.obs_dim,
-            "action_dim": self.action_dim,
-            "hidden_dims": list(self.config.hidden_dims or [128, 128]),
-            "use_control_prior": bool(hasattr(self.policy, "control_prior")),
-            "control_mode": str(getattr(self.policy, "control_mode", "ctbr")),
-            "control_config": self.adaptive_ctrl.current_config.to_dict(),
-            "lidar_fov_deg": fov_deg,
-            "step": self.step_count,
-            "episode": self.episode,
-            "policy_state_dict": self.policy.state_dict(),
-            "config": self.config.model_dump(),
-        }
-        if self._obs_rms is not None:
-            ckpt_payload["obs_rms"] = {
-                "mean": self._obs_rms["mean"].tolist(),
-                "std": self._obs_rms["std"].tolist(),
-            }
+        ckpt_payload = self._build_checkpoint_payload()
         torch.save(ckpt_payload, str(ckpt_path))
         self.last_checkpoint = str(ckpt_path)
         return self.last_checkpoint
@@ -1132,6 +1547,10 @@ class OnlineRLManager:
                 self.save_checkpoint(tag="stop")
             except Exception as exc:
                 logger.warning("Checkpoint save failed on stop: %s", exc)
+            try:
+                self.archive_current_run(reason="stop")
+            except Exception as exc:
+                logger.warning("History archive failed on stop: %s", exc)
         return self.get_status()
 
     def _latest_checkpoint_path(self) -> Optional[Path]:
@@ -1204,6 +1623,10 @@ class OnlineRLManager:
             "policy_loss": round(float(self.policy_loss), 6),
             "value_loss": round(float(self.value_loss), 6),
             "bc_loss": round(float(self.bc_loss), 6),
+            "user_data_loss": round(float(self.user_data_loss), 6),
+            "user_data_samples": int(self.user_data_samples),
+            "active_user_datasets": int(self.active_user_datasets),
+            "sim2real_latency_ms": float(self.sim2real_latency_ms),
             "fps": round(float(self.fps), 1),
             "completion_pct": completion,
             "task_completed": task_completed,
@@ -1392,6 +1815,12 @@ class OnlineRLManager:
             "policy_loss": round(self.policy_loss, 6),
             "value_loss": round(self.value_loss, 6),
             "bc_loss": round(self.bc_loss, 6),
+            "user_data_loss": round(self.user_data_loss, 6),
+            "user_data_samples": int(self.user_data_samples),
+            "active_user_datasets": int(self.active_user_datasets),
+            "sim2real_latency_ms": float(self.sim2real_latency_ms),
+            "current_run_id": self.current_run_id,
+            "history_count": int(self._history_count),
             "fps": round(self.fps, 1),
             "last_checkpoint": self.last_checkpoint,
             "eval_policy_active": self.eval_policy_active,

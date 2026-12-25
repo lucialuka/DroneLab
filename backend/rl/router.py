@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 import torch
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -60,10 +60,13 @@ from backend.schemas.models import (
     Local1BExperimentRequest,
     ModelSelectRequest,
     MultiModelEvalRequest,
+    NewSimulationRequest,
     ParallelCollectRequest,
     PolicyEvalRequest,
     RLConfig,
     SSHConfig,
+    SysIDFitRequest,
+    UserDatasetConfigRequest,
 )
 
 rl_router = APIRouter(tags=["rl"])
@@ -310,6 +313,7 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Dict[str, str]:
             env=env,
             config=cfg,
             bc_dataset=bc_data,
+            user_data_manager=mgr.external_data,
         )
         return trainer.train(
             total_steps=max(32, int(req.total_steps)),
@@ -952,6 +956,7 @@ async def get_dataset_transitions(
     offset: int = Query(default=0, ge=0),
     source: str = Query(default="all"),
     episode: Optional[int] = Query(default=None),
+    tail: bool = Query(default=False),
 ) -> Dict[str, Any]:
     return await asyncio.to_thread(
         get_rl_manager().dataset.query_transitions,
@@ -959,7 +964,218 @@ async def get_dataset_transitions(
         offset=offset,
         source=source,
         episode=episode,
+        tail=tail,
     )
+
+
+@rl_router.get("/api/dataset/analytics")
+async def get_dataset_analytics(limit: int = Query(default=240, ge=1, le=300)) -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    summary, chart_points, episodes, user_datasets, history_count = await asyncio.gather(
+        asyncio.to_thread(mgr.dataset.summary),
+        asyncio.to_thread(mgr.dataset.get_chart_points, limit),
+        asyncio.to_thread(mgr.dataset.list_episodes),
+        asyncio.to_thread(mgr.external_data.list_datasets),
+        asyncio.to_thread(mgr.history.count),
+    )
+    mgr._history_count = int(history_count)
+    return {
+        "summary": summary,
+        "training": mgr.training_metrics_snapshot(),
+        "checkpoint": mgr.checkpoint_status(),
+        "chart_points": chart_points,
+        "episodes": episodes,
+        "user_datasets": user_datasets,
+        "history_count": int(history_count),
+    }
+
+
+# --- BYOD User Datasets ---
+
+@rl_router.post("/api/dataset/user/upload")
+async def upload_user_dataset(file: UploadFile = File(...)) -> Dict[str, Any]:
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded dataset file is empty.")
+    mgr = get_rl_manager()
+    try:
+        meta = await asyncio.to_thread(mgr.external_data.ingest_file, file.filename or "dataset.jsonl", content)
+        mgr._sync_user_cotrainer()
+        return {"ok": True, "dataset": meta}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Failed parsing dataset: {str(exc)[:240]}")
+
+
+@rl_router.get("/api/dataset/user")
+async def list_user_datasets() -> Dict[str, Any]:
+    items = await asyncio.to_thread(get_rl_manager().external_data.list_datasets)
+    return {"datasets": items, "count": len(items)}
+
+
+@rl_router.get("/api/dataset/user/{dataset_id}")
+async def get_user_dataset_detail(dataset_id: str, limit: int = Query(default=10, ge=1, le=200)) -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    try:
+        meta = await asyncio.to_thread(mgr.external_data.get_dataset, dataset_id)
+        samples = await asyncio.to_thread(mgr.external_data.get_sample_rows, dataset_id, limit)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"User dataset not found: {dataset_id}")
+    return {"dataset": meta, "sample_rows": samples}
+
+
+@rl_router.put("/api/dataset/user/{dataset_id}/config")
+async def update_user_dataset_config(dataset_id: str, req: UserDatasetConfigRequest) -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    patch = req.model_dump(exclude_unset=True)
+    try:
+        meta = await asyncio.to_thread(mgr.external_data.update_config, dataset_id, patch)
+        mgr._sync_user_cotrainer()
+        return {"ok": True, "dataset": meta}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"User dataset not found: {dataset_id}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@rl_router.delete("/api/dataset/user/{dataset_id}")
+async def delete_user_dataset(dataset_id: str) -> Dict[str, Any]:
+    _require_private_mode("Deleting uploaded user datasets")
+    mgr = get_rl_manager()
+    try:
+        res = await asyncio.to_thread(mgr.external_data.delete_dataset, dataset_id)
+        mgr._sync_user_cotrainer()
+        return res
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"User dataset not found: {dataset_id}")
+
+
+@rl_router.post("/api/dataset/user/{dataset_id}/export-sim")
+async def export_sim_in_user_schema(dataset_id: str, limit: int = Query(default=1000, ge=1, le=50000)) -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    try:
+        sim_q = await asyncio.to_thread(mgr.dataset.query_transitions, limit=min(1000, limit), tail=True)
+        sim_rows = sim_q.get("rows") or []
+        return await asyncio.to_thread(
+            mgr.external_data.export_in_user_schema,
+            dataset_id,
+            sim_rows,
+            exports_dir=mgr.dataset.exports_dir,
+        )
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"User dataset not found: {dataset_id}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- New Simulation & 5-Slot History ---
+
+@rl_router.post("/api/rl/new-simulation")
+async def start_new_simulation_route(req: Optional[NewSimulationRequest] = None) -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    cfg_req = req or NewSimulationRequest()
+    override = cfg_req.rl_config.model_dump(exclude_unset=True) if cfg_req.rl_config is not None else None
+    status = await asyncio.to_thread(
+        mgr.start_new_simulation,
+        archive_current=bool(cfg_req.archive_current),
+        clear_dataset=bool(cfg_req.clear_dataset),
+        reset_robot_pose=bool(cfg_req.reset_robot_pose),
+        override_cfg=override,
+    )
+    return {"ok": True, "status": status}
+
+
+@rl_router.get("/api/history")
+async def list_simulation_history() -> Dict[str, Any]:
+    public = is_public_mode()
+    entries = await asyncio.to_thread(get_rl_manager().history.list_entries, public)
+    return {"entries": entries, "count": len(entries), "max_entries": int(get_rl_manager().history.max_entries)}
+
+
+@rl_router.post("/api/history/{run_id}/restore")
+async def restore_simulation_history(run_id: str, request: Request) -> Dict[str, Any]:
+    mgr = get_rl_manager()
+    try:
+        res = await asyncio.to_thread(mgr.restore_from_history, run_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"History entry not found: {run_id}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if hasattr(request.app, "state") and mgr.engine is not None:
+        request.app.state.active_robot = mgr.engine.robot
+        request.app.state.active_env = mgr.engine.env
+    return res
+
+
+@rl_router.delete("/api/history/{run_id}")
+async def delete_simulation_history(run_id: str) -> Dict[str, Any]:
+    _require_private_mode("Deleting simulation history entries")
+    mgr = get_rl_manager()
+    try:
+        res = await asyncio.to_thread(mgr.history.delete_entry, run_id)
+        mgr._history_count = mgr.history.count()
+        return res
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"History entry not found: {run_id}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@rl_router.get("/api/history/{run_id}/checkpoint")
+async def download_history_checkpoint(run_id: str) -> FileResponse:
+    mgr = get_rl_manager()
+    try:
+        entry = await asyncio.to_thread(mgr.history.load_entry, run_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"History entry not found: {run_id}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    ckpt_path = entry.get("checkpoint_path")
+    if not ckpt_path or not Path(ckpt_path).is_file():
+        raise HTTPException(status_code=404, detail=f"No checkpoint stored for run: {run_id}")
+    return FileResponse(
+        Path(ckpt_path),
+        filename=f"{run_id}_model_checkpoint.pt",
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{run_id}_model_checkpoint.pt"'},
+    )
+
+
+# --- Sim2Real System Identification ---
+
+@rl_router.post("/api/rl/sysid/fit")
+async def fit_sysid_route(req: SysIDFitRequest, request: Request) -> Dict[str, Any]:
+    try:
+        from backend.rl.sysid import fit_sysid_from_transitions  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise HTTPException(status_code=501, detail=f"SysID module not available yet: {exc}")
+
+    mgr = get_rl_manager()
+    robot, env = _active_robot_and_env()
+    try:
+        if req.dataset_id:
+            rows = await asyncio.to_thread(mgr.external_data.get_raw_rows, req.dataset_id, 2000)
+        else:
+            q = await asyncio.to_thread(mgr.dataset.query_transitions, limit=1000, tail=True)
+            rows = q.get("rows") or []
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"User dataset not found: {req.dataset_id}")
+
+    try:
+        result = await asyncio.to_thread(fit_sysid_from_transitions, robot, env, rows)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if req.apply_to_robot and isinstance(result, dict):
+        patched_robot = result.get("robot") or result.get("patched_robot")
+        if patched_robot is not None:
+            from backend.schemas.models import RobotSpec
+            from backend.sim_state import apply_robot
+
+            spec = patched_robot if isinstance(patched_robot, RobotSpec) else RobotSpec(**patched_robot)
+            apply_robot(request.app, spec)
+    return {"ok": True, **result} if isinstance(result, dict) else {"ok": True, "result": result}
 
 
 @rl_router.post("/api/dataset/export")

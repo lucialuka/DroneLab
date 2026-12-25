@@ -329,10 +329,50 @@ async def serve_env_asset(filename: str) -> FileResponse:
 
 # --- Robots & Catalog ---
 
+def _fallback_group_robot_families(items: List[RobotSpec]) -> List[Dict[str, Any]]:
+    groups: Dict[str, Dict[str, Any]] = {}
+    for r in items:
+        fid = str(getattr(r, "family_id", None) or r.category)
+        fname = str(getattr(r, "family_name", None) or fid.replace("_", " ").title())
+        grp = groups.get(fid)
+        if grp is None:
+            grp = {
+                "family_id": fid,
+                "family_name": fname,
+                "manufacturer": r.manufacturer,
+                "category": r.category,
+                "variants": [],
+            }
+            groups[fid] = grp
+        grp["variants"].append(
+            {
+                "id": r.id,
+                "name": r.name,
+                "size_label": getattr(r, "size_label", None),
+                "size_rank": int(getattr(r, "size_rank", 0) or 0),
+                "mass_kg": float(r.mass_kg),
+            }
+        )
+    out = list(groups.values())
+    for grp in out:
+        grp["variants"].sort(key=lambda v: (v["size_rank"], v["mass_kg"]))
+    return out
+
+
 @app.get("/api/robots/catalog")
 async def get_robot_catalog(q: str = Query(default="")) -> Dict[str, Any]:
     items = search_robots(q)
-    return {"robots": [r.model_dump() for r in items], "count": len(items)}
+    try:
+        from backend.catalog.robot_catalog import list_robot_families  # type: ignore[attr-defined]
+
+        families = list_robot_families(q)
+    except (ImportError, AttributeError):
+        families = _fallback_group_robot_families(items)
+    return {
+        "robots": [r.model_dump() for r in items],
+        "families": families,
+        "count": len(items),
+    }
 
 
 @app.get("/api/robots/active")

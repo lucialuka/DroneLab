@@ -353,6 +353,9 @@ class DatasetPipeline:
         self._human_count: int = 0
         self._ai_count: int = 0
         self._crash_count: int = 0
+        self._reward_sum: float = 0.0
+        self._reward_count: int = 0
+        self._chart_ring: Deque[Dict[str, Any]] = deque(maxlen=300)
         self._episodes: Dict[Tuple[int, int], Dict[str, Any]] = {}
         self._load_existing()
 
@@ -391,7 +394,9 @@ class DatasetPipeline:
         ep = int(rec.get("episode", 0))
         ep_key = (env_id, ep)
         ep_stat = self._episodes.get(ep_key)
-        rew = float(rec.get("reward", 0.0))
+        rew = _as_float(rec.get("reward"), 0.0)
+        self._reward_sum += rew
+        self._reward_count += 1
         min_l = float(rec.get("min_lidar_m", 25.0))
         dt_s = float(rec.get("dt_s", 1.0 / 30.0))
         dist_goal = _as_float(rec.get("dist_goal_m"), 0.0)
@@ -458,6 +463,22 @@ class DatasetPipeline:
             ep_stat["violation_count"] = int(ep_stat.get("violation_count") or 0) + 1
         _refresh_episode_metrics(ep_stat)
 
+        self._chart_ring.append({
+            "step": int(rec.get("step", self._total_count) or 0),
+            "episode": ep,
+            "episode_step": int(rec.get("episode_step", ep_stat["steps"]) or 0),
+            "reward": round(rew, 5),
+            "episode_reward": round(_as_float(rec.get("episode_reward", ep_stat["total_reward"])), 4),
+            "dist_goal_m": round(dist_goal, 3),
+            "control_effort": round(effort, 4),
+            "policy_loss": round(_as_float(rec.get("policy_loss"), 0.0), 6),
+            "value_loss": round(_as_float(rec.get("value_loss"), 0.0), 6),
+            "bc_loss": round(_as_float(rec.get("bc_loss"), 0.0), 6),
+            "user_data_loss": round(_as_float(rec.get("user_data_loss"), 0.0), 6),
+            "completion_pct": round(_as_float(ep_stat.get("completion_pct"), 0.0), 1),
+            "control_source": src,
+        })
+
         if append_disk:
             self._pending_disk.append(json.dumps(rec))
             if len(self._pending_disk) >= 32:
@@ -489,6 +510,9 @@ class DatasetPipeline:
             self._human_count = 0
             self._ai_count = 0
             self._crash_count = 0
+            self._reward_sum = 0.0
+            self._reward_count = 0
+            self._chart_ring.clear()
             self._episodes.clear()
             if self.jsonl_path.exists():
                 try:
@@ -508,11 +532,8 @@ class DatasetPipeline:
             efforts = [_as_float(e.get("mean_control_effort")) for e in episodes]
             successes = sum(1 for e in episodes if e.get("success"))
             violations = sum(int(e.get("violation_count") or 0) for e in episodes)
-            reward_sum = 0.0
-            reward_n = 0
-            for row in self._rows:
-                reward_sum += _as_float(row.get("reward"))
-                reward_n += 1
+            reward_sum = self._reward_sum
+            reward_n = self._reward_count
             fields = sorted(self._rows[-1].keys()) if self._rows else [
                 "index", "step", "episode", "episode_step", "timestamp", "control_source",
                 "reward", "action", "obs", "position", "velocity", "quaternion",
@@ -575,6 +596,19 @@ class DatasetPipeline:
             rows = [r for r in rows if int(r.get("env_id", 0)) == int(env_id)]
         return rows
 
+    def get_chart_points(self, limit: int = 240) -> List[Dict[str, Any]]:
+        lim = max(1, min(300, int(limit)))
+        with self._lock:
+            n = len(self._chart_ring)
+            if n <= lim:
+                return list(self._chart_ring)
+            out: List[Dict[str, Any]] = []
+            it = reversed(self._chart_ring)
+            for _ in range(lim):
+                out.append(next(it))
+            out.reverse()
+            return out
+
     def query_transitions(
         self,
         *,
@@ -583,19 +617,48 @@ class DatasetPipeline:
         source: str = "all",
         episode: Optional[int] = None,
         env_id: Optional[int] = None,
+        tail: bool = False,
     ) -> Dict[str, Any]:
         limit = max(1, min(1000, int(limit)))
         offset = max(0, int(offset))
         with self._lock:
+            if tail and (not source or source == "all") and episode is None and env_id is None:
+                total = len(self._rows)
+                page_rev: List[Dict[str, Any]] = []
+                it = reversed(self._rows)
+                # Skip `offset` newest rows, then collect up to `limit`
+                skipped = 0
+                for row in it:
+                    if skipped < offset:
+                        skipped += 1
+                        continue
+                    page_rev.append(row)
+                    if len(page_rev) >= limit:
+                        break
+                page_rev.reverse()
+                return {
+                    "rows": page_rev,
+                    "transitions": page_rev,
+                    "total": total,
+                    "limit": limit,
+                    "offset": offset,
+                    "tail": True,
+                }
             filtered = self._filter_rows(source=source, episode=episode, env_id=env_id)
             total = len(filtered)
-            page = filtered[offset : offset + limit]
+            if tail:
+                end = max(0, total - offset)
+                start = max(0, end - limit)
+                page = filtered[start:end]
+            else:
+                page = filtered[offset : offset + limit]
             return {
                 "rows": page,
                 "transitions": page,
                 "total": total,
                 "limit": limit,
                 "offset": offset,
+                "tail": bool(tail),
             }
 
     def export(self, cfg: ExportConfig) -> Dict[str, Any]:
