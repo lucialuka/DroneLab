@@ -73,6 +73,9 @@ class ActuatorSpec(BaseModel):
     no_load_current_a: float = 0.5
     max_current_a: float = 25.0
     motor_time_constant_s: float = 0.03
+    motor_tau_down_s: Optional[float] = None
+    coaxial_efficiency: float = 1.0
+    blade_flapping_coeff: float = 0.015
     rotor_inertia_kgm2: float = 1.5e-5
     prop_diameter_m: float = 0.254
     prop_pitch_m: float = 0.114
@@ -146,6 +149,10 @@ class RobotSpec(BaseModel):
     name: str = "PX4 Holybro X500 V2"
     manufacturer: str = "Holybro / PX4"
     category: RobotCategory = "quadrotor_x"
+    family_id: Optional[str] = None
+    family_name: Optional[str] = None
+    size_label: Optional[str] = None
+    size_rank: int = 0
     description: str = "Open-source PX4 research quadrotor platform."
     open_source_repo: Optional[str] = "https://github.com/PX4/PX4-Autopilot"
     mass_kg: float = 1.65
@@ -173,6 +180,8 @@ class RobotSpec(BaseModel):
     model_asset_url: Optional[str] = None
     model_format: Optional[str] = None
     procedural_style: Optional[str] = "quad_x_carbon"
+    structure_profile: Dict[str, Any] = Field(default_factory=dict)
+    control_profile: Dict[str, Any] = Field(default_factory=dict)
     derived_metrics: Optional[DerivedMetrics] = None
 
 
@@ -216,6 +225,13 @@ class PhysicsParams(BaseModel):
     ground_effect_enabled: bool = True
     vortex_ring_enabled: bool = True
     physics_hz: int = 240
+    sim2real_enabled: bool = False
+    action_delay_ms: float = 0.0
+    obs_delay_ms: float = 0.0
+    use_noisy_obs: bool = False
+    rotor_gyro_enabled: bool = True
+    air_density_thrust_scaling: bool = True
+    asymmetric_motor_lag: bool = True
 
 
 class TerrainData(BaseModel):
@@ -334,6 +350,15 @@ class DomainRandomizationConfig(BaseModel):
     spawn_jitter_m: float = 1.5
     obstacle_jitter_m: float = 0.0
     extra_obstacles: int = 0
+    com_offset_jitter_m: float = 0.0
+    inertia_scale_range: List[float] = Field(default_factory=lambda: [1.0, 1.0])
+    motor_kt_scale_range: List[float] = Field(default_factory=lambda: [1.0, 1.0])
+    motor_tau_scale_range: List[float] = Field(default_factory=lambda: [1.0, 1.0])
+    drag_scale_range: List[float] = Field(default_factory=lambda: [1.0, 1.0])
+    action_delay_ms_range: List[float] = Field(default_factory=lambda: [0.0, 0.0])
+    sensor_noise_scale_range: List[float] = Field(default_factory=lambda: [1.0, 1.0])
+    friction_scale_range: List[float] = Field(default_factory=lambda: [1.0, 1.0])
+    hide_wind_in_obs: bool = False
 
 
 class RLConfig(BaseModel):
@@ -371,6 +396,10 @@ class RLConfig(BaseModel):
     selected_model_id: Optional[str] = None
     adaptive_control_enabled: bool = True
     control_config: Optional[Dict[str, float]] = None
+    user_data_enabled: bool = True
+    user_data_weight: float = 1.0
+    user_data_batch_size: int = 32
+    fresh_model_on_start: bool = True
 
 
 class ModelHostConfig(BaseModel):
@@ -463,6 +492,10 @@ class SimFrame(BaseModel):
     policy_loss: float = 0.0
     value_loss: float = 0.0
     bc_loss: float = 0.0
+    user_data_loss: float = 0.0
+    user_data_samples: int = 0
+    active_user_datasets: int = 0
+    sim2real_latency_ms: float = 0.0
     state: SimStateSnapshot = Field(default_factory=SimStateSnapshot)
     active_incidents: List[Dict[str, Any]] = Field(default_factory=list)
     events: List[Dict[str, Any]] = Field(default_factory=list)
@@ -579,3 +612,33 @@ class JobStatusResponse(BaseModel):
     message: str
     result: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
+
+
+class UserDatasetConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    active: Optional[bool] = None
+    mix_weight: Optional[float] = None
+    training_mode: Optional[Literal["bc_aux", "offline_rl_cql", "hybrid_bc_rl"]] = None
+    obs_keys: Optional[List[str]] = None
+    action_keys: Optional[List[str]] = None
+    reward_key: Optional[str] = None
+    next_obs_key: Optional[str] = None
+    done_key: Optional[str] = None
+    episode_key: Optional[str] = None
+
+
+class SysIDFitRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    dataset_id: Optional[str] = None
+    apply_to_robot: bool = False
+
+
+class NewSimulationRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    archive_current: bool = True
+    clear_dataset: bool = True
+    reset_robot_pose: bool = True
+    rl_config: Optional[RLConfig] = None
