@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.ai.lucia import agent, llm
 from backend.ai.lucia.attachments import resolve_many, save_attachment
+from backend.ai.model_routes import available_routes, paid_allowed_on_server
+from backend.ai.oauth import get_oauth_manager
 from backend.ai.router import _enforce_rate_limit
 from backend.config import AI_MAX_PROMPT_CHARS, AI_RATE_LIMIT_PER_DAY, AI_RATE_LIMIT_PER_MIN, is_public_mode
 
@@ -56,17 +58,48 @@ def _stream(gen: AsyncIterator[str]) -> StreamingResponse:
 @lucia_router.get("/status")
 async def status() -> Dict[str, Any]:
     connection = llm.resolve_connection()
-    if connection.kind in ("triad", "relay"):
-        models = ["Nemotron 3 Ultra", "Muse Ember 1.1", "DeepSeek"]
+    oauth_connected = (
+        []
+        if is_public_mode()
+        else [p for p, st in get_oauth_manager().get_public_status().items() if st.get("connected")]
+    )
+    if connection.kind == "relay":
+        health = await llm.check_relay_health()
+        models = ["DeepSeek-V4.1-Flash", "Nemotron 3.5 Super VL", "Nemotron 3.5 Lightning"]
+        active_models = [llm.short_model(m) for m in (health.get("models") or [])] or models
+        reachable = bool(health.get("reachable"))
+        detail = str(health.get("detail") or "")
+    elif connection.kind == "triad":
+        models = ["DeepSeek-V4.1-Flash", "Nemotron 3.5 Super VL", "Nemotron 3.5 Lightning"]
+        seen_models: List[str] = []
+        allow_paid = paid_allowed_on_server()
+        for role in ("analyst", "math", "builder"):
+            for _, model_id, _ in available_routes(role, allow_paid=allow_paid)[:1]:
+                sm = llm.short_model(model_id)
+                if sm and sm not in seen_models:
+                    seen_models.append(sm)
+        active_models = seen_models or models
+        reachable = bool(seen_models)
+        detail = f"Using configured API keys ({len(active_models)} active model(s))."
     elif connection.kind == "offline":
         models = []
+        active_models = []
+        reachable = False
+        detail = "No AI model configured or reachable; offline commands available."
     else:
         models = [llm.short_model(connection.model or connection.provider)]
+        active_models = list(models)
+        reachable = True
+        detail = f"Using {connection.kind} ({connection.provider})."
     return {
         "name": "Lucia",
         "connection": connection.kind,
         "provider": connection.provider,
         "models": models,
+        "active_models": active_models,
+        "reachable": reachable,
+        "detail": detail,
+        "oauth_connected": oauth_connected,
         "modes": list(agent.MODES),
         "efforts": list(agent.EFFORTS),
         "public_mode": is_public_mode(),

@@ -431,12 +431,18 @@ async def stream_ai_assist(
     active_p = (provider_override or store.get_active_provider() or "openrouter").lower()
     active_m = model_override or store.get_active_model() or None
     oauth_bearer: Optional[str] = None
+    oauth_provider: Optional[str] = None
+    oauth_meta: Optional[Dict[str, Any]] = None
     call_provider = active_p
     if active_p == "openai_codex":
         oauth_bearer = await oauth.get_access_token("openai_codex")
+        oauth_provider = "openai_codex"
+        oauth_meta = oauth.get_oauth_metadata("openai_codex")
         call_provider = "openai"
     elif active_p == "google_gemini":
         oauth_bearer = await oauth.get_access_token("google_gemini")
+        oauth_provider = "google_gemini"
+        oauth_meta = oauth.get_oauth_metadata("google_gemini")
         call_provider = "gemini"
 
     display_model = active_m or store.get_provider_entry(call_provider)["model"]
@@ -450,6 +456,8 @@ async def stream_ai_assist(
         provider=call_provider,
         model=active_m,
         oauth_bearer=oauth_bearer,
+        oauth_provider=oauth_provider,
+        oauth_meta=oauth_meta,
         system_prompt=f"You are DroneLab AI Engineering Copilot. {_schema_instruction(effective_task)}",
         user_prompt=f"Task: {effective_task}\nUser Prompt: {prompt}\nContext: {context_summary}",
         max_tokens=2600,

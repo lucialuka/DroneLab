@@ -170,6 +170,7 @@ class LuciaRun:
         self.snapshot: Optional[Dict[str, Any]] = None
         self.final = ""
         self.fallback = False
+        self._relay_failed_reason = ""
 
     # -- tool execution ------------------------------------------------------
 
@@ -295,12 +296,17 @@ class LuciaRun:
             finally:
                 if not gathered.done():
                     gathered.cancel()
+            relay_down = False
             for role, res in zip(group, gathered.result()):
                 text = get_provider_store().redact(res.get("text", "")).strip()
                 if res.get("ok"):
                     notes[role] = text[:1500]
+                elif connection.kind == "relay" and _is_relay_unreachable(str(res.get("error") or "")):
+                    relay_down = True
                 yield _sse({"type": "advisor", "role": role, "status": "done" if res.get("ok") else "failed",
                             "model": llm.short_model(res.get("model") or llm.ROLE_NAMES[role]), "text": text[:600]})
+            if relay_down:
+                break
         yield notes
 
     # -- main loop -----------------------------------------------------------
@@ -336,6 +342,27 @@ class LuciaRun:
         if connection.kind != "offline":
             async for item in self._agent_loop(connection, message, attached, context):
                 yield item
+            if connection.kind == "relay" and self.fallback and not self.results:
+                alts = llm.resolve_fallback_connections(exclude=connection)
+                reason = self._relay_failed_reason or "relay returned 404 or is unreachable"
+                yield _sse({
+                    "type": "notice",
+                    "text": (
+                        f"Hosted Lucia relay is unreachable ({reason}). "
+                        "Configure NVIDIA_API_KEY / OPENROUTER_API_KEY, connect OpenAI or Google OAuth, "
+                        "or set DRONELAB_LUCIA_RELAY_URL."
+                    ),
+                })
+                for alt in alts:
+                    self.fallback = False
+                    yield _sse({
+                        "type": "notice",
+                        "text": f"Trying local {alt.kind} connection ({alt.provider or 'triad'})...",
+                    })
+                    async for item in self._agent_loop(alt, message, attached, context):
+                        yield item
+                    if not self.fallback:
+                        break
         if connection.kind == "offline" or self.fallback:
             async for item in self._offline(message, attachments):
                 yield item
@@ -369,7 +396,10 @@ class LuciaRun:
                 reason = get_provider_store().redact(str(res.get("error") or "no reply"))[:200]
                 if not self.results:
                     self.fallback = True
-                    yield _sse({"type": "notice", "text": f"{reason} Using offline commands instead."})
+                    if connection.kind == "relay" and _is_relay_unreachable(reason):
+                        self._relay_failed_reason = reason
+                    else:
+                        yield _sse({"type": "notice", "text": f"{reason} Using offline commands instead."})
                 else:
                     self.final = f"I stopped early because the model failed: {reason}"
                 return
@@ -491,6 +521,11 @@ class LuciaRun:
         self.final = "Plan finished.\n" + "\n".join(lines)
         async for item in self._finish("Run the plan"):
             yield item
+
+
+def _is_relay_unreachable(error: str) -> bool:
+    low = (error or "").lower()
+    return any(tok in low for tok in ("404", "unreachable", "not found", "connect", "timeout", "502", "503", "504"))
 
 
 def undo_run(app: Any, session: Session, run_id: str) -> Dict[str, Any]:

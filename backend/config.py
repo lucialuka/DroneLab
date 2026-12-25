@@ -89,16 +89,16 @@ AI_MAX_PROMPT_CHARS = max(256, int(os.getenv("AI_MAX_PROMPT_CHARS", "6000")))
 
 # Default AI Triad models (free collaborative triad)
 DEFAULT_NVIDIA_MODEL = os.getenv(
-    "DEFAULT_NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"
+    "DEFAULT_NVIDIA_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"
 )
 OPENROUTER_MUSE_MODEL = os.getenv(
-    "OPENROUTER_MUSE_MODEL", "meta/muse-ember-1.1"
+    "OPENROUTER_MUSE_MODEL", "nvidia/nemotron-3.5-lightning:free"
 )
 OPENROUTER_DEEPSEEK_MODEL = os.getenv(
     "OPENROUTER_DEEPSEEK_MODEL", "deepseek/deepseek-v4.1-flash"
 )
 OPENROUTER_NEMOTRON_FALLBACK = os.getenv(
-    "OPENROUTER_NEMOTRON_FALLBACK", "nvidia/nemotron-3-ultra-550b-a55b:free"
+    "OPENROUTER_NEMOTRON_FALLBACK", "nvidia/nemotron-3.5-super-vl:free"
 )
 
 # Env key names (internal read only — never expose raw values over HTTP/WS!)

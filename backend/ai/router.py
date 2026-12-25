@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
+from backend.ai.model_routes import call_role
 from backend.ai.oauth import get_oauth_manager
 from backend.ai.orchestrator import stream_ai_assist
 from backend.ai.providers import chat_completion, get_provider_store
@@ -100,6 +101,14 @@ class OAuthCompletePayload(BaseModel):
     import_local: bool = False
 
 
+class OAuthClientConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    google_client_id: Optional[str] = None
+    google_client_secret: Optional[str] = None
+    google_project_id: Optional[str] = None
+
+
 class AIAssistPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -159,43 +168,46 @@ async def test_ai_connection(payload: AITestPayload, request: Request) -> Dict[s
                 "fallback_mode": True,
                 "message": "No external API keys detected; deterministic Smart Fallback ready.",
             }
-        # Test the first configured triad route
-        target = next(v for v in routes.values() if v["configured"])
-        res = await chat_completion(
-            provider=target["provider"],
-            model=(None if public else payload.model) or target["model"],
-            base_url=target["base_url"],
+        # Test triad via call_role so dead 404/empty routes fail over and cool down
+        res = await call_role(
+            "analyst",
             system_prompt="Reply strictly with OK.",
             user_prompt="Ping",
-            max_tokens=8,
-            timeout_s=15.0,
+            max_tokens=128,
+            timeout_s=20.0,
         )
         return {
             "ok": res["ok"],
-            "provider": target["provider"],
-            "model": res["model"],
-            "latency_ms": res["latency_ms"],
+            "provider": res.get("provider") or "triad",
+            "model": res.get("model", ""),
+            "latency_ms": res.get("latency_ms", 0.0),
             "fallback_mode": not res["ok"],
             "message": "Connected" if res["ok"] else "",
-            "error": store.redact(res["error"]) if not res["ok"] else "",
+            "error": store.redact(res.get("error", "")) if not res["ok"] else "",
         }
 
     oauth_bearer: Optional[str] = None
+    oauth_provider: Optional[str] = None
+    oauth_meta: Optional[Dict[str, Any]] = None
     call_provider = p
     if p in ("openai_codex", "google_gemini"):
         oauth_bearer = await oauth.get_access_token(p)
         if not oauth_bearer:
             return {"ok": False, "provider": p, "error": f"{p} is not connected via OAuth yet."}
+        oauth_provider = p
+        oauth_meta = oauth.get_oauth_metadata(p)
         call_provider = "openai" if p == "openai_codex" else "gemini"
 
     res = await chat_completion(
         provider=call_provider,
         model=payload.model,
         oauth_bearer=oauth_bearer,
+        oauth_provider=oauth_provider,
+        oauth_meta=oauth_meta,
         system_prompt="Reply strictly with OK.",
         user_prompt="Ping",
-        max_tokens=8,
-        timeout_s=15.0,
+        max_tokens=128,
+        timeout_s=20.0,
     )
     return {
         "ok": res["ok"],
@@ -206,6 +218,28 @@ async def test_ai_connection(payload: AITestPayload, request: Request) -> Dict[s
         "message": "Connected" if res["ok"] else "",
         "error": store.redact(res["error"]) if not res["ok"] else "",
     }
+
+
+@ai_router.get("/oauth/{provider}/status")
+async def oauth_status(provider: str) -> Dict[str, Any]:
+    if is_public_mode():
+        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
+    if provider not in ("openai_codex", "google_gemini"):
+        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
+    return get_oauth_manager().get_provider_status(provider)
+
+
+@ai_router.put("/oauth/{provider}/client")
+async def oauth_client_config(provider: str, payload: OAuthClientConfigPayload) -> Dict[str, Any]:
+    if is_public_mode():
+        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
+    if provider != "google_gemini":
+        raise HTTPException(status_code=400, detail=f"Custom client config is only supported for google_gemini, got: {provider}")
+    return get_oauth_manager().set_google_client_config(
+        client_id=payload.google_client_id,
+        client_secret=payload.google_client_secret,
+        project_id=payload.google_project_id,
+    )
 
 
 @ai_router.post("/oauth/{provider}/start")

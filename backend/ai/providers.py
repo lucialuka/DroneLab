@@ -7,6 +7,8 @@ Security invariant:
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import math
 import os
@@ -255,7 +257,7 @@ class AIProviderStore:
         if nv_key:
             nemotron = {
                 "role": "Physics & Control Math Solver",
-                "label": "Nemotron 3 Ultra",
+                "label": "Nemotron 3.5 Super VL",
                 "provider": "nvidia",
                 "model": DEFAULT_NVIDIA_MODEL,
                 "base_url": "https://integrate.api.nvidia.com/v1",
@@ -267,7 +269,7 @@ class AIProviderStore:
         elif or_key:
             nemotron = {
                 "role": "Physics & Control Math Solver",
-                "label": "Nemotron 3 Ultra (OR Free)",
+                "label": "Nemotron 3.5 Super VL (OR Free)",
                 "provider": "openrouter",
                 "model": OPENROUTER_NEMOTRON_FALLBACK,
                 "base_url": "https://openrouter.ai/api/v1",
@@ -279,7 +281,7 @@ class AIProviderStore:
         else:
             nemotron = {
                 "role": "Physics & Control Math Solver",
-                "label": "Nemotron 3 Ultra",
+                "label": "Nemotron 3.5 Super VL",
                 "provider": "nvidia",
                 "model": DEFAULT_NVIDIA_MODEL,
                 "base_url": "https://integrate.api.nvidia.com/v1",
@@ -291,7 +293,7 @@ class AIProviderStore:
 
         muse = {
             "role": "3D Geometry, World & Incident Builder",
-            "label": "Meta Muse Ember 1.1",
+            "label": "Nemotron 3.5 Lightning (OR Free)" if "nemotron" in OPENROUTER_MUSE_MODEL else "Meta Muse Ember 1.1",
             "provider": "openrouter",
             "model": OPENROUTER_MUSE_MODEL,
             "base_url": "https://openrouter.ai/api/v1",
@@ -389,6 +391,126 @@ def clamp_effort(model: str, effort: str) -> str:
     return higher[0] if higher else supported[-1]
 
 
+_CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses"
+_CODEX_DEFAULT_MODELS = ("gpt-5.1-codex-mini", "gpt-5.1-codex", "codex-mini-latest")
+_CLOUDCODE_BASE_URL = "https://cloudcode-pa.googleapis.com/v1internal"
+_GEMINI_PROJECT_CACHE: Dict[str, str] = {}
+
+
+def clear_gemini_project_cache() -> None:
+    """Clear the cached Cloud Code Assist project lookup map (used by tests)."""
+    _GEMINI_PROJECT_CACHE.clear()
+
+
+def _decode_jwt_claims(token: str) -> Dict[str, Any]:
+    if not token or token.count(".") < 2:
+        return {}
+    try:
+        part = token.split(".")[1]
+        padded = part + "=" * (-len(part) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        return claims if isinstance(claims, dict) else {}
+    except Exception:
+        return {}
+
+
+def _extract_chatgpt_account_id(token: str, oauth_meta: Optional[Dict[str, Any]] = None) -> str:
+    if oauth_meta and oauth_meta.get("account_id"):
+        return str(oauth_meta["account_id"]).strip()
+    claims = _decode_jwt_claims(token)
+    auth_claim = claims.get("https://api.openai.com/auth")
+    if isinstance(auth_claim, dict) and auth_claim.get("chatgpt_account_id"):
+        return str(auth_claim["chatgpt_account_id"]).strip()
+    if claims.get("chatgpt_account_id"):
+        return str(claims["chatgpt_account_id"]).strip()
+    return ""
+
+
+def _parse_codex_sse(body: str) -> Tuple[str, str]:
+    """Parse Codex Responses API SSE payload into (text, error)."""
+    deltas: List[str] = []
+    completed_text = ""
+    error_msg = ""
+    saw_sse_data = False
+
+    def _extract_output_text(obj: Any) -> str:
+        if not isinstance(obj, dict):
+            return ""
+        if isinstance(obj.get("output_text"), str) and obj["output_text"].strip():
+            return obj["output_text"]
+        parts: List[str] = []
+        for item in obj.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            for block in item.get("content") or []:
+                if isinstance(block, dict) and block.get("type") in ("output_text", "text"):
+                    txt = block.get("text")
+                    if isinstance(txt, str):
+                        parts.append(txt)
+        return "".join(parts)
+
+    for raw_line in (body or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(":") or line.startswith("event:"):
+            continue
+        if not line.startswith("data:"):
+            continue
+        saw_sse_data = True
+        data_str = line[5:].strip()
+        if not data_str or data_str == "[DONE]":
+            continue
+        try:
+            evt = json.loads(data_str)
+        except Exception:
+            continue
+        if not isinstance(evt, dict):
+            continue
+        etype = evt.get("type")
+        if etype == "response.output_text.delta":
+            delta = evt.get("delta")
+            if isinstance(delta, str):
+                deltas.append(delta)
+        elif etype == "response.output_text.done":
+            if isinstance(evt.get("text"), str) and evt["text"]:
+                completed_text = evt["text"]
+        elif etype == "response.completed":
+            extracted = _extract_output_text(evt.get("response"))
+            if extracted:
+                completed_text = extracted
+        elif etype == "response.failed":
+            err = (evt.get("response") or {}).get("error") or {}
+            if isinstance(err, dict) and err.get("message"):
+                error_msg = str(err["message"])
+            else:
+                error_msg = "Codex response failed."
+        elif etype == "error":
+            err = evt.get("error") or evt
+            error_msg = str(err.get("message") if isinstance(err, dict) else err)
+
+    text = "".join(deltas).strip() or completed_text.strip()
+    if not text and not saw_sse_data and (body or "").lstrip().startswith("{"):
+        try:
+            parsed = json.loads(body)
+            text = _extract_output_text(parsed).strip()
+        except Exception:
+            pass
+    return text, error_msg
+
+
+def _extract_gemini_text(data: Dict[str, Any]) -> str:
+    resp_obj = data.get("response") if isinstance(data.get("response"), dict) else None
+    cands = (resp_obj.get("candidates") if resp_obj else None) or data.get("candidates") or []
+    parts = cands[0].get("content", {}).get("parts", []) if cands and isinstance(cands[0], dict) else []
+    return "".join(pt.get("text", "") for pt in parts if isinstance(pt, dict))
+
+
+def _redact_local(store: AIProviderStore, text: str, extra_secret: Optional[str] = None) -> str:
+    out = store.redact(text)
+    if extra_secret and len(extra_secret) >= 8 and extra_secret in out:
+        out = out.replace(extra_secret, mask_secret(extra_secret))
+    return out
+
+
 async def chat_completion(
     *,
     provider: str,
@@ -397,6 +519,8 @@ async def chat_completion(
     user_prompt: str,
     base_url: Optional[str] = None,
     oauth_bearer: Optional[str] = None,
+    oauth_provider: Optional[str] = None,
+    oauth_meta: Optional[Dict[str, Any]] = None,
     temperature: float = 0.25,
     max_tokens: int = 1800,
     timeout_s: float = 35.0,
@@ -455,6 +579,7 @@ async def chat_completion(
         return resp
 
     t0 = time.perf_counter()
+    codex_error = ""
     try:
         async with httpx.AsyncClient(timeout=timeout_s) as client:
             if protocol == "anthropic":
@@ -481,18 +606,7 @@ async def chat_completion(
                 text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict))
 
             elif protocol == "gemini":
-                if oauth_bearer:
-                    url = f"{eff_base}/models/{eff_model}:generateContent"
-                    headers = {
-                        "Authorization": f"Bearer {oauth_bearer}",
-                        "Content-Type": "application/json",
-                    }
-                    params = None
-                else:
-                    url = f"{eff_base}/models/{eff_model}:generateContent"
-                    headers = {"Content-Type": "application/json"}
-                    params = {"key": api_key}
-                payload = {
+                inner_payload: Dict[str, Any] = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [
                         {"role": "model" if t["role"] == "assistant" else "user", "parts": [{"text": t["content"]}]}
@@ -500,19 +614,147 @@ async def chat_completion(
                     ],
                     "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
                 }
-                extra = {}
+                thinking_extra: Dict[str, Any] = {}
                 if reasoning_effort:
-                    extra = {
+                    thinking_extra = {
                         "generationConfig": {
-                            **payload["generationConfig"],
+                            **inner_payload["generationConfig"],
                             "thinkingConfig": {"thinkingBudget": _THINKING_BUDGET.get(reasoning_effort, 4096)},
                         }
                     }
-                resp = await _post(client, url, payload, extra, headers=headers, params=params)
-                data = resp.json()
-                cands = data.get("candidates", [])
-                parts = cands[0].get("content", {}).get("parts", []) if cands else []
-                text = "".join(pt.get("text", "") for pt in parts if isinstance(pt, dict))
+
+                if oauth_bearer:
+                    meta_project = str((oauth_meta or {}).get("project_id") or "").strip()
+                    oauth_headers = {
+                        "Authorization": f"Bearer {oauth_bearer}",
+                        "Content-Type": "application/json",
+                    }
+                    token_hash = hashlib.sha256(oauth_bearer.encode("utf-8")).hexdigest()[:24]
+                    project_id = _GEMINI_PROJECT_CACHE.get(token_hash, "")
+                    cloudcode_unavailable = False
+
+                    if not project_id:
+                        try:
+                            lca_resp = await client.post(
+                                f"{_CLOUDCODE_BASE_URL}:loadCodeAssist",
+                                headers=oauth_headers,
+                                json={
+                                    "metadata": {
+                                        "ideType": "IDE_UNSPECIFIED",
+                                        "platform": "PLATFORM_UNSPECIFIED",
+                                        "pluginType": "GEMINI",
+                                    }
+                                },
+                            )
+                            if lca_resp.status_code in (403, 404):
+                                cloudcode_unavailable = True
+                            else:
+                                lca_resp.raise_for_status()
+                                lca_data = lca_resp.json()
+                                raw_proj = lca_data.get("cloudaicompanionProject")
+                                if isinstance(raw_proj, dict):
+                                    project_id = str(raw_proj.get("id") or "").strip()
+                                elif isinstance(raw_proj, str):
+                                    project_id = raw_proj.strip()
+                                if not project_id and meta_project:
+                                    project_id = meta_project
+                                if project_id:
+                                    _GEMINI_PROJECT_CACHE[token_hash] = project_id
+                                else:
+                                    cloudcode_unavailable = True
+                        except httpx.HTTPError:
+                            cloudcode_unavailable = True
+
+                    text = ""
+                    if not cloudcode_unavailable and project_id:
+                        cc_req = {**inner_payload, **thinking_extra}
+                        cc_body = {"project": project_id, "model": eff_model, "request": cc_req}
+                        cc_resp = await client.post(
+                            f"{_CLOUDCODE_BASE_URL}:generateContent",
+                            headers=oauth_headers,
+                            json=cc_body,
+                        )
+                        if thinking_extra and cc_resp.status_code in (400, 422):
+                            cc_body["request"] = inner_payload
+                            cc_resp = await client.post(
+                                f"{_CLOUDCODE_BASE_URL}:generateContent",
+                                headers=oauth_headers,
+                                json=cc_body,
+                            )
+                        if cc_resp.status_code in (403, 404):
+                            cloudcode_unavailable = True
+                        else:
+                            cc_resp.raise_for_status()
+                            text = _extract_gemini_text(cc_resp.json())
+
+                    if cloudcode_unavailable:
+                        gl_headers = dict(oauth_headers)
+                        if meta_project:
+                            gl_headers["x-goog-user-project"] = meta_project
+                        url = f"{eff_base}/models/{eff_model}:generateContent"
+                        resp = await _post(client, url, inner_payload, thinking_extra, headers=gl_headers)
+                        text = _extract_gemini_text(resp.json())
+                else:
+                    url = f"{eff_base}/models/{eff_model}:generateContent"
+                    headers = {"Content-Type": "application/json"}
+                    params = {"key": api_key}
+                    resp = await _post(client, url, inner_payload, thinking_extra, headers=headers, params=params)
+                    text = _extract_gemini_text(resp.json())
+
+            elif oauth_bearer and p == "openai" and not oauth_bearer.startswith("sk-"):
+                # ChatGPT / Codex OAuth JWT -> Responses API SSE transport
+                account_id = _extract_chatgpt_account_id(oauth_bearer, oauth_meta)
+                codex_headers = {
+                    "Authorization": f"Bearer {oauth_bearer}",
+                    "Content-Type": "application/json",
+                    "Accept": "text/event-stream",
+                    "originator": "codex_cli_rs",
+                    "OpenAI-Beta": "responses=experimental",
+                }
+                if account_id:
+                    codex_headers["ChatGPT-Account-Id"] = account_id
+
+                requested = (model or "").strip()
+                codex_models: List[str] = []
+                if requested and requested != BYOK_DEFAULTS["openai"]["model"]:
+                    codex_models.append(requested)
+                for m in _CODEX_DEFAULT_MODELS:
+                    if m not in codex_models:
+                        codex_models.append(m)
+
+                codex_input = [
+                    {
+                        "role": t["role"],
+                        "content": [
+                            {
+                                "type": "output_text" if t["role"] == "assistant" else "input_text",
+                                "text": t["content"],
+                            }
+                        ],
+                    }
+                    for t in turns
+                ]
+
+                text = ""
+                last_resp: Optional[httpx.Response] = None
+                for idx, cand_model in enumerate(codex_models):
+                    eff_model = cand_model
+                    codex_payload = {
+                        "model": cand_model,
+                        "instructions": system_prompt or "You are Lucia, the DroneLab engineering assistant.",
+                        "input": codex_input,
+                        "store": False,
+                        "stream": True,
+                    }
+                    resp = await client.post(_CODEX_RESPONSES_URL, json=codex_payload, headers=codex_headers)
+                    last_resp = resp
+                    if resp.status_code in (400, 404, 422) and idx < len(codex_models) - 1:
+                        continue
+                    resp.raise_for_status()
+                    text, codex_error = _parse_codex_sse(resp.text)
+                    break
+                if last_resp is not None and not last_resp.is_success:
+                    last_resp.raise_for_status()
 
             else:
                 # OpenAI-compatible protocol (NVIDIA NIM, OpenRouter, OpenAI, DeepSeek, Qwen, Ollama/Custom)
@@ -552,22 +794,25 @@ async def chat_completion(
                     text = rc
 
         latency = round((time.perf_counter() - t0) * 1000.0, 1)
+        err_out = ""
+        if not text.strip():
+            err_out = _redact_local(store, codex_error or "Empty response from provider.", oauth_bearer)
         return {
             "ok": bool(text.strip()),
             "text": text.strip(),
             "model": eff_model,
-            "provider": p,
+            "provider": oauth_provider or p,
             "latency_ms": latency,
-            "error": "" if text.strip() else "Empty response from provider.",
+            "error": err_out,
         }
     except httpx.HTTPStatusError as exc:
         latency = round((time.perf_counter() - t0) * 1000.0, 1)
-        detail = store.redact(f"HTTP {exc.response.status_code}: {exc.response.text[:220]}")
+        detail = _redact_local(store, f"HTTP {exc.response.status_code}: {exc.response.text[:220]}", oauth_bearer)
         return {
             "ok": False,
             "text": "",
             "model": eff_model,
-            "provider": p,
+            "provider": oauth_provider or p,
             "latency_ms": latency,
             "error": detail,
         }
@@ -578,9 +823,9 @@ async def chat_completion(
             "ok": False,
             "text": "",
             "model": eff_model,
-            "provider": p,
+            "provider": oauth_provider or p,
             "latency_ms": latency,
-            "error": store.redact(f"{type(exc).__name__}: {msg}"[:240] if type(exc).__name__ not in msg else msg[:240]),
+            "error": _redact_local(store, f"{type(exc).__name__}: {msg}"[:240] if type(exc).__name__ not in msg else msg[:240], oauth_bearer),
         }
 
 
