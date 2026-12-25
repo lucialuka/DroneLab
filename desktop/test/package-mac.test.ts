@@ -17,14 +17,14 @@ test('mac pack: artifacts copy from the temp output into release/', () => {
   const fromDir = makeTempDir('dronelab-pack-from-');
   const toDir = makeTempDir('dronelab-pack-to-');
   try {
-    fs.writeFileSync(path.join(fromDir, 'DroneLab-1.1.1-arm64.dmg'), 'dmg');
+    fs.writeFileSync(path.join(fromDir, 'DroneLab-1.2.0-arm64.dmg'), 'dmg');
     fs.mkdirSync(path.join(fromDir, 'mac-arm64', 'DroneLab.app', 'Contents'), { recursive: true });
     fs.writeFileSync(path.join(fromDir, 'mac-arm64', 'DroneLab.app', 'Contents', 'Info.plist'), 'plist');
     fs.writeFileSync(path.join(toDir, 'stale.txt'), 'old');
 
     const copied = copyReleaseArtifacts(fromDir, toDir);
-    assert.deepEqual(copied.sort(), ['DroneLab-1.1.1-arm64.dmg', 'mac-arm64']);
-    assert.equal(fs.readFileSync(path.join(toDir, 'DroneLab-1.1.1-arm64.dmg'), 'utf-8'), 'dmg');
+    assert.deepEqual(copied.sort(), ['DroneLab-1.2.0-arm64.dmg', 'mac-arm64']);
+    assert.equal(fs.readFileSync(path.join(toDir, 'DroneLab-1.2.0-arm64.dmg'), 'utf-8'), 'dmg');
     assert.equal(
       fs.readFileSync(path.join(toDir, 'mac-arm64', 'DroneLab.app', 'Contents', 'Info.plist'), 'utf-8'),
       'plist'

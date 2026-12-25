@@ -37,6 +37,16 @@
 
 ---
 
+## 🔥 Why You'll Love DroneLab
+
+- **25+ Ready-to-Fly Robots** — Start instantly with the **Holybro X500 V2**, or switch to racing quads, VTOLs, fixed-wing aircraft, rovers, quadrupeds, humanoids, and underwater ROVs.
+- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas like *Alpine Canyon & River*, or generate real terrain and city skylines straight from the interactive 3D Earth picker.
+- **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
+- **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
+- **Zero-Friction Training & Export** — Train autonomous flight policies live in the studio, take over mid-flight to teach by example, and export clean datasets (JSONL, CSV, Parquet, NPZ, LeRobot) or ONNX models.
+
+---
+
 ## ✨ Inside the Studio
 
 <table>
@@ -69,16 +79,6 @@
     </td>
   </tr>
 </table>
-
----
-
-## 🔥 Why You'll Love DroneLab
-
-- **25+ Ready-to-Fly Robots** — Start instantly with the **Holybro X500 V2**, or switch to racing quads, VTOLs, fixed-wing aircraft, rovers, quadrupeds, humanoids, and underwater ROVs.
-- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas like *Alpine Canyon & River*, or generate real terrain and city skylines straight from the interactive 3D Earth picker.
-- **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
-- **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
-- **Zero-Friction Training & Export** — Train autonomous flight policies live in the studio, take over mid-flight to teach by example, and export clean datasets (JSONL, CSV, Parquet, NPZ, LeRobot) or ONNX models.
 
 ---
 

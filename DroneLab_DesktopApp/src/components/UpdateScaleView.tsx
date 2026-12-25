@@ -71,7 +71,7 @@ export function UpdateScaleView({ config }: UpdateScaleViewProps) {
             Scalable Updates & Release Lifecycle
           </h1>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Built for DroneLab v1.0 and every future release: decouples the rapidly evolving GitHub
+            Built for DroneLab v1.2.0 and every future release: decouples the rapidly evolving GitHub
             web panel and physics backend from the native macOS desktop shell.
           </p>
         </div>
@@ -131,12 +131,12 @@ export function UpdateScaleView({ config }: UpdateScaleViewProps) {
           <div className="space-y-1">
             <div className="text-xs text-slate-500">Published GitHub Release</div>
             <div className="text-sm font-mono text-slate-100 tabular-nums">
-              {status?.latestRelease ? status.latestRelease.tagName : 'None yet (v1.0.0 ready)'}
+              {status?.latestRelease ? status.latestRelease.tagName : 'None yet (v1.2.0 ready)'}
             </div>
             <div className="text-xs text-slate-400">
               {status?.latestRelease
                 ? `${status.latestRelease.assetsCount} release assets`
-                : 'Push tag v1.0.0 to publish .dmg + .zip'}
+                : 'Push tag v1.2.0 to publish .dmg + .zip'}
             </div>
           </div>
 

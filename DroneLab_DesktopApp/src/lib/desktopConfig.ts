@@ -77,7 +77,7 @@ export const DEFAULT_LOCAL_PROFILES: LocalProfile[] = [
 
 export const DEFAULT_BUILD_CONFIG: DesktopBuildConfig = {
   schemaVersion: 1,
-  version: '1.0.0',
+  version: '1.2.0',
   productName: 'DroneLab',
   appId: 'com.lucialuka.dronelab.desktop',
   repoOwner: 'lucialuka',
@@ -106,7 +106,7 @@ export function validateBuildConfig(cfg: DesktopBuildConfig): ValidationErrors {
   const errors: ValidationErrors = {};
 
   if (!SEMVER_RE.test(cfg.version.trim())) {
-    errors.version = 'Use semantic versioning (e.g. 1.0.0 or 1.1.1-beta.1).';
+    errors.version = 'Use semantic versioning (e.g. 1.2.0 or 1.2.0-beta.1).';
   }
   if (!cfg.productName.trim() || cfg.productName.trim().length > 40) {
     errors.productName = 'Product name must be 1–40 characters.';
@@ -144,7 +144,7 @@ export function getMacArtifactFilenames(cfg: DesktopBuildConfig): {
   zip: string | null;
 }[] {
   const safeName = cfg.productName.trim().replace(/\s+/g, '') || 'DroneLab';
-  const ver = cfg.version.trim() || '1.0.0';
+  const ver = cfg.version.trim() || '1.2.0';
   const labels: Record<MacArch, string> = {
     arm64: 'Apple Silicon (M1–M4)',
     x64: 'Mac Intel (x86_64)',

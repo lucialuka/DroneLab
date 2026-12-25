@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. desktop-v1.0.0 or desktop-v1.0.1-beta.1)"
+        description: "Release tag (e.g. desktop-v1.2.0 or desktop-v1.2.0-beta.1)"
         required: false
         default: ""
       prerelease:
@@ -102,7 +102,7 @@ jobs:
           if [ "${{ inputs.prerelease }}" = "true" ] || [[ "$TAG" == *-* && "$TAG" != desktop-v[0-9]*.[0-9]*.[0-9]* ]]; then
             IS_PRE="true"
           fi
-          # Any semver prerelease suffix after desktop-vX.Y.Z- (e.g. desktop-v1.0.1-beta.1)
+          # Any semver prerelease suffix after desktop-vX.Y.Z- (e.g. desktop-v1.2.0-beta.1)
           if [[ "$TAG" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
             IS_PRE="true"
           fi

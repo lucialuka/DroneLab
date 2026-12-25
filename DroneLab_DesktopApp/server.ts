@@ -117,7 +117,7 @@ async function fetchGitHubStatus(force = false): Promise<GitHubStatusPayload> {
   }
 
   const headers = {
-    'User-Agent': 'DroneLab-Desktop-Studio/1.0.0',
+    'User-Agent': 'DroneLab-Desktop-Studio/1.2.0',
     Accept: 'application/vnd.github+json',
   };
 

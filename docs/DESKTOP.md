@@ -1,4 +1,4 @@
-# DroneLab Desktop (macOS — v1.1.1)
+# DroneLab Desktop (macOS — v1.2.0)
 
 Native Electron app for **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)**, macOS 12+. Open the app and the studio is ready. The app starts its own local engine and stops it on quit. There is no separate server to launch and no command to type.
 

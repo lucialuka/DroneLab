@@ -1,4 +1,4 @@
-# DroneLab Desktop for macOS (v1.0.0)
+# DroneLab Desktop for macOS (v1.2.0)
 
 Native macOS desktop wrapper (`.dmg`) for **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)** hosting the local web panel of [`github.com/lucialuka/DroneLab`](https://github.com/lucialuka/DroneLab).
 
@@ -20,6 +20,6 @@ chmod +x scripts/build-dmg.sh
 ```
 
 Output installers are written to `release/`:
-- `DroneLab-1.0.0-arm64.dmg` (Apple Silicon M1/M2/M3/M4)
-- `DroneLab-1.0.0-x64.dmg` (Mac Intel)
-- `DroneLab-1.0.0-arm64-mac.zip` & `DroneLab-1.0.0-x64-mac.zip` (used by `electron-updater`)
+- `DroneLab-1.2.0-arm64.dmg` (Apple Silicon M1/M2/M3/M4)
+- `DroneLab-1.2.0-x64.dmg` (Mac Intel)
+- `DroneLab-1.2.0-arm64-mac.zip` & `DroneLab-1.2.0-x64-mac.zip` (used by `electron-updater`)

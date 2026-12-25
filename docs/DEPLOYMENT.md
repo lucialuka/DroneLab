@@ -77,6 +77,6 @@ After deploying, verify:
 
 ---
 
-## Desktop App (macOS — v1.1.1)
+## Desktop App (macOS — v1.2.0)
 
-Prefer a native app over the browser? Download the `v1.1.1` `.dmg` (`desktop-v1.1.1`) for [Apple Silicon (`arm64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) or [Mac Intel (`x64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg). It uses the same pure black + Anthropic series typography as the web studio and can attach to a local `./start.sh` server, manage its own local workspace, or open the hosted studio at `https://dronelab-web.lucaf.me`. See [DESKTOP.md](DESKTOP.md).
+Prefer a native app over the browser? Download the `v1.2.0` `.dmg` (`desktop-v1.2.0`) for [Apple Silicon (`arm64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) or [Mac Intel (`x64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg). It uses the same pure black + Anthropic series typography as the web studio and can attach to a local `./start.sh` server, manage its own local workspace, or open the hosted studio at `https://dronelab-web.lucaf.me`. See [DESKTOP.md](DESKTOP.md).
