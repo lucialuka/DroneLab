@@ -496,7 +496,7 @@ export const api = {
     client_secret?: string
     project_id?: string
   }) =>
-    requestJson<{ ok?: boolean; has_client_secret?: boolean; client_id?: string; project_id?: string }>(
+    requestJson<{ ok?: boolean; has_client_secret?: boolean; client_id_configured?: boolean; project_id?: string }>(
       '/api/ai/oauth/google_gemini/client',
       {
         method: 'PUT',

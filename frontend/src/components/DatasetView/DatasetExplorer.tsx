@@ -621,6 +621,7 @@ export function DatasetExplorer() {
   const setDatasetSummary = useDroneLabStore((s) => s.setDatasetSummary)
   const setHistoryCount = useDroneLabStore((s) => s.setHistoryCount)
   const setUserDatasetsCount = useDroneLabStore((s) => s.setUserDatasetsCount)
+  const byodHydratedRef = useRef(false)
 
   const [subTab, setSubTab] = useState<DatasetSubTab>(datasetInitialTab ?? 'overview')
   const [secondaryChartMode, setSecondaryChartMode] = useState<'losses' | 'episodes'>('losses')
@@ -760,8 +761,8 @@ export function DatasetExplorer() {
         setAnalytics(data)
         setDatasetSummary(data.summary)
         setEpisodes(data.episodes ?? [])
+        byodHydratedRef.current = true
         setUserDatasets(data.user_datasets ?? [])
-        setUserDatasetsCount((data.user_datasets ?? []).length)
         setHistoryCount(Number(data.history_count ?? 0))
         setCheckpoint(data.checkpoint ?? { available: false })
         if (Array.isArray(data.chart_points) && data.chart_points.length > 0) {
@@ -779,8 +780,13 @@ export function DatasetExplorer() {
         setRefreshing(false)
       }
     },
-    [setDatasetSummary, setHistoryCount, setUserDatasetsCount],
+    [setDatasetSummary, setHistoryCount],
   )
+
+  useEffect(() => {
+    if (!byodHydratedRef.current) return
+    setUserDatasetsCount(userDatasets.length)
+  }, [userDatasets.length, setUserDatasetsCount])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -838,11 +844,8 @@ export function DatasetExplorer() {
     setNotice(null)
     try {
       const res = await api.uploadUserDataset(file)
-      setUserDatasets((prev) => {
-        const next = [res.dataset, ...prev.filter((d) => d.id !== res.dataset.id)]
-        setUserDatasetsCount(next.length)
-        return next
-      })
+      byodHydratedRef.current = true
+      setUserDatasets((prev) => [res.dataset, ...prev.filter((d) => d.id !== res.dataset.id)])
       pushNotice(
         'success',
         `Imported ${res.dataset.name} · ${res.dataset.row_count.toLocaleString()} rows (${res.dataset.source_format.toUpperCase()}, obs ${res.dataset.obs_dim} → act ${res.dataset.action_dim})`,
@@ -1592,11 +1595,7 @@ export function DatasetExplorer() {
                       setUserDatasets((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
                     }
                     onDeleted={(id) =>
-                      setUserDatasets((prev) => {
-                        const next = prev.filter((d) => d.id !== id)
-                        setUserDatasetsCount(next.length)
-                        return next
-                      })
+                      setUserDatasets((prev) => prev.filter((d) => d.id !== id))
                     }
                     onNotice={pushNotice}
                   />

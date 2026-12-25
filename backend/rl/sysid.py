@@ -64,10 +64,10 @@ def _infer_action(row: Dict[str, Any], action_dim: int) -> Optional[np.ndarray]:
     named = _pick_scalar_vec(
         row,
         (
-            ("throttle", "u0", "a0", "action_0", "motor_0"),
-            ("roll", "roll_rate", "u1", "a1", "action_1", "motor_1"),
-            ("pitch", "pitch_rate", "u2", "a2", "action_2", "motor_2"),
-            ("yaw", "yaw_rate", "u3", "a3", "action_3", "motor_3"),
+            ("throttle", "throttle_cmd", "thrust_cmd", "u0", "a0", "action_0", "motor_0"),
+            ("roll", "roll_cmd", "roll_rate", "u1", "a1", "action_1", "motor_1"),
+            ("pitch", "pitch_cmd", "pitch_rate", "u2", "a2", "action_2", "motor_2"),
+            ("yaw", "yaw_cmd", "yaw_rate", "u3", "a3", "action_3", "motor_3"),
         )[: max(1, min(4, action_dim))],
     )
     if named is not None:
@@ -95,10 +95,24 @@ def _extract_state_fields(row: Dict[str, Any], obs_fallback: Any = None) -> Tupl
     src = row.get("state") if isinstance(row.get("state"), dict) else row
     pos = _pick_vec(src, ("position", "pos", "p"), 3)
     if pos is None:
-        pos = _pick_scalar_vec(src, (("x", "pos_x", "px"), ("y", "pos_y", "py"), ("z", "pos_z", "pz")))
+        pos = _pick_scalar_vec(
+            src,
+            (
+                ("x", "x_m", "pos_x", "px"),
+                ("y", "y_m", "pos_y", "py"),
+                ("z", "z_m", "alt", "alt_m", "pos_z", "pz"),
+            ),
+        )
     vel = _pick_vec(src, ("velocity", "vel", "v"), 3)
     if vel is None:
-        vel = _pick_scalar_vec(src, (("vx", "vel_x"), ("vy", "vel_y"), ("vz", "vel_z")))
+        vel = _pick_scalar_vec(
+            src,
+            (
+                ("vx", "vx_mps", "vel_x"),
+                ("vy", "vy_mps", "vel_y"),
+                ("vz", "vz_mps", "vel_z"),
+            ),
+        )
     if vel is None and obs_fallback is not None:
         obs_arr = _to_vec(obs_fallback, 18)
         if obs_arr is not None and obs_arr.size >= 6:
@@ -113,7 +127,14 @@ def _extract_state_fields(row: Dict[str, Any], obs_fallback: Any = None) -> Tupl
 
     omega = _pick_vec(src, ("angular_velocity", "omega", "gyro", "gyro_rads"), 3)
     if omega is None:
-        omega = _pick_scalar_vec(src, (("wx", "p", "gx"), ("wy", "q", "gy"), ("wz", "r", "gz")))
+        omega = _pick_scalar_vec(
+            src,
+            (
+                ("wx", "wx_rads", "p", "gx"),
+                ("wy", "wy_rads", "q", "gy"),
+                ("wz", "wz_rads", "r", "gz"),
+            ),
+        )
     if omega is None:
         omega = np.zeros(3, dtype=np.float64)
 

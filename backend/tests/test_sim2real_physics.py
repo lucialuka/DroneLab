@@ -444,7 +444,7 @@ def test_control_mixer_profile_airmode_and_anti_windup() -> None:
 
 
 def test_adaptive_control_uses_structure_and_control_profiles() -> None:
-    base = get_default_robot()
+    base = get_default_robot().model_copy(update={"structure_profile": {}, "control_profile": {}})
     env = _flat_env()
     c_base, sum_base = derive_context_control_config(base, env, task="obstacle_avoidance")
     assert sum_base["structure_profile_used"] is False

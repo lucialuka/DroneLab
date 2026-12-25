@@ -1321,7 +1321,7 @@ export function RLModelPanel() {
               <span className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
                 Model Selection &amp; Hardware Default
               </span>
-              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] text-emerald-200">
+              <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] text-emerald-200">
                 CAP ≤ 2B
               </span>
             </div>

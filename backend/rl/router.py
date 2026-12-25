@@ -994,6 +994,7 @@ async def get_dataset_analytics(limit: int = Query(default=240, ge=1, le=300)) -
 
 @rl_router.post("/api/dataset/user/upload")
 async def upload_user_dataset(file: UploadFile = File(...)) -> Dict[str, Any]:
+    _require_private_mode("Uploading user datasets")
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded dataset file is empty.")
