@@ -1,10 +1,12 @@
 import type {
+  AIOAuthStatus,
   AIProgressEvent,
   AIStatus,
   ControlNudgeRequest,
   ControlNudgeResponse,
   ControlStatusResponse,
   CourseBuildRequest,
+  DatasetAnalyticsResponse,
   DatasetIntegrityReport,
   DatasetSummary,
   EnvironmentSpec,
@@ -16,6 +18,8 @@ import type {
   HealthResponse,
   HFDownloadJob,
   HFModelItem,
+  HistoryListResponse,
+  HistoryRestoreResponse,
   IncidentType,
   JobStatusResponse,
   LoadPolicyRequest,
@@ -27,13 +31,22 @@ import type {
   ModelSelectResponse,
   ModelsCatalogResponse,
   MultiModelEvalRequest,
+  NewSimulationRequest,
+  NewSimulationResponse,
   ParallelCollectRequest,
   PolicyEvalRequest,
   PolicyEvalResponse,
   RLConfig,
+  RobotCatalogResponse,
   RobotSpec,
   SSHConfig,
+  SysIDFitRequest,
+  SysIDFitResponse,
   TransitionRow,
+  UserDatasetConfigPatch,
+  UserDatasetDetailResponse,
+  UserDatasetExportResult,
+  UserDatasetMeta,
 } from '@/types/dronelab'
 
 import { apiUrl } from '@/lib/runtimeConfig'
@@ -81,9 +94,22 @@ export const api = {
 
   // Robots
   getRobotCatalog: (q = '') =>
-    requestJson<RobotSpec[] | { robots: RobotSpec[]; count: number }>(
+    requestJson<RobotSpec[] | RobotCatalogResponse>(
       `/api/robots/catalog${q ? `?q=${encodeURIComponent(q)}` : ''}`,
     ).then((res) => (Array.isArray(res) ? res : res.robots ?? [])),
+
+  getRobotCatalogWithFamilies: (q = '') =>
+    requestJson<RobotSpec[] | RobotCatalogResponse>(
+      `/api/robots/catalog${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+    ).then((res) =>
+      Array.isArray(res)
+        ? { robots: res, families: [], count: res.length }
+        : {
+            robots: res.robots ?? [],
+            families: res.families ?? [],
+            count: res.count ?? (res.robots?.length ?? 0),
+          },
+    ),
 
   getActiveRobot: () => requestJson<RobotSpec>('/api/robots/active'),
 
@@ -318,25 +344,108 @@ export const api = {
       Array.isArray(res) ? res : res.episodes ?? [],
     ),
 
-  getDatasetTransitions: (params: {
-    limit?: number
-    offset?: number
-    source?: 'all' | 'ai_policy' | 'human_override'
-    episode?: number | null
-  }) => {
+  getDatasetTransitions: (
+    params: {
+      limit?: number
+      offset?: number
+      source?: 'all' | 'ai_policy' | 'human_override'
+      episode?: number | null
+      tail?: boolean
+    },
+    signal?: AbortSignal,
+  ) => {
     const sp = new URLSearchParams()
     if (params.limit !== undefined) sp.set('limit', String(params.limit))
     if (params.offset !== undefined) sp.set('offset', String(params.offset))
     if (params.source && params.source !== 'all') sp.set('source', params.source)
     if (params.episode !== null && params.episode !== undefined) sp.set('episode', String(params.episode))
+    if (params.tail !== undefined) sp.set('tail', params.tail ? 'true' : 'false')
     return requestJson<{
       rows?: TransitionRow[]
       transitions?: TransitionRow[]
       total?: number
       limit?: number
       offset?: number
-    }>(`/api/dataset/transitions?${sp.toString()}`)
+    }>(`/api/dataset/transitions?${sp.toString()}`, { signal })
   },
+
+  getDatasetAnalytics: (limit = 240, signal?: AbortSignal) =>
+    requestJson<DatasetAnalyticsResponse>(
+      `/api/dataset/analytics?limit=${encodeURIComponent(String(limit))}`,
+      { signal },
+    ),
+
+  // BYOD User Datasets
+  uploadUserDataset: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return requestJson<{ ok: boolean; dataset: UserDatasetMeta }>('/api/dataset/user/upload', {
+      method: 'POST',
+      body: fd,
+    })
+  },
+
+  listUserDatasets: (signal?: AbortSignal) =>
+    requestJson<{ datasets: UserDatasetMeta[]; count: number }>('/api/dataset/user', { signal }),
+
+  getUserDatasetDetail: (datasetId: string, limit = 10, signal?: AbortSignal) =>
+    requestJson<UserDatasetDetailResponse>(
+      `/api/dataset/user/${encodeURIComponent(datasetId)}?limit=${encodeURIComponent(String(limit))}`,
+      { signal },
+    ),
+
+  updateUserDatasetConfig: (datasetId: string, patch: UserDatasetConfigPatch) =>
+    requestJson<{ ok: boolean; dataset: UserDatasetMeta }>(
+      `/api/dataset/user/${encodeURIComponent(datasetId)}/config`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      },
+    ),
+
+  deleteUserDataset: (datasetId: string) =>
+    requestJson<{ ok?: boolean; deleted?: string }>(`/api/dataset/user/${encodeURIComponent(datasetId)}`, {
+      method: 'DELETE',
+    }),
+
+  exportSimInUserSchema: (datasetId: string, limit = 1000) =>
+    requestJson<UserDatasetExportResult>(
+      `/api/dataset/user/${encodeURIComponent(datasetId)}/export-sim?limit=${encodeURIComponent(String(limit))}`,
+      { method: 'POST' },
+    ),
+
+  // New Simulation & 5-Slot History
+  newSimulation: (req: NewSimulationRequest = {}) =>
+    requestJson<NewSimulationResponse>('/api/rl/new-simulation', {
+      method: 'POST',
+      body: JSON.stringify(req),
+      timeoutMs: 20000,
+    }),
+
+  listHistory: (signal?: AbortSignal) =>
+    requestJson<HistoryListResponse>('/api/history', { signal }),
+
+  restoreHistory: (runId: string) =>
+    requestJson<HistoryRestoreResponse>(`/api/history/${encodeURIComponent(runId)}/restore`, {
+      method: 'POST',
+      timeoutMs: 20000,
+    }),
+
+  deleteHistory: (runId: string) =>
+    requestJson<{ ok?: boolean; deleted?: string }>(`/api/history/${encodeURIComponent(runId)}`, {
+      method: 'DELETE',
+    }),
+
+  historyCheckpointUrl: (runId: string) =>
+    apiUrl(`/api/history/${encodeURIComponent(runId)}/checkpoint`),
+
+  // Sim2Real System Identification
+  fitSysID: (req: SysIDFitRequest) =>
+    requestJson<SysIDFitResponse>('/api/rl/sysid/fit', {
+      method: 'POST',
+      body: JSON.stringify(req),
+      timeoutMs: 30000,
+    }),
 
   exportDataset: (cfg: ExportConfig) =>
     requestJson<{
@@ -377,6 +486,26 @@ export const api = {
     requestJson<{ ok?: boolean; latency_ms?: number; model?: string; provider?: string; message?: string; error?: string; fallback_mode?: boolean }>(
       '/api/ai/test',
       { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  oauthStatus: (provider: 'openai_codex' | 'google_gemini', signal?: AbortSignal) =>
+    requestJson<AIOAuthStatus>(`/api/ai/oauth/${provider}/status`, { signal }),
+
+  setGoogleOAuthClient: (payload: {
+    client_id?: string
+    client_secret?: string
+    project_id?: string
+  }) =>
+    requestJson<{ ok?: boolean; has_client_secret?: boolean; client_id?: string; project_id?: string }>(
+      '/api/ai/oauth/google_gemini/client',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          google_client_id: payload.client_id,
+          google_client_secret: payload.client_secret,
+          google_project_id: payload.project_id,
+        }),
+      },
     ),
 
   oauthStart: (provider: 'openai_codex' | 'google_gemini') =>

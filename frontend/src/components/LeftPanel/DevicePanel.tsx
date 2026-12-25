@@ -20,8 +20,39 @@ import type {
   ControlMode,
   ManualExtractionResult,
   PrecisionType,
+  RobotCategory,
+  RobotFamily,
   RobotSpec,
 } from '@/types/dronelab'
+
+type CategoryFilterId = 'all' | 'multirotor' | 'vtol_wing' | 'legged' | 'rover' | 'marine'
+
+const CATEGORY_FILTERS: { id: CategoryFilterId; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'multirotor', label: 'Multirotor' },
+  { id: 'vtol_wing', label: 'VTOL & Wing' },
+  { id: 'legged', label: 'Legged' },
+  { id: 'rover', label: 'Rover' },
+  { id: 'marine', label: 'Marine' },
+]
+
+function matchesCategoryFilter(category: RobotCategory, filter: CategoryFilterId): boolean {
+  if (filter === 'all') return true
+  if (filter === 'multirotor') {
+    return (
+      category === 'quadrotor_x' ||
+      category === 'quadrotor_plus' ||
+      category === 'hexarotor' ||
+      category === 'octorotor' ||
+      category === 'coaxial' ||
+      category === 'custom'
+    )
+  }
+  if (filter === 'vtol_wing') return category === 'fixed_wing' || category === 'vtol_tiltrotor'
+  if (filter === 'legged') return category === 'quadruped' || category === 'humanoid'
+  if (filter === 'rover') return category === 'ugv_rover'
+  return category === 'auv_underwater'
+}
 
 const CONTROL_MODE_OPTIONS = [
   { value: 'ctbr', label: 'CTBR (Thrust + Body Rates)' },
@@ -51,10 +82,12 @@ const PRECISION_OPTIONS = [
 export function DevicePanel() {
   const robot = useDroneLabStore((s) => s.robot)
   const catalog = useDroneLabStore((s) => s.catalog)
+  const robotFamilies = useDroneLabStore((s) => s.robotFamilies)
   const saveRobot = useDroneLabStore((s) => s.saveRobot)
   const setRobot = useDroneLabStore((s) => s.setRobot)
 
   const [query, setQuery] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterId>('all')
   const [saving, setSaving] = useState(false)
   const [uploadingCad, setUploadingCad] = useState(false)
   const [uploadingManual, setUploadingManual] = useState(false)
@@ -66,17 +99,58 @@ export function DevicePanel() {
   const cadInputRef = useRef<HTMLInputElement>(null)
   const manualInputRef = useRef<HTMLInputElement>(null)
 
-  const filteredCatalog = useMemo(() => {
+  const filteredFamilies = useMemo<RobotFamily[]>(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return catalog
-    return catalog.filter(
-      (r) =>
-        r.name.toLowerCase().includes(q) ||
-        r.manufacturer.toLowerCase().includes(q) ||
-        r.category.toLowerCase().includes(q) ||
-        r.description.toLowerCase().includes(q),
-    )
-  }, [catalog, query])
+    const source: RobotFamily[] =
+      robotFamilies.length > 0
+        ? robotFamilies
+        : (() => {
+            const grouped = new Map<string, RobotSpec[]>()
+            for (const r of catalog) {
+              const fid = r.family_id || r.id
+              const list = grouped.get(fid)
+              if (list) list.push(r)
+              else grouped.set(fid, [r])
+            }
+            return Array.from(grouped.entries()).map(([fid, vars]) => {
+              const sorted = [...vars].sort((a, b) => (a.size_rank ?? 0) - (b.size_rank ?? 0) || a.mass_kg - b.mass_kg)
+              const head = sorted[0]
+              return {
+                family_id: fid,
+                family_name: head.family_name || head.name,
+                manufacturer: head.manufacturer,
+                category: head.category,
+                variant_count: sorted.length,
+                variants: sorted,
+              }
+            })
+          })()
+
+    return source
+      .filter((fam) => matchesCategoryFilter(fam.category, categoryFilter))
+      .map((fam) => {
+        if (!q) return fam
+        const famMatch =
+          fam.family_name.toLowerCase().includes(q) ||
+          fam.manufacturer.toLowerCase().includes(q) ||
+          fam.category.toLowerCase().includes(q)
+        if (famMatch) return fam
+        const matchedVars = fam.variants.filter(
+          (v) =>
+            v.name.toLowerCase().includes(q) ||
+            (v.size_label ?? '').toLowerCase().includes(q) ||
+            v.description.toLowerCase().includes(q),
+        )
+        if (matchedVars.length === 0) return null
+        return { ...fam, variants: matchedVars, variant_count: matchedVars.length }
+      })
+      .filter((fam): fam is RobotFamily => fam !== null)
+  }, [catalog, robotFamilies, query, categoryFilter])
+
+  const filteredVariantCount = useMemo(
+    () => filteredFamilies.reduce((sum, f) => sum + f.variants.length, 0),
+    [filteredFamilies],
+  )
 
   const commitRobot = async (next: RobotSpec, silent = false) => {
     setRobot(next)
@@ -359,12 +433,28 @@ export function DevicePanel() {
             )}
           </div>
 
-          {/* Open-Source Catalog Search */}
+          {/* Open-Source Robot Families & Multi-Size Catalog */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold tracking-wider text-neutral-400 uppercase">
-                Open-Source Catalog ({filteredCatalog.length})
+                Catalog · {filteredFamilies.length} families ({filteredVariantCount})
               </span>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {CATEGORY_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setCategoryFilter(f.id)}
+                  className={`cursor-pointer rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                    categoryFilter === f.id
+                      ? 'border-ink bg-ink text-black'
+                      : 'border-white/10 bg-white/[0.03] text-muted hover:text-ink'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
             <div className="relative">
               <HugeiconsIcon
@@ -379,47 +469,79 @@ export function DevicePanel() {
                 className="studio-input w-full pl-9"
               />
             </div>
-            <div className="flex max-h-[340px] flex-col gap-1.5 overflow-y-auto pr-1">
-              {filteredCatalog.map((item) => {
-                const selected = item.id === robot.id
+            <div className="flex max-h-[360px] flex-col gap-2 overflow-y-auto pr-1">
+              {filteredFamilies.map((fam) => {
+                const activeVariant = fam.variants.find((v) => v.id === robot.id)
+                const preview = activeVariant ?? fam.variants[0]
+                const isSelectedFamily = Boolean(activeVariant)
+                const singleOnly = fam.variants.length === 1
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => commitRobot(item)}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition-all ${
-                      selected
-                        ? 'border-[#D97757]/60 bg-[#D97757]/12'
-                        : 'border-white/8 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]'
+                  <div
+                    key={fam.family_id}
+                    className={`flex flex-col gap-2 rounded-xl border p-2.5 transition-colors ${
+                      isSelectedFamily
+                        ? 'border-accent/60 bg-accent/10'
+                        : 'border-white/8 bg-white/[0.02] hover:border-white/18'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => commitRobot(preview)}
+                      className="flex w-full cursor-pointer items-start justify-between gap-2 text-left"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <HugeiconsIcon
+                            icon={DroneIcon}
+                            className={`size-3.5 shrink-0 ${isSelectedFamily ? 'text-accent' : 'text-neutral-500'}`}
+                          />
+                          <span className="truncate text-[12.5px] font-semibold tracking-tight text-ink">
+                            {fam.family_name}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] text-muted">
+                          {fam.manufacturer} · {fam.category.replace(/_/g, ' ')} ·{' '}
+                          <span className="tabular-nums">{formatNum(preview.mass_kg, 2)} kg</span> ·{' '}
+                          {preview.actuators.length} act
+                        </div>
+                      </div>
+                      {isSelectedFamily && (
                         <HugeiconsIcon
-                          icon={DroneIcon}
-                          className={`size-3.5 shrink-0 ${selected ? 'text-[#D97757]' : 'text-neutral-500'}`}
+                          icon={CheckmarkCircle02Icon}
+                          className="size-4 shrink-0 text-accent"
                         />
-                        <span className="truncate text-[13px] font-medium text-white">
-                          {item.name}
-                        </span>
+                      )}
+                    </button>
+
+                    {!singleOnly && (
+                      <div className="flex flex-wrap gap-1">
+                        {fam.variants.map((variant) => {
+                          const isVarActive = variant.id === robot.id
+                          const pillLabel = variant.size_label || `${Math.round(variant.wheelbase_m * 1000)}mm`
+                          return (
+                            <button
+                              key={variant.id}
+                              type="button"
+                              onClick={() => commitRobot(variant)}
+                              title={`${variant.name} (${formatNum(variant.mass_kg, 2)} kg)`}
+                              className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums transition-colors ${
+                                isVarActive
+                                  ? 'border-accent bg-accent text-[#fff]'
+                                  : 'border-white/10 bg-white/[0.04] text-muted hover:border-white/25 hover:text-ink'
+                              }`}
+                            >
+                              {pillLabel}
+                            </button>
+                          )
+                        })}
                       </div>
-                      <div className="mt-0.5 truncate text-[11px] text-neutral-400">
-                        {item.category.replace(/_/g, ' ')} · {formatNum(item.mass_kg, 2)} kg ·{' '}
-                        {item.actuators.length} act
-                      </div>
-                    </div>
-                    {selected && (
-                      <HugeiconsIcon
-                        icon={CheckmarkCircle02Icon}
-                        className="size-4 shrink-0 text-[#D97757]"
-                      />
                     )}
-                  </button>
+                  </div>
                 )
               })}
-              {filteredCatalog.length === 0 && (
+              {filteredFamilies.length === 0 && (
                 <div className="py-6 text-center text-[12px] text-neutral-500">
-                  No catalog models matched &ldquo;{query}&rdquo;
+                  No robot families matched &ldquo;{query}&rdquo;
                 </div>
               )}
             </div>
@@ -490,6 +612,76 @@ export function DevicePanel() {
       {/* SUBTAB: MASS / GEOMETRY / 3x3 INERTIA */}
       {activeSubTab === 'physics' && (
         <div className="flex flex-col gap-3">
+          {/* Structure & Control Profile Badges */}
+          {(robot.structure_profile || robot.control_profile) && (
+            <div className="studio-section flex flex-col gap-2 rounded-xl p-3">
+              <div className="text-[10.5px] font-semibold tracking-wider text-neutral-400 uppercase">
+                Structure &amp; Flight Stack Profile
+              </div>
+              <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+                {robot.control_profile?.flight_stack && (
+                  <span className="rounded-md border border-accent/35 bg-accent/12 px-2 py-0.5 font-semibold text-accent">
+                    {robot.control_profile.flight_stack}
+                  </span>
+                )}
+                {robot.structure_profile?.frame_material && (
+                  <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-ink">
+                    {String(robot.structure_profile.frame_material).replace(/_/g, ' ')}
+                  </span>
+                )}
+                {robot.structure_profile?.prop_guard !== undefined && (
+                  <span
+                    className={`rounded-md border px-2 py-0.5 ${
+                      robot.structure_profile.prop_guard
+                        ? 'border-cyan-400/35 bg-cyan-500/10 text-cyan-300'
+                        : 'border-white/10 bg-white/[0.03] text-faint'
+                    }`}
+                  >
+                    {robot.structure_profile.prop_guard ? 'prop_guard: ON' : 'open_props'}
+                  </span>
+                )}
+                {robot.structure_profile?.coaxial_stack && (
+                  <span className="rounded-md border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+                    coaxial_stack
+                  </span>
+                )}
+                {robot.control_profile?.airmode_desat !== undefined && (
+                  <span
+                    className={`rounded-md border px-2 py-0.5 ${
+                      robot.control_profile.airmode_desat
+                        ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-400'
+                        : 'border-white/10 bg-white/[0.03] text-faint'
+                    }`}
+                  >
+                    {robot.control_profile.airmode_desat ? 'airmode_desat' : 'no airmode'}
+                  </span>
+                )}
+              </div>
+              {Array.isArray(robot.control_profile?.rate_kp) && (
+                <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-white/8 bg-white/[0.02] p-2 font-mono text-[9.5px] tabular-nums text-muted">
+                  <div>
+                    <div className="text-faint">Rate Kp</div>
+                    <div className="text-ink">
+                      {robot.control_profile.rate_kp.map((v) => Number(v).toFixed(1)).join('/')}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-faint">Rate Ki</div>
+                    <div className="text-ink">
+                      {(robot.control_profile.rate_ki ?? []).map((v) => Number(v).toFixed(1)).join('/')}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-faint">Rate Kd</div>
+                    <div className="text-ink">
+                      {(robot.control_profile.rate_kd ?? []).map((v) => Number(v).toFixed(2)).join('/')}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">
             <div className="text-[11px] font-semibold tracking-wider text-neutral-400 uppercase">
               Mass, Payload &amp; Frame
@@ -634,11 +826,40 @@ export function DevicePanel() {
       {/* SUBTAB: ACTUATORS / MOTORS / ESC */}
       {activeSubTab === 'actuators' && (
         <div className="flex flex-col gap-3">
-          <div className="studio-section flex items-center justify-between rounded-xl p-2.5 text-[12px]">
-            <span className="text-neutral-400">Max Total Thrust</span>
-            <span className="font-mono font-semibold text-emerald-400">
-              {formatNum(maxThrust, 1)} N ({robot.actuators.length} actuators)
-            </span>
+          <div className="studio-section flex flex-col gap-1.5 rounded-xl p-2.5 text-[12px]">
+            <div className="flex items-center justify-between">
+              <span className="text-neutral-400">Max Total Thrust</span>
+              <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                {formatNum(maxThrust, 1)} N ({robot.actuators.length} actuators)
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1 font-mono text-[9.5px]">
+              {robot.control_profile?.flight_stack && (
+                <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">
+                  {robot.control_profile.flight_stack}
+                </span>
+              )}
+              {robot.structure_profile?.prop_guard && (
+                <span className="rounded bg-cyan-500/12 px-1.5 py-0.5 text-cyan-300">
+                  ducted guard
+                </span>
+              )}
+              {robot.structure_profile?.coaxial_stack && (
+                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-amber-300">
+                  coaxial stack
+                </span>
+              )}
+              {robot.control_profile?.airmode_desat && (
+                <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-emerald-400">
+                  airmode desat
+                </span>
+              )}
+              {typeof robot.control_profile?.motor_tau_down_ratio === 'number' && (
+                <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-muted">
+                  τ↓/τ↑ {robot.control_profile.motor_tau_down_ratio.toFixed(2)}×
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-col gap-2">

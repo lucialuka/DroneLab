@@ -190,6 +190,14 @@ function makeDimensionSprite(text: string): THREE.Sprite {
   return sprite
 }
 
+interface RotorAssemblyOptions {
+  isCoaxialPair?: boolean
+  isCoaxialLower?: boolean
+  withPropGuard?: boolean
+  ductHeight?: number
+  ductOffsetY?: number
+}
+
 function addRotorAssembly(
   parent: THREE.Group,
   act: ActuatorSpec,
@@ -199,6 +207,7 @@ function addRotorAssembly(
   thrustArrows: ThrustArrowRef[],
   failedMarkers: THREE.Mesh[],
   withDownwash: boolean,
+  opts: RotorAssemblyOptions = {},
 ): THREE.Vector3 {
   const pos = enuToThree(act.position)
   const axis = enuToThree(act.axis).normalize()
@@ -210,16 +219,17 @@ function addRotorAssembly(
   mount.quaternion.copy(alignQ)
   parent.add(mount)
 
-  const propR = Math.max(0.035, (act.prop_diameter_m || 0.22) * 0.5)
-  const motorR = THREE.MathUtils.clamp(propR * 0.2, 0.012, 0.048 * Math.max(1, bodyScale))
+  const propR = Math.max(0.012, (act.prop_diameter_m || 0.22) * 0.5)
+  const motorR = THREE.MathUtils.clamp(propR * 0.22, 0.0038, 0.056 * Math.max(0.4, bodyScale))
   const motorH = motorR * 1.15
+  const dirSign = opts.isCoaxialLower ? -1 : 1
 
   // Motor mount plate
   const plate = new THREE.Mesh(
     new THREE.CylinderGeometry(motorR * 1.28, motorR * 1.35, motorH * 0.3, 16),
     makeCarbonMaterial(),
   )
-  plate.position.y = -motorH * 0.45
+  plate.position.y = dirSign * -motorH * 0.45
   plate.castShadow = true
   mount.add(plate)
 
@@ -228,49 +238,50 @@ function addRotorAssembly(
     new THREE.CylinderGeometry(motorR * 0.86, motorR * 0.86, motorH * 0.52, 16),
     new THREE.MeshStandardMaterial({ color: 0xb46232, metalness: 0.78, roughness: 0.35 }),
   )
-  stator.position.y = -motorH * 0.08
+  stator.position.y = dirSign * -motorH * 0.08
   mount.add(stator)
 
-  // Brushless motor bell
+  // Brushless motor bell (inverted cleanly on coaxial lower rotor so stacked bells never clip)
   const bellColor = act.spin_direction >= 0 ? 0x2b3648 : 0x232933
   const bell = new THREE.Mesh(
     new THREE.CylinderGeometry(motorR, motorR * 0.96, motorH, 20),
     makeMetalMaterial(bellColor, 0.28),
   )
-  bell.position.y = motorH * 0.1
+  bell.position.y = dirSign * motorH * 0.1
   bell.castShadow = true
   mount.add(bell)
 
   // Direction indicator collar ring (cyan CCW / amber CW)
   const collar = new THREE.Mesh(
-    new THREE.TorusGeometry(motorR * 1.02, motorR * 0.09, 8, 24),
+    new THREE.TorusGeometry(motorR * 1.02, Math.max(0.0008, motorR * 0.095), 8, 24),
     makeAccentMaterial(act.spin_direction >= 0 ? 0x22d3ee : 0xf59e0b, 0.65),
   )
   collar.rotation.x = Math.PI / 2
-  collar.position.y = motorH * 0.45
+  collar.position.y = dirSign * motorH * 0.45
   mount.add(collar)
 
   // Failed-motor alert ring (hidden unless motor_failure triggers)
   const failRing = new THREE.Mesh(
-    new THREE.TorusGeometry(propR * 0.75, Math.max(0.006, propR * 0.05), 10, 28),
+    new THREE.TorusGeometry(propR * 0.75, Math.max(0.002, propR * 0.05), 10, 28),
     new THREE.MeshBasicMaterial({ color: 0xff2a55, transparent: true, opacity: 0.9 }),
   )
   failRing.rotation.x = Math.PI / 2
-  failRing.position.y = motorH * 0.82
+  failRing.position.y = dirSign * motorH * 0.82
   failRing.visible = false
   mount.add(failRing)
   failedMarkers[idx] = failRing
 
   // Spinner + blades
   const spinner = new THREE.Group()
-  spinner.position.y = motorH * 0.78
+  spinner.position.y = dirSign * motorH * 0.78
   mount.add(spinner)
 
   const hub = new THREE.Mesh(
-    new THREE.ConeGeometry(motorR * 0.45, motorH * 0.6, 12),
+    new THREE.ConeGeometry(motorR * 0.45, motorH * 0.56, 12),
     makeMetalMaterial(0xd1d5db, 0.18),
   )
-  hub.position.y = motorH * 0.2
+  hub.position.y = dirSign * motorH * 0.2
+  if (opts.isCoaxialLower) hub.rotation.x = Math.PI
   spinner.add(hub)
 
   const blades = Math.max(2, Math.min(4, act.blade_count || 2))
@@ -283,7 +294,7 @@ function addRotorAssembly(
     const bladeWrap = new THREE.Group()
     bladeWrap.rotation.y = (b / blades) * Math.PI * 2
     const blade = new THREE.Mesh(
-      new THREE.BoxGeometry(propR * 1.94 * 0.5, Math.max(0.0025, propR * 0.025), propR * 0.16),
+      new THREE.BoxGeometry(propR * 1.94 * 0.5, Math.max(0.0012, propR * 0.025), Math.max(0.003, propR * 0.16)),
       bladeMat,
     )
     blade.position.x = propR * 0.5
@@ -305,13 +316,56 @@ function addRotorAssembly(
     }),
   )
   blurDisc.rotation.x = Math.PI / 2
-  blurDisc.position.y = motorH * 0.8
+  blurDisc.position.y = dirSign * motorH * 0.8
   mount.add(blurDisc)
+
+  // Prop-guard duct shroud (for cinewhoops, TinyWhoops, Avata, ducted quads)
+  if (opts.withPropGuard) {
+    const guardR = propR * 1.09
+    const wallT = Math.max(0.0016, propR * 0.048)
+    const ductH = opts.ductHeight ?? Math.max(propR * 0.34, motorH * 1.5)
+    const ductCenterY = opts.ductOffsetY ?? dirSign * motorH * 0.62
+    const ductMat = new THREE.MeshStandardMaterial({
+      color: 0x262b36,
+      metalness: 0.25,
+      roughness: 0.48,
+      side: THREE.DoubleSide,
+    })
+    const duct = new THREE.Mesh(new THREE.CylinderGeometry(guardR, guardR * 0.96, ductH, 32, 1, true), ductMat)
+    duct.position.y = ductCenterY
+    duct.castShadow = true
+    duct.receiveShadow = true
+    mount.add(duct)
+
+    const lipTop = new THREE.Mesh(new THREE.TorusGeometry(guardR, wallT * 0.65, 8, 32), ductMat)
+    lipTop.rotation.x = Math.PI / 2
+    lipTop.position.y = ductCenterY + ductH * 0.5
+    mount.add(lipTop)
+
+    const lipBot = new THREE.Mesh(new THREE.TorusGeometry(guardR * 0.96, wallT * 0.65, 8, 32), ductMat)
+    lipBot.rotation.x = Math.PI / 2
+    lipBot.position.y = ductCenterY - ductH * 0.5
+    mount.add(lipBot)
+
+    // Three radial mounting struts connecting duct back to motor base
+    const strutGeo = new THREE.BoxGeometry(guardR, Math.max(0.0014, wallT * 0.62), Math.max(0.0018, wallT * 0.85))
+    for (let k = 0; k < 3; k++) {
+      const ang = (k / 3) * Math.PI * 2 + Math.PI / 6
+      const sMesh = new THREE.Mesh(strutGeo, ductMat)
+      sMesh.position.set(
+        Math.cos(ang) * guardR * 0.5,
+        ductCenterY - ductH * 0.42,
+        Math.sin(ang) * guardR * 0.5,
+      )
+      sMesh.rotation.y = -ang
+      mount.add(sMesh)
+    }
+  }
 
   // Rotor downwash vortex cylinder (subtle additive shader)
   let downwash: THREE.Mesh | undefined
   let downwashMat: THREE.ShaderMaterial | undefined
-  if (withDownwash) {
+  if (withDownwash && !opts.isCoaxialLower) {
     downwashMat = createDownwashMaterial()
     downwash = new THREE.Mesh(
       new THREE.CylinderGeometry(propR * 0.86, propR * 1.25, propR * 2.8, 20, 1, true),
@@ -332,10 +386,11 @@ function addRotorAssembly(
   })
 
   // Dynamic thrust vector arrow
-  const arrowLen = Math.max(0.18, propR * 1.9)
+  const arrowLen = Math.max(0.06, propR * 1.9)
+  const arrowStartOffset = opts.isCoaxialLower ? -motorH * 0.95 : motorH * 0.85
   const thrustArrow = new THREE.ArrowHelper(
     axis.clone(),
-    pos.clone().addScaledVector(axis, motorH * 0.85),
+    pos.clone().addScaledVector(axis, arrowStartOffset),
     arrowLen,
     0x10b981,
     arrowLen * 0.28,
@@ -344,9 +399,9 @@ function addRotorAssembly(
   parent.add(thrustArrow)
   thrustArrows.push({
     arrow: thrustArrow,
-    origin: pos.clone().addScaledVector(axis, motorH * 0.85),
+    origin: pos.clone().addScaledVector(axis, arrowStartOffset),
     dir: axis.clone(),
-    maxForce: Math.max(0.24, propR * 2.6),
+    maxForce: Math.max(0.08, propR * 2.6),
   })
 
   return pos
@@ -364,11 +419,13 @@ function buildProceduralRobot(
   g.name = `Procedural_${robot.category}`
 
   const dims = enuToThree(robot.dimensions_m ?? [0.5, 0.5, 0.2])
-  const length = Math.max(0.12, Math.abs(dims.x))
-  const height = Math.max(0.08, Math.abs(dims.y))
-  const width = Math.max(0.12, Math.abs(dims.z))
-  const wb = Math.max(0.1, robot.wheelbase_m || Math.max(length, width))
+  const length = Math.max(0.055, Math.abs(dims.x))
+  const height = Math.max(0.032, Math.abs(dims.y))
+  const width = Math.max(0.055, Math.abs(dims.z))
+  const wb = Math.max(0.06, robot.wheelbase_m || Math.max(length, width))
   const s = wb / 0.5 // scale relative to Holybro X500
+  const hasPropGuard = Boolean(robot.structure_profile?.prop_guard)
+  const isTiny = wb < 0.14
 
   const carbon = makeCarbonMaterial()
   const alloy = makeMetalMaterial(0x94a3b8, 0.26)
@@ -383,7 +440,7 @@ function buildProceduralRobot(
   })
   const cat = robot.category
 
-  const addNavLed = (p: THREE.Vector3, color: number, blink = false, r = 0.011 * Math.max(0.55, s)) => {
+  const addNavLed = (p: THREE.Vector3, color: number, blink = false, r = THREE.MathUtils.clamp(0.011 * s, 0.0022, 0.032)) => {
     const led = new THREE.Mesh(
       new THREE.SphereGeometry(r, 10, 10),
       new THREE.MeshStandardMaterial({
@@ -407,9 +464,9 @@ function buildProceduralRobot(
     cat === 'coaxial' ||
     cat === 'custom'
   ) {
-    const bodyLen = Math.max(0.08, Math.min(wb * 0.46, length * 0.58))
-    const bodyWid = Math.max(0.06, Math.min(wb * 0.28, width * 0.36))
-    const bodyH = Math.max(0.028, height * 0.28)
+    const bodyLen = Math.max(0.022, Math.min(wb * 0.44, length * 0.56))
+    const bodyWid = Math.max(0.018, Math.min(wb * 0.28, width * 0.34))
+    const bodyH = Math.max(0.012, height * 0.28)
 
     // Lower & upper carbon deck plates
     const lowerPlate = new THREE.Mesh(new THREE.BoxGeometry(bodyLen, bodyH * 0.25, bodyWid), carbon)
@@ -445,14 +502,17 @@ function buildProceduralRobot(
     batt.castShadow = true
     g.add(batt)
 
-    // GPS mast + ceramic puck
-    const mastH = Math.max(0.04, bodyH * 1.4)
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.004 * Math.max(0.6, s), 0.005 * Math.max(0.6, s), mastH, 8), alloy)
-    mast.position.set(-bodyLen * 0.18, bodyH * 1.05 + mastH * 0.5, 0)
-    g.add(mast)
-    const gpsPuck = new THREE.Mesh(new THREE.CylinderGeometry(bodyWid * 0.17, bodyWid * 0.17, bodyH * 0.2, 16), carbon)
-    gpsPuck.position.set(-bodyLen * 0.18, bodyH * 1.05 + mastH, 0)
-    g.add(gpsPuck)
+    // GPS mast + ceramic puck (skip on tiny indoor nano quads)
+    if (!isTiny) {
+      const mastH = Math.max(0.014, bodyH * 1.35)
+      const mastR = THREE.MathUtils.clamp(0.004 * s, 0.0014, 0.012)
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(mastR, mastR * 1.2, mastH, 8), alloy)
+      mast.position.set(-bodyLen * 0.18, bodyH * 1.05 + mastH * 0.5, 0)
+      g.add(mast)
+      const gpsPuck = new THREE.Mesh(new THREE.CylinderGeometry(bodyWid * 0.17, bodyWid * 0.17, bodyH * 0.2, 16), carbon)
+      gpsPuck.position.set(-bodyLen * 0.18, bodyH * 1.05 + mastH, 0)
+      g.add(gpsPuck)
+    }
 
     // Gimbal camera pod in front
     const gimbal = new THREE.Mesh(new THREE.SphereGeometry(bodyWid * 0.22, 16, 12), alloy)
@@ -463,11 +523,11 @@ function buildProceduralRobot(
     lens.position.set(bodyLen * 0.52, -bodyH * 0.72, 0)
     g.add(lens)
 
-    // Landing skids
-    const skidDrop = Math.max(0.045, height * 0.52)
+    // Landing skids (scaled cleanly from 65mm nano to 2.2m heavy-lift)
+    const skidDrop = Math.max(0.014, height * 0.48)
     const skidX = bodyLen * 0.92
     const skidZ = bodyWid * 0.72
-    const legR = Math.max(0.004, wb * 0.013)
+    const legR = THREE.MathUtils.clamp(wb * 0.013, 0.0018, 0.022)
     for (const side of [-1, 1]) {
       const rail = new THREE.Mesh(new THREE.CylinderGeometry(legR, legR, skidX, 10), carbon)
       rail.rotation.z = Math.PI / 2
@@ -487,27 +547,97 @@ function buildProceduralRobot(
       }
     }
 
-    // Arms & Rotors matched directly to robot.actuators
+    // Arms & Rotors matched directly to robot.actuators (with clean coaxial pairing & prop guards)
     const rotorActs = robot.actuators.filter((a) => a.type === 'rotor' || a.type === 'thruster')
-    const armR = Math.max(0.006, wb * 0.022)
+    const armR = THREE.MathUtils.clamp(wb * 0.022, 0.002, 0.036)
+    const pairTol = Math.max(0.012, wb * 0.08)
+
+    // Group rotors sharing the same horizontal (x, z) column to detect coaxial stacks
+    const columnMap = new Map<number, number[]>()
+    const colMembers: number[][] = []
+    rotorActs.forEach((act, idx) => {
+      const mp = enuToThree(act.position)
+      let foundCol = -1
+      for (let c = 0; c < colMembers.length; c++) {
+        const refPos = enuToThree(rotorActs[colMembers[c][0]].position)
+        if (Math.hypot(mp.x - refPos.x, mp.z - refPos.z) <= pairTol) {
+          foundCol = c
+          break
+        }
+      }
+      if (foundCol === -1) {
+        foundCol = colMembers.length
+        colMembers.push([idx])
+      } else {
+        colMembers[foundCol].push(idx)
+      }
+      columnMap.set(idx, colMembers[foundCol])
+    })
+
+    const drawnColumns = new Set<string>()
     rotorActs.forEach((act, idx) => {
       const motorPos = enuToThree(act.position)
-      const anchor = new THREE.Vector3(0, 0, 0)
-      const armTarget = new THREE.Vector3(motorPos.x, motorPos.y - 0.02 * Math.max(0.5, s), motorPos.z)
-      const armLen = armTarget.length()
-      if (armLen > 0.02) {
-        const arm = new THREE.Mesh(new THREE.CylinderGeometry(armR * 0.85, armR * 1.05, armLen, 10), carbon)
-        arm.position.copy(anchor).lerp(armTarget, 0.5)
-        arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), armTarget.clone().normalize())
-        arm.castShadow = true
-        g.add(arm)
+      const col = columnMap.get(idx) ?? [idx]
+      const isCoax = col.length >= 2 || Boolean(robot.structure_profile?.coaxial_stack)
+      let isLower = false
+      let isUpper = false
+      let pairSpanY = 0
+      if (col.length >= 2) {
+        const ys = col.map((i) => ({ i, y: enuToThree(rotorActs[i].position).y })).sort((a, b) => a.y - b.y)
+        isLower = ys[0].i === idx
+        isUpper = ys[ys.length - 1].i === idx
+        pairSpanY = ys[ys.length - 1].y - ys[0].y
       }
-      addRotorAssembly(g, act, idx, s, propSpinners, thrustArrows, failedMarkers, true)
+
+      const colKey = `${Math.round(motorPos.x / pairTol)}_${Math.round(motorPos.z / pairTol)}`
+      if (!drawnColumns.has(colKey)) {
+        drawnColumns.add(colKey)
+        const avgY =
+          col.reduce((acc, i) => acc + enuToThree(rotorActs[i].position).y, 0) / col.length
+        const armTarget =
+          col.length >= 2
+            ? new THREE.Vector3(motorPos.x, avgY, motorPos.z)
+            : new THREE.Vector3(motorPos.x, motorPos.y - 0.018 * Math.max(0.25, s), motorPos.z)
+        const armLen = armTarget.length()
+        if (armLen > 0.012) {
+          const arm = new THREE.Mesh(new THREE.CylinderGeometry(armR * 0.85, armR * 1.05, armLen, 10), carbon)
+          arm.position.copy(armTarget).multiplyScalar(0.5)
+          arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), armTarget.clone().normalize())
+          arm.castShadow = true
+          g.add(arm)
+        }
+        // Coaxial vertical hub spacer between lower and upper rotor mounts
+        if (col.length >= 2 && pairSpanY > 0.008) {
+          const podR = THREE.MathUtils.clamp((act.prop_diameter_m || 0.22) * 0.14, 0.006, 0.06)
+          const pod = new THREE.Mesh(new THREE.CylinderGeometry(podR, podR, pairSpanY * 0.9, 14), carbon)
+          pod.position.set(motorPos.x, avgY, motorPos.z)
+          pod.castShadow = true
+          g.add(pod)
+        }
+      }
+
+      const propR = Math.max(0.012, (act.prop_diameter_m || 0.22) * 0.5)
+      const shouldDrawGuard = hasPropGuard && !(col.length >= 2 && isLower)
+      const ductHeight =
+        col.length >= 2 && isUpper ? Math.max(pairSpanY + propR * 0.32, propR * 0.55) : undefined
+      const ductOffsetY = col.length >= 2 && isUpper ? -pairSpanY * 0.5 : undefined
+
+      addRotorAssembly(g, act, idx, s, propSpinners, thrustArrows, failedMarkers, true, {
+        isCoaxialPair: isCoax,
+        isCoaxialLower: col.length >= 2 && isLower,
+        withPropGuard: shouldDrawGuard,
+        ductHeight,
+        ductOffsetY,
+      })
 
       // Nav LEDs at arm tips: green starboard (+Z), red port (-Z)
-      if (Math.abs(motorPos.z) > 0.01) {
+      if (!isLower && Math.abs(motorPos.z) > 0.01) {
         const ledColor = motorPos.z < 0 ? 0xff3b30 : 0x22c55e
-        addNavLed(new THREE.Vector3(motorPos.x, motorPos.y - 0.025 * Math.max(0.5, s), motorPos.z), ledColor, motorPos.x < 0)
+        addNavLed(
+          new THREE.Vector3(motorPos.x, motorPos.y - 0.02 * Math.max(0.25, s), motorPos.z),
+          ledColor,
+          motorPos.x < 0,
+        )
       }
     })
     addNavLed(new THREE.Vector3(-bodyLen * 0.52, bodyH * 0.4, 0), 0xf8fafc, true)

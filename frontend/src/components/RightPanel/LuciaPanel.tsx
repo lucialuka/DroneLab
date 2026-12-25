@@ -31,11 +31,23 @@ const ACCEPTED = '.urdf,.xml,.mjcf,.sdf,.step,.stp,.stl,.obj,.glb,.gltf,.ply,.3m
 
 function connectionLabel(status: LuciaStatus | null): string {
   if (!status) return 'Connecting…'
-  if (status.connection === 'relay') return 'Free · via DroneLab'
-  if (status.connection === 'triad') return status.public_mode ? 'Free · hosted' : 'Your Nemotron and OpenRouter keys'
+  const models = status.active_models?.length ? status.active_models : status.models
+  if (status.reachable === false) {
+    if (status.connection === 'relay') return 'Relay unreachable · offline mode'
+    if (status.connection === 'triad') return 'No reachable API key · offline'
+    if (status.connection === 'oauth') return `Sign-in unreachable · ${status.provider}`
+    return 'Offline · direct commands only'
+  }
+  if (status.connection === 'relay') {
+    return models[0] ? `Free · via DroneLab (${models[0]})` : 'Free · via DroneLab'
+  }
+  if (status.connection === 'triad') {
+    if (status.public_mode) return models[0] ? `Free · ${models[0]}` : 'Free · hosted'
+    return models.length ? models.slice(0, 2).join(' · ') : 'Configured API keys'
+  }
   if (status.connection === 'offline') return 'Offline · direct commands only'
-  if (status.connection === 'oauth') return `Signed in · ${status.models[0] ?? status.provider}`
-  return `Your key · ${status.models[0] ?? status.provider}`
+  if (status.connection === 'oauth') return `Signed in · ${models[0] ?? status.provider}`
+  return `Your key · ${models[0] ?? status.provider}`
 }
 
 const describeArgs = (args: Record<string, unknown>) =>
@@ -234,8 +246,29 @@ export function LuciaPanel() {
             <DroneLabMark className="size-5" />
           </span>
           <div className="min-w-0">
-            <h2 className="text-[16px] leading-tight text-ink">Lucia</h2>
-            <p className="truncate text-[10.5px] text-neutral-500">{connectionLabel(status)}</p>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-[16px] leading-tight text-ink">Lucia</h2>
+              <span
+                aria-label={
+                  !status
+                    ? 'Connecting'
+                    : status.reachable === false
+                      ? 'Unreachable'
+                      : 'Reachable'
+                }
+                title={status?.detail || connectionLabel(status)}
+                className={`size-1.5 shrink-0 rounded-full ${
+                  !status
+                    ? 'bg-neutral-500'
+                    : status.reachable === false
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400'
+                }`}
+              />
+            </div>
+            <p className="truncate text-[10.5px] text-neutral-500" title={status?.detail || connectionLabel(status)}>
+              {connectionLabel(status)}
+            </p>
           </div>
         </div>
         <div className="flex shrink-0 gap-1">
@@ -264,6 +297,22 @@ export function LuciaPanel() {
       </div>
 
       {settingsOpen && <ConnectionSettings />}
+
+      {status?.reachable === false && status.detail && !settingsOpen && (
+        <div
+          role="status"
+          className="mx-3 mt-2 flex shrink-0 items-start justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] leading-snug text-amber-200"
+        >
+          <span className="min-w-0 break-words">{status.detail}</span>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="shrink-0 cursor-pointer font-semibold text-amber-300 underline underline-offset-2"
+          >
+            Configure
+          </button>
+        </div>
+      )}
 
       {notice && (
         <div role="status" className="mx-3 mt-2 flex shrink-0 items-start justify-between gap-2 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-neutral-200">

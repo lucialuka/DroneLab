@@ -294,7 +294,18 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
       try {
         set({ status: await luciaApi.status() })
       } catch {
-        set({ status: null })
+        set({
+          status: {
+            connection: 'offline',
+            provider: 'none',
+            models: [],
+            active_models: [],
+            reachable: false,
+            detail: 'Backend unreachable. Offline direct commands only.',
+            oauth_connected: [],
+            public_mode: false,
+          },
+        })
       }
     },
 

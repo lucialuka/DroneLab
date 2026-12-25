@@ -12,6 +12,7 @@ import type {
   ControlStatusResponse,
   CourseBuildRequest,
   DatasetIntegrityReport,
+  DatasetSubTab,
   DatasetSummary,
   DebugGizmos,
   DomainRandomizationConfig,
@@ -26,8 +27,10 @@ import type {
   ModelSelectRequest,
   ModelSelectResponse,
   ModelsCatalogResponse,
+  NewSimulationRequest,
   PolicyType,
   RLConfig,
+  RobotFamily,
   RobotSpec,
   ShaderMode,
   SimFrame,
@@ -274,6 +277,15 @@ export const DEFAULT_DOMAIN_RANDOMIZATION: DomainRandomizationConfig = {
   spawn_jitter_m: 1.5,
   obstacle_jitter_m: 0.0,
   extra_obstacles: 0,
+  com_offset_jitter_m: 0.0,
+  inertia_scale_range: [1.0, 1.0],
+  motor_kt_scale_range: [1.0, 1.0],
+  motor_tau_scale_range: [1.0, 1.0],
+  drag_scale_range: [1.0, 1.0],
+  action_delay_ms_range: [0.0, 0.0],
+  sensor_noise_scale_range: [1.0, 1.0],
+  friction_scale_range: [1.0, 1.0],
+  hide_wind_in_obs: false,
 }
 
 export const DEFAULT_RL_CONFIG: RLConfig = {
@@ -307,6 +319,10 @@ export const DEFAULT_RL_CONFIG: RLConfig = {
   model_selection_mode: 'auto',
   selected_model_id: null,
   adaptive_control_enabled: true,
+  user_data_enabled: true,
+  user_data_weight: 1.0,
+  user_data_batch_size: 32,
+  fresh_model_on_start: true,
   reward: {
     goal_progress_weight: 4.0,
     goal_reached_bonus: 25.0,
@@ -445,6 +461,7 @@ export interface DroneLabState {
   health: HealthResponse | null
   robot: RobotSpec
   catalog: RobotSpec[]
+  robotFamilies: RobotFamily[]
   env: EnvironmentSpec
   presets: EnvironmentSpec[]
   rlConfig: RLConfig
@@ -463,6 +480,9 @@ export interface DroneLabState {
   // Dataset
   datasetSummary: DatasetSummary | null
   datasetIntegrity: DatasetIntegrityReport | null
+  datasetInitialTab: DatasetSubTab | null
+  historyCount: number
+  userDatasetsCount: number
 
   // Headless RL / Jobs / Eval Policy / Adaptive Control & Models
   activeRLJob: JobStatusResponse | null
@@ -512,6 +532,7 @@ export interface DroneLabState {
   setRobot: (robot: RobotSpec) => void
   saveRobot: (robot: RobotSpec) => Promise<RobotSpec>
   setCatalog: (catalog: RobotSpec[]) => void
+  setRobotFamilies: (families: RobotFamily[]) => void
 
   setEnv: (env: EnvironmentSpec) => void
   saveEnv: (env: EnvironmentSpec) => Promise<EnvironmentSpec>
@@ -545,6 +566,12 @@ export interface DroneLabState {
   refreshDatasetSummary: () => Promise<void>
   setDatasetIntegrity: (report: DatasetIntegrityReport | null) => void
   checkDatasetIntegrity: () => Promise<DatasetIntegrityReport>
+  setDatasetInitialTab: (tab: DatasetSubTab | null) => void
+  openDatasetTab: (tab: DatasetSubTab) => void
+  setHistoryCount: (count: number) => void
+  setUserDatasetsCount: (count: number) => void
+  startNewSimulation: (req?: NewSimulationRequest) => Promise<Record<string, unknown>>
+  restoreHistoryRun: (runId: string) => Promise<Record<string, unknown>>
 
   triggerIncidentLive: (incident?: IncidentSpec | IncidentType) => Promise<void>
   resetEpisodeLive: () => void
@@ -579,6 +606,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   health: null,
   robot: DEFAULT_ROBOT,
   catalog: [],
+  robotFamilies: [],
   env: DEFAULT_ENV,
   presets: [],
   rlConfig: DEFAULT_RL_CONFIG,
@@ -594,6 +622,9 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
 
   datasetSummary: null,
   datasetIntegrity: null,
+  datasetInitialTab: null,
+  historyCount: 0,
+  userDatasetsCount: 0,
   activeRLJob: null,
   evalPolicy: { active: false, artifact_path: null, policy_type: null },
   controlStatus: null,
@@ -968,6 +999,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     return saved
   },
   setCatalog: (catalog) => set({ catalog }),
+  setRobotFamilies: (robotFamilies) => set({ robotFamilies }),
 
   setEnv: (env) => set({ env }),
   saveEnv: async (env) => {
@@ -1209,6 +1241,71 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     set({ datasetIntegrity: report })
     return report
   },
+  setDatasetInitialTab: (datasetInitialTab) => set({ datasetInitialTab }),
+  openDatasetTab: (tab) => set({ datasetInitialTab: tab, activeStage: 'dataset', mapPickerOpen: false }),
+  setHistoryCount: (historyCount) => set({ historyCount }),
+  setUserDatasetsCount: (userDatasetsCount) => set({ userDatasetsCount }),
+  startNewSimulation: async (req) => {
+    const res = await api.newSimulation({
+      archive_current: true,
+      clear_dataset: true,
+      reset_robot_pose: true,
+      ...req,
+    })
+    set({
+      metricsHistory: [],
+      simFrame: null,
+      evalPolicy: { active: false, artifact_path: null, policy_type: null },
+      datasetIntegrity: null,
+    })
+    await Promise.allSettled([
+      get().refreshDatasetSummary(),
+      get().refreshControlStatus(),
+      api.listHistory().then((h) => set({ historyCount: h.count ?? h.entries.length })),
+    ])
+    return res.status ?? {}
+  },
+  restoreHistoryRun: async (runId) => {
+    const res = await api.restoreHistory(runId)
+    const patch: Partial<DroneLabState> = {
+      metricsHistory: [],
+      evalPolicy: { active: false, artifact_path: null, policy_type: null },
+      datasetIntegrity: null,
+    }
+    if (res.robot) patch.robot = res.robot
+    if (res.environment) patch.env = res.environment
+    if (res.rl_config) {
+      patch.rlConfig = {
+        ...DEFAULT_RL_CONFIG,
+        ...res.rl_config,
+        domain_randomization: {
+          ...DEFAULT_DOMAIN_RANDOMIZATION,
+          ...(res.rl_config.domain_randomization ?? {}),
+        },
+      }
+    }
+    set(patch)
+    await Promise.allSettled([
+      api.getActiveRobot().then((r) => set({ robot: r })),
+      api.getActiveEnv().then((e) => set({ env: e })),
+      api.getRLConfig().then((cfg) =>
+        set({
+          rlConfig: {
+            ...DEFAULT_RL_CONFIG,
+            ...cfg,
+            domain_randomization: {
+              ...DEFAULT_DOMAIN_RANDOMIZATION,
+              ...(cfg.domain_randomization ?? {}),
+            },
+          },
+        }),
+      ),
+      get().refreshDatasetSummary(),
+      get().refreshControlStatus(),
+      api.listHistory().then((h) => set({ historyCount: h.count ?? h.entries.length })),
+    ])
+    return res
+  },
 
   triggerIncidentLive: async (incident) => {
     const payload: { incident_id?: string; incident_type?: IncidentType } = {}
@@ -1232,7 +1329,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     const results = await Promise.allSettled([
       api.health(),
       api.getActiveRobot(),
-      api.getRobotCatalog(),
+      api.getRobotCatalogWithFamilies(),
       api.getActiveEnv(),
       api.getEnvPresets(),
       api.getRLConfig(),
@@ -1242,11 +1339,16 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       realworldApi.listScenes(),
       api.getControlStatus(),
       api.getModelCatalog(),
+      api.listHistory(),
+      api.listUserDatasets(),
     ])
     const patch: Partial<DroneLabState> = { backendError: null }
     if (results[0].status === 'fulfilled') patch.health = results[0].value
     if (results[1].status === 'fulfilled' && results[1].value) patch.robot = results[1].value
-    if (results[2].status === 'fulfilled') patch.catalog = results[2].value
+    if (results[2].status === 'fulfilled') {
+      patch.catalog = results[2].value.robots
+      patch.robotFamilies = results[2].value.families
+    }
     if (results[3].status === 'fulfilled' && results[3].value) patch.env = results[3].value
     if (results[4].status === 'fulfilled') patch.presets = results[4].value
     if (results[5].status === 'fulfilled' && results[5].value) {
@@ -1266,6 +1368,12 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     if (results[9].status === 'fulfilled' && results[9].value) patch.recentRealWorldScenes = results[9].value
     if (results[10].status === 'fulfilled' && results[10].value) patch.controlStatus = results[10].value
     if (results[11].status === 'fulfilled' && results[11].value) patch.modelCatalog = results[11].value
+    if (results[12].status === 'fulfilled' && results[12].value) {
+      patch.historyCount = results[12].value.count ?? results[12].value.entries.length
+    }
+    if (results[13].status === 'fulfilled' && results[13].value) {
+      patch.userDatasetsCount = results[13].value.count ?? results[13].value.datasets.length
+    }
 
     const allFailed = results.slice(0, 4).every((r) => r.status === 'rejected')
     if (allFailed && !isFixtureModeEnabled()) {

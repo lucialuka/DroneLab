@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
+  Add01Icon,
   CheckmarkCircle02Icon,
   CpuIcon,
+  Delete02Icon,
   Download01Icon,
   Folder01Icon,
   Link01Icon,
+  RefreshIcon,
   Search01Icon,
   ServerStack01Icon,
   StopIcon,
@@ -23,6 +26,7 @@ import type {
   HardwareCapabilities,
   HFDownloadJob,
   HFModelItem,
+  HistoryEntry,
   JobStatusResponse,
   Local1BExperimentReport,
   LocalModelItem,
@@ -35,7 +39,59 @@ import type {
   RLAlgorithm,
   RLTaskType,
   SSHConfig,
+  SysIDFitResponse,
+  UserDatasetMeta,
 } from '@/types/dronelab'
+
+const SIM2REAL_DR_PRESETS: Record<'standard' | 'aggressive', Partial<DomainRandomizationConfig>> = {
+  standard: {
+    enabled: true,
+    wind_range_mps: [-4.5, 4.5],
+    turbulence_range: [0.05, 0.35],
+    mass_scale_range: [0.88, 1.12],
+    battery_sag_scale_range: [0.85, 1.3],
+    initial_soc_range: [0.65, 1.0],
+    spawn_jitter_m: 1.5,
+    obstacle_jitter_m: 0.4,
+    com_offset_jitter_m: 0.015,
+    inertia_scale_range: [0.9, 1.12],
+    motor_kt_scale_range: [0.92, 1.08],
+    motor_tau_scale_range: [0.85, 1.2],
+    drag_scale_range: [0.85, 1.2],
+    action_delay_ms_range: [0, 20],
+    sensor_noise_scale_range: [0.8, 1.5],
+    friction_scale_range: [0.75, 1.25],
+    hide_wind_in_obs: true,
+  },
+  aggressive: {
+    enabled: true,
+    wind_range_mps: [-9.0, 9.0],
+    turbulence_range: [0.15, 0.75],
+    mass_scale_range: [0.75, 1.3],
+    battery_sag_scale_range: [0.7, 1.6],
+    initial_soc_range: [0.45, 1.0],
+    spawn_jitter_m: 3.0,
+    obstacle_jitter_m: 1.2,
+    com_offset_jitter_m: 0.035,
+    inertia_scale_range: [0.78, 1.28],
+    motor_kt_scale_range: [0.82, 1.18],
+    motor_tau_scale_range: [0.7, 1.55],
+    drag_scale_range: [0.7, 1.45],
+    action_delay_ms_range: [5, 40],
+    sensor_noise_scale_range: [1.0, 2.5],
+    friction_scale_range: [0.5, 1.5],
+    hide_wind_in_obs: true,
+  },
+}
+
+function formatRelativeTime(tsSeconds: number): string {
+  if (!Number.isFinite(tsSeconds) || tsSeconds <= 0) return '—'
+  const delta = Math.max(0, Date.now() / 1000 - tsSeconds)
+  if (delta < 60) return `${Math.floor(delta)}s ago`
+  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`
+  if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`
+  return new Date(tsSeconds * 1000).toLocaleDateString()
+}
 
 const ALGO_OPTIONS = [
   { value: 'ppo', label: 'PPO (Clipped Surrogate + GAE)' },
@@ -259,11 +315,38 @@ export function RLModelPanel() {
   const refreshModelCatalog = useDroneLabStore((s) => s.refreshModelCatalog)
   const selectModelInStore = useDroneLabStore((s) => s.selectModel)
   const robot = useDroneLabStore((s) => s.robot)
+  const setRobot = useDroneLabStore((s) => s.setRobot)
   const env = useDroneLabStore((s) => s.env)
+  const setEnv = useDroneLabStore((s) => s.setEnv)
+  const saveEnv = useDroneLabStore((s) => s.saveEnv)
+  const historyCount = useDroneLabStore((s) => s.historyCount)
+  const setHistoryCount = useDroneLabStore((s) => s.setHistoryCount)
+  const userDatasetsCount = useDroneLabStore((s) => s.userDatasetsCount)
+  const setUserDatasetsCount = useDroneLabStore((s) => s.setUserDatasetsCount)
+  const openDatasetTab = useDroneLabStore((s) => s.openDatasetTab)
+  const startNewSimulation = useDroneLabStore((s) => s.startNewSimulation)
+  const restoreHistoryRun = useDroneLabStore((s) => s.restoreHistoryRun)
 
-  const [subTab, setSubTab] = useState<'rl' | 'parallel' | 'models' | 'reward' | 'ssh'>('rl')
+  const [subTab, setSubTab] = useState<'rl' | 'parallel' | 'models' | 'reward' | 'history' | 'ssh'>('rl')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [newSimConfirm, setNewSimConfirm] = useState(false)
+  const [newSimBusy, setNewSimBusy] = useState(false)
+
+  // 5-slot History state
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([])
+  const [historyMax, setHistoryMax] = useState(5)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyBusyId, setHistoryBusyId] = useState<string | null>(null)
+  const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<string | null>(null)
+
+  // Sim2Real / SysID & BYOD list state
+  const [userDatasetsList, setUserDatasetsList] = useState<UserDatasetMeta[]>([])
+  const [sysidDatasetId, setSysidDatasetId] = useState<string>('')
+  const [sysidBusy, setSysidBusy] = useState(false)
+  const [sysidApplying, setSysidApplying] = useState(false)
+  const [sysidResult, setSysidResult] = useState<SysIDFitResponse | null>(null)
+  const [physicsSaving, setPhysicsSaving] = useState(false)
 
   // Headless parallel RL, collection, evaluation & 1B experiment state
   const [totalTrainSteps, setTotalTrainSteps] = useState(8192)
@@ -380,14 +463,42 @@ export function RLModelPanel() {
     }
   }, [])
 
+  const loadHistory = async () => {
+    setHistoryLoading(true)
+    try {
+      const res = await api.listHistory()
+      setHistoryEntries(res.entries ?? [])
+      setHistoryMax(res.max_entries ?? 5)
+      setHistoryCount(res.count ?? (res.entries?.length ?? 0))
+    } catch {
+      // backend might be warming up
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
+
+  const loadUserDatasetsList = async () => {
+    try {
+      const res = await api.listUserDatasets()
+      setUserDatasetsList(res.datasets ?? [])
+      setUserDatasetsCount(res.count ?? (res.datasets?.length ?? 0))
+    } catch {
+      // backend might be warming up
+    }
+  }
+
   useEffect(() => {
     if (subTab === 'models' || subTab === 'parallel' || subTab === 'rl') loadLocalModels()
     if (subTab === 'rl') {
       refreshModelCatalog().catch(() => {})
       refreshControlStatus().catch(() => {})
+      loadUserDatasetsList()
     }
     if (subTab === 'parallel') {
       loadEvalReports()
+    }
+    if (subTab === 'history') {
+      loadHistory()
     }
   }, [subTab])
 
@@ -497,6 +608,166 @@ export function RLModelPanel() {
       ...rlConfig,
       domain_randomization: { ...drCfg, ...patch },
     })
+  }
+
+  const applySim2RealDRPreset = async (preset: 'standard' | 'aggressive') => {
+    const nextCfg = {
+      ...rlConfig,
+      domain_randomization: {
+        ...drCfg,
+        ...SIM2REAL_DR_PRESETS[preset],
+      },
+    }
+    setRLConfig(nextCfg)
+    try {
+      await saveRLConfig(nextCfg)
+      setNotice({
+        kind: 'success',
+        text: `Applied ${preset === 'standard' ? 'Standard' : 'Aggressive'} Sim2Real DR preset`,
+      })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `Preset save failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    }
+  }
+
+  const updateSim2RealPhysics = (patch: Partial<typeof env.physics>) => {
+    setEnv({
+      ...env,
+      physics: { ...env.physics, ...patch },
+    })
+  }
+
+  const commitSim2RealPhysics = async (patch?: Partial<typeof env.physics>) => {
+    const nextEnv = patch ? { ...env, physics: { ...env.physics, ...patch } } : env
+    if (patch) setEnv(nextEnv)
+    setPhysicsSaving(true)
+    setNotice(null)
+    try {
+      await saveEnv(nextEnv)
+      setNotice({ kind: 'success', text: 'Sim2Real physics & latency settings saved' })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `Physics save failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setPhysicsSaving(false)
+    }
+  }
+
+  const handleRunSysID = async (applyToRobot: boolean) => {
+    if (applyToRobot) setSysidApplying(true)
+    else setSysidBusy(true)
+    setNotice(null)
+    try {
+      const res = await api.fitSysID({
+        dataset_id: sysidDatasetId || null,
+        apply_to_robot: applyToRobot,
+      })
+      setSysidResult(res)
+      if (applyToRobot) {
+        const patchedRobot = res.robot ?? res.patched_robot
+        if (patchedRobot) {
+          setRobot(patchedRobot)
+        } else {
+          try {
+            setRobot(await api.getActiveRobot())
+          } catch {
+            // keep current robot
+          }
+        }
+        if (res.recommended_dr_config) {
+          const nextCfg = {
+            ...rlConfig,
+            domain_randomization: {
+              ...drCfg,
+              ...res.recommended_dr_config,
+              enabled: true,
+            },
+          }
+          setRLConfig(nextCfg)
+          await saveRLConfig(nextCfg).catch(() => {})
+        }
+        refreshControlStatus().catch(() => {})
+        setNotice({
+          kind: 'success',
+          text: `SysID applied · score ${formatNum(res.sim2real_score, 1)}/100 · RMSE −${formatNum(res.improvement_pct, 1)}%`,
+        })
+      } else {
+        setNotice({
+          kind: 'success',
+          text: `System ID complete · score ${formatNum(res.sim2real_score, 1)}/100 (${formatNum(res.improvement_pct, 1)}% RMSE gain)`,
+        })
+      }
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `System ID failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setSysidBusy(false)
+      setSysidApplying(false)
+    }
+  }
+
+  const handleNewSim = async () => {
+    setNewSimBusy(true)
+    setNotice(null)
+    try {
+      await startNewSimulation({
+        archive_current: true,
+        clear_dataset: true,
+        reset_robot_pose: true,
+      })
+      setNewSimConfirm(false)
+      await loadHistory()
+      setNotice({ kind: 'success', text: 'Previous run archived · fresh simulation ready' })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `New simulation reset failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setNewSimBusy(false)
+    }
+  }
+
+  const handleRestoreRun = async (runId: string, label: string) => {
+    setHistoryBusyId(runId)
+    setNotice(null)
+    try {
+      await restoreHistoryRun(runId)
+      await loadHistory()
+      setNotice({ kind: 'success', text: `Restored run · ${label}` })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `Restore failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setHistoryBusyId(null)
+    }
+  }
+
+  const handleDeleteRun = async (runId: string) => {
+    setHistoryBusyId(runId)
+    setNotice(null)
+    try {
+      await api.deleteHistory(runId)
+      setConfirmDeleteRunId(null)
+      await loadHistory()
+      setNotice({ kind: 'success', text: 'History entry deleted' })
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: `Delete failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setHistoryBusyId(null)
+    }
   }
 
   const jobRunning = Boolean(
@@ -904,26 +1175,67 @@ export function RLModelPanel() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h2 className="text-[15px] font-semibold text-white">Online RL &amp; Models</h2>
-        <p className="mt-0.5 text-[12px] text-neutral-400">
-          {health?.mps_available
-            ? 'Apple MPS GPU Active'
-            : health?.cuda_available
-              ? 'NVIDIA CUDA GPU Active'
-              : 'PyTorch Auto-Device'}
-          {health?.torch_version ? ` · v${health.torch_version}` : ''}
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold text-white">Online RL &amp; Models</h2>
+          <p className="mt-0.5 text-[12px] text-neutral-400">
+            {health?.mps_available
+              ? 'Apple MPS GPU Active'
+              : health?.cuda_available
+                ? 'NVIDIA CUDA GPU Active'
+                : 'PyTorch Auto-Device'}
+            {health?.torch_version ? ` · v${health.torch_version}` : ''}
+          </p>
+        </div>
+        <GlassButton
+          size="sm"
+          material="tinted"
+          onClick={() => setNewSimConfirm((v) => !v)}
+          icon={<HugeiconsIcon icon={Add01Icon} />}
+          iconPosition="start"
+          className="shrink-0 bg-raised text-ink"
+          title="Archive current run and start a fresh simulation"
+        >
+          New Sim
+        </GlassButton>
       </div>
 
-      {/* Sub-navigation */}
-      <div className="grid grid-cols-5 gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+      {newSimConfirm && (
+        <div className="studio-section flex flex-col gap-2 rounded-xl border-accent/40 p-2.5 text-[11px]">
+          <div className="text-ink">
+            Archive current run to History ({historyCount}/{historyMax}), clear dataset, and reset robot pose?
+          </div>
+          <div className="flex gap-2">
+            <GlassButton
+              size="sm"
+              material="tinted"
+              onClick={() => setNewSimConfirm(false)}
+              className="flex-1 bg-white/[0.06] text-muted"
+            >
+              Cancel
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              material="tinted"
+              disabled={newSimBusy}
+              onClick={() => void handleNewSim()}
+              className="flex-1 bg-ink text-black"
+            >
+              {newSimBusy ? 'Resetting…' : 'Start Fresh'}
+            </GlassButton>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-navigation (3x2 grid so every label stays legible with zero truncation) */}
+      <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
         {(
           [
             ['rl', 'Algo'],
             ['parallel', 'Parallel'],
             ['models', 'Models'],
             ['reward', 'Reward'],
+            ['history', `History (${historyCount}/${historyMax})`],
             ['ssh', 'SSH'],
           ] as const
         ).map(([id, label]) => (
@@ -931,7 +1243,7 @@ export function RLModelPanel() {
             key={id}
             type="button"
             onClick={() => setSubTab(id)}
-            className={`h-7 cursor-pointer rounded-lg px-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+            className={`h-7 cursor-pointer rounded-lg px-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums transition-colors ${
               subTab === id
                 ? 'bg-ink text-black'
                 : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
@@ -1229,6 +1541,215 @@ export function RLModelPanel() {
             </div>
           </div>
 
+          {/* Compact BYOD Co-Training Indicator */}
+          <div className="studio-section flex flex-col gap-2 rounded-xl p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold tracking-wider text-accent uppercase">
+                BYOD Co-Training
+              </span>
+              <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums text-accent">
+                {userDatasetsList.filter((d) => d.active).length || userDatasetsCount} dataset
+                {(userDatasetsList.filter((d) => d.active).length || userDatasetsCount) === 1 ? '' : 's'}
+              </span>
+            </div>
+            <Switch
+              size="sm"
+              label="Co-Train External User Data"
+              description={`Weight ${formatNum(rlConfig.user_data_weight ?? 1.0, 1)}× · preserves native schema`}
+              checked={rlConfig.user_data_enabled ?? true}
+              onChange={(checked) => {
+                const next = { ...rlConfig, user_data_enabled: checked }
+                setRLConfig(next)
+                saveRLConfig(next).catch(() => {})
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => openDatasetTab('byod')}
+              className="flex cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px] font-medium text-ink transition-colors hover:border-accent/50 hover:bg-accent/10"
+            >
+              <span>Manage Bring Your Own Data</span>
+              <span className="text-accent">→</span>
+            </button>
+          </div>
+
+          {/* Sim2Real Fidelity & System ID */}
+          <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                Sim2Real Fidelity &amp; SysID
+              </span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] text-neutral-300">
+                {env.physics.sim2real_enabled ? 'ACTIVE' : 'IDEAL'}
+              </span>
+            </div>
+
+            <Switch
+              size="sm"
+              label="Sim2Real Physics & Latency"
+              description="Air density, gyro, asym motor lag & ring buffers"
+              checked={env.physics.sim2real_enabled ?? false}
+              onChange={(checked) => void commitSim2RealPhysics({ sim2real_enabled: checked })}
+            />
+            <Switch
+              size="sm"
+              label="Noisy Sensor Observations"
+              checked={env.physics.use_noisy_obs ?? false}
+              onChange={(checked) => void commitSim2RealPhysics({ use_noisy_obs: checked })}
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <RangeSlider
+                label={`Act Delay (${Math.round(env.physics.action_delay_ms ?? 0)}ms)`}
+                size="sm"
+                showValue={false}
+                min={0}
+                max={60}
+                step={2}
+                value={env.physics.action_delay_ms ?? 0}
+                onChange={(v) => updateSim2RealPhysics({ action_delay_ms: Math.round(v) })}
+              />
+              <RangeSlider
+                label={`Obs Delay (${Math.round(env.physics.obs_delay_ms ?? 0)}ms)`}
+                size="sm"
+                showValue={false}
+                min={0}
+                max={60}
+                step={2}
+                value={env.physics.obs_delay_ms ?? 0}
+                onChange={(v) => updateSim2RealPhysics({ obs_delay_ms: Math.round(v) })}
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <GlassButton
+                size="sm"
+                material="tinted"
+                disabled={physicsSaving}
+                onClick={() => void commitSim2RealPhysics()}
+                className="flex-1 bg-raised text-ink"
+              >
+                {physicsSaving ? 'Saving…' : 'Save Delays'}
+              </GlassButton>
+              <button
+                type="button"
+                onClick={() => void applySim2RealDRPreset('standard')}
+                className="h-7 cursor-pointer rounded-lg border border-white/12 bg-white/[0.04] px-2 text-[10px] font-medium text-ink hover:border-cyan-400/50 hover:text-cyan-300"
+              >
+                Standard DR
+              </button>
+              <button
+                type="button"
+                onClick={() => void applySim2RealDRPreset('aggressive')}
+                className="h-7 cursor-pointer rounded-lg border border-amber-400/35 bg-amber-500/10 px-2 text-[10px] font-medium text-amber-300 hover:bg-amber-500/20"
+              >
+                Aggressive DR
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2 border-t border-white/10 pt-2">
+              <select
+                value={sysidDatasetId}
+                onChange={(e) => setSysidDatasetId(e.target.value)}
+                aria-label="System ID data source"
+                className="studio-input h-8 text-[10.5px]"
+              >
+                <option value="">Fit from Active Sim Buffer</option>
+                {userDatasetsList.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    BYOD: {d.name} ({d.row_count} rows)
+                  </option>
+                ))}
+              </select>
+              <div className="flex gap-1.5">
+                <GlassButton
+                  size="sm"
+                  material="tinted"
+                  disabled={sysidBusy || sysidApplying}
+                  onClick={() => void handleRunSysID(false)}
+                  className="flex-1 bg-ink text-black"
+                >
+                  {sysidBusy ? 'Identifying…' : 'Run System ID'}
+                </GlassButton>
+                {sysidResult && (
+                  <GlassButton
+                    size="sm"
+                    material="tinted"
+                    disabled={sysidBusy || sysidApplying}
+                    onClick={() => void handleRunSysID(true)}
+                    className="flex-1 bg-go text-go-ink"
+                  >
+                    {sysidApplying ? 'Applying…' : 'Apply SysID'}
+                  </GlassButton>
+                )}
+              </div>
+
+              {sysidResult && (
+                <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-raised/70 p-2.5 text-[10.5px]">
+                  <div className="flex items-end justify-between">
+                    <div>
+                      <div className="text-[9.5px] uppercase text-faint">Sim2Real Score</div>
+                      <div className="font-mono text-[20px] font-semibold leading-none tabular-nums text-emerald-400">
+                        {formatNum(sysidResult.sim2real_score, 1)}
+                        <span className="text-[11px] font-normal text-faint"> / 100</span>
+                      </div>
+                    </div>
+                    <div className="text-right font-mono text-[10px] tabular-nums">
+                      <div className="text-emerald-400">
+                        −{formatNum(sysidResult.improvement_pct, 1)}% RMSE
+                      </div>
+                      <div className="text-muted">
+                        Delay ~{formatNum(sysidResult.estimated_delay_ms, 0)} ms
+                      </div>
+                    </div>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-emerald-400"
+                      style={{ width: `${Math.max(0, Math.min(100, sysidResult.sim2real_score))}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between font-mono text-[9.5px] tabular-nums text-muted">
+                    <span>Base RMSE: {formatNum(sysidResult.baseline_rmse_vel, 4)}</span>
+                    <span>Fit RMSE: {formatNum(sysidResult.fitted_rmse_vel, 4)}</span>
+                  </div>
+                  {sysidResult.fitted_params && Object.keys(sysidResult.fitted_params).length > 0 && (
+                    <div className="flex flex-wrap gap-1 font-mono text-[9.5px] tabular-nums">
+                      {Object.entries(sysidResult.fitted_params).map(([k, v]) => (
+                        <span key={k} className="rounded bg-white/[0.06] px-1.5 py-0.5 text-ink">
+                          {k}: {formatNum(Number(v), 3)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {sysidResult.gap_breakdown && (
+                    <div className="flex flex-col gap-1 border-t border-white/8 pt-1.5 font-mono text-[9.5px]">
+                      {Array.isArray(sysidResult.gap_breakdown)
+                        ? sysidResult.gap_breakdown.slice(0, 6).map((item, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-2 text-muted">
+                              <span className="truncate">{item.label || item.metric || `Gap ${idx + 1}`}</span>
+                              <span className="shrink-0 tabular-nums text-ink">
+                                {typeof item.value === 'number' ? formatNum(item.value, 3) : item.severity || '—'}
+                              </span>
+                            </div>
+                          ))
+                        : Object.entries(sysidResult.gap_breakdown)
+                            .slice(0, 6)
+                            .map(([k, v]) => (
+                              <div key={k} className="flex items-center justify-between gap-2 text-muted">
+                                <span className="truncate">{k.replace(/_/g, ' ')}</span>
+                                <span className="shrink-0 tabular-nums text-ink">
+                                  {typeof v === 'number' ? formatNum(v, 3) : String(v)}
+                                </span>
+                              </div>
+                            ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="studio-section rounded-xl p-3">
             <Switch
               size="sm"
@@ -1486,14 +2007,30 @@ export function RLModelPanel() {
               onChange={(v) => setRLConfig({ ...rlConfig, num_envs: Math.round(v) })}
             />
 
-            <div className="border-t border-white/10 pt-2">
+            <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
               <Switch
                 size="sm"
                 label="Domain Randomization"
-                description="Wind, mass, battery sag, spawn & obstacle jitter"
+                description="Wind, mass, battery sag, latency & jitter"
                 checked={drCfg.enabled}
                 onChange={(checked) => updateDR({ enabled: checked })}
               />
+            </div>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => void applySim2RealDRPreset('standard')}
+                className="h-7 flex-1 cursor-pointer rounded-lg border border-white/12 bg-white/[0.04] text-[10px] font-medium text-ink hover:border-cyan-400/50"
+              >
+                Standard Sim2Real
+              </button>
+              <button
+                type="button"
+                onClick={() => void applySim2RealDRPreset('aggressive')}
+                className="h-7 flex-1 cursor-pointer rounded-lg border border-amber-400/35 bg-amber-500/10 text-[10px] font-medium text-amber-300 hover:bg-amber-500/20"
+              >
+                Aggressive Sim2Real
+              </button>
             </div>
 
             {drCfg.enabled && (
@@ -2382,6 +2919,166 @@ export function RLModelPanel() {
           >
             {saving ? 'Applying...' : 'Apply Reward Function'}
           </GlassButton>
+        </div>
+      )}
+
+      {/* SUBTAB: 5-SLOT SIMULATION HISTORY */}
+      {subTab === 'history' && (
+        <div className="flex flex-col gap-3">
+          <div className="studio-section flex items-center justify-between gap-2 rounded-xl p-3">
+            <div>
+              <div className="text-[12px] font-semibold tracking-tight text-ink">
+                Saved Runs ({historyEntries.length}/{historyMax})
+              </div>
+              <div className="text-[10.5px] text-muted">
+                Rolling archive created on New Sim or Stop
+              </div>
+            </div>
+            <GlassButton
+              size="sm"
+              material="tinted"
+              disabled={historyLoading}
+              onClick={() => void loadHistory()}
+              className="bg-raised text-ink"
+              icon={<HugeiconsIcon icon={RefreshIcon} />}
+              iconPosition="start"
+            >
+              Refresh
+            </GlassButton>
+          </div>
+
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-300"
+              style={{ width: `${Math.min(100, (historyEntries.length / Math.max(1, historyMax)) * 100)}%` }}
+            />
+          </div>
+
+          {historyLoading && historyEntries.length === 0 ? (
+            <div className="studio-section rounded-xl p-6 text-center text-[12px] text-muted">
+              Loading run archive…
+            </div>
+          ) : historyEntries.length === 0 ? (
+            <div className="studio-section flex flex-col items-center gap-2 rounded-xl p-6 text-center text-[12px] text-muted">
+              <div>No archived runs yet.</div>
+              <div className="text-[11px] text-faint">
+                Use &ldquo;New Sim&rdquo; after training to preserve up to {historyMax} checkpoints &amp; configs here.
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {historyEntries.map((entry) => {
+                const isBusy = historyBusyId === entry.run_id
+                return (
+                  <div key={entry.run_id} className="studio-section flex flex-col gap-2 rounded-xl p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-[12.5px] font-semibold tracking-tight text-ink">
+                          {entry.label}
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] text-muted">
+                          {entry.robot_name} · {entry.env_name}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[9.5px] text-faint">
+                        {formatRelativeTime(entry.created_at)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1 font-mono text-[9.5px]">
+                      <span className="rounded bg-accent/15 px-1.5 py-0.5 uppercase text-accent">
+                        {entry.algorithm}
+                      </span>
+                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-muted">
+                        {entry.policy_type}
+                      </span>
+                      <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-faint">
+                        {entry.reason}
+                      </span>
+                      {entry.user_datasets_count > 0 && (
+                        <span className="rounded bg-cyan-500/12 px-1.5 py-0.5 text-cyan-300">
+                          {entry.user_datasets_count} BYOD
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-white/8 bg-white/[0.02] p-2 font-mono text-[10px] tabular-nums">
+                      <div>
+                        <div className="text-[9px] text-faint">Steps</div>
+                        <div className="text-ink">{entry.steps.toLocaleString()}</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-faint">Episodes</div>
+                        <div className="text-ink">{entry.episodes}</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] text-faint">Avg Return</div>
+                        <div className="text-emerald-400">{formatNum(entry.avg_reward, 2)}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      <GlassButton
+                        size="sm"
+                        material="tinted"
+                        disabled={isBusy}
+                        onClick={() => void handleRestoreRun(entry.run_id, entry.label)}
+                        className="flex-1 bg-ink text-black"
+                      >
+                        {isBusy ? 'Restoring…' : 'Restore'}
+                      </GlassButton>
+                      <GlassButton
+                        size="sm"
+                        material="tinted"
+                        disabled={!entry.has_checkpoint}
+                        onClick={() =>
+                          triggerFileDownload(
+                            api.historyCheckpointUrl(entry.run_id),
+                            `${entry.run_id}_checkpoint.pt`,
+                          )
+                        }
+                        className="bg-raised text-ink"
+                        icon={<HugeiconsIcon icon={Download01Icon} />}
+                        iconPosition="start"
+                      >
+                        Export
+                      </GlassButton>
+                      {confirmDeleteRunId === entry.run_id ? (
+                        <div className="flex items-center gap-1">
+                          <GlassButton
+                            size="sm"
+                            material="tinted"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteRun(entry.run_id)}
+                            className="bg-[#be123c] text-[#fff]"
+                          >
+                            Confirm
+                          </GlassButton>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteRunId(null)}
+                            className="cursor-pointer px-1 text-[10px] text-muted hover:text-ink"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <GlassButton
+                          size="sm"
+                          material="tinted"
+                          aria-label={`Delete run ${entry.label}`}
+                          onClick={() => setConfirmDeleteRunId(entry.run_id)}
+                          className="w-8 !px-0 bg-white/[0.06] text-rose-400"
+                        >
+                          <HugeiconsIcon icon={Delete02Icon} />
+                        </GlassButton>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 

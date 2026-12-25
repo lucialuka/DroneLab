@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
+  Add01Icon,
   Alert02Icon,
   CpuIcon,
   Database01Icon,
@@ -46,6 +47,7 @@ export function TopBar() {
   const sendWsMessage = useDroneLabStore((s) => s.sendWsMessage)
   const triggerIncidentLive = useDroneLabStore((s) => s.triggerIncidentLive)
   const resetEpisodeLive = useDroneLabStore((s) => s.resetEpisodeLive)
+  const startNewSimulation = useDroneLabStore((s) => s.startNewSimulation)
   const rlConfig = useDroneLabStore((s) => s.rlConfig)
   const leftPanelOpen = useDroneLabStore((s) => s.leftPanelOpen)
   const rightPanelOpen = useDroneLabStore((s) => s.rightPanelOpen)
@@ -54,6 +56,11 @@ export function TopBar() {
 
   const theme = useTheme()
   const [rlBusy, setRlBusy] = useState(false)
+  const [newSimOpen, setNewSimOpen] = useState(false)
+  const [newSimBusy, setNewSimBusy] = useState(false)
+  const [archiveCurrent, setArchiveCurrent] = useState(true)
+  const [clearDataOnNew, setClearDataOnNew] = useState(true)
+  const [resetPoseOnNew, setResetPoseOnNew] = useState(true)
   const [inlineError, setInlineError] = useState<string | null>(null)
   const [backendMode, setBackendMode] = useState<string | null>(null)
 
@@ -143,8 +150,26 @@ export function TopBar() {
     }
   }
 
+  const handleConfirmNewSim = async () => {
+    setNewSimBusy(true)
+    setInlineError(null)
+    try {
+      await startNewSimulation({
+        archive_current: archiveCurrent,
+        clear_dataset: clearDataOnNew,
+        reset_robot_pose: resetPoseOnNew,
+      })
+      setBackendMode('preview')
+      setNewSimOpen(false)
+    } catch (err) {
+      setInlineError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setNewSimBusy(false)
+    }
+  }
+
   return (
-    <header className="app-titlebar flex h-13 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-white/[0.08] bg-black px-3">
+    <header className="app-titlebar relative flex h-13 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-black px-3">
       {/* Leading: Brand + Left panel toggle */}
       <div className="flex min-w-0 shrink-0 items-center gap-2">
         <GlassButton
@@ -251,6 +276,83 @@ export function TopBar() {
             <HugeiconsIcon icon={GameController01Icon} />
           </GlassButtonGroupItem>
         </GlassButtonGroup>
+
+        <div className="relative">
+          <GlassButton
+            size="md"
+            material="tinted"
+            aria-label="New Simulation"
+            aria-expanded={newSimOpen}
+            title="Archive current run & start fresh simulation"
+            onClick={() => setNewSimOpen((v) => !v)}
+            icon={<HugeiconsIcon icon={Add01Icon} />}
+            iconPosition="start"
+            className="bg-white/[0.05] text-ink"
+          >
+            <span className="hidden lg:inline">New Sim</span>
+          </GlassButton>
+
+          {newSimOpen && (
+            <div
+              className="absolute top-10 right-0 z-50 flex w-64 flex-col gap-2.5 rounded-2xl border p-3 shadow-2xl"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                background: 'color-mix(in srgb, var(--color-raised) 94%, transparent)',
+                backdropFilter: 'blur(24px) saturate(160%)',
+              }}
+            >
+              <div className="text-[12.5px] font-semibold tracking-tight text-ink">
+                Start New Simulation
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted">
+                <input
+                  type="checkbox"
+                  checked={archiveCurrent}
+                  onChange={(e) => setArchiveCurrent(e.target.checked)}
+                  className="accent-[var(--color-accent)]"
+                />
+                Archive current run (5-slot history)
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted">
+                <input
+                  type="checkbox"
+                  checked={clearDataOnNew}
+                  onChange={(e) => setClearDataOnNew(e.target.checked)}
+                  className="accent-[var(--color-accent)]"
+                />
+                Clear active dataset buffer
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted">
+                <input
+                  type="checkbox"
+                  checked={resetPoseOnNew}
+                  onChange={(e) => setResetPoseOnNew(e.target.checked)}
+                  className="accent-[var(--color-accent)]"
+                />
+                Reset robot pose to spawn
+              </label>
+              <div className="flex gap-2 pt-0.5">
+                <GlassButton
+                  size="sm"
+                  material="tinted"
+                  onClick={() => setNewSimOpen(false)}
+                  className="flex-1 bg-white/[0.06] text-muted"
+                >
+                  Cancel
+                </GlassButton>
+                <GlassButton
+                  size="sm"
+                  material="tinted"
+                  disabled={newSimBusy}
+                  onClick={() => void handleConfirmNewSim()}
+                  className="flex-1 bg-ink text-black"
+                >
+                  {newSimBusy ? 'Resetting…' : 'Start Fresh'}
+                </GlassButton>
+              </div>
+            </div>
+          )}
+        </div>
 
         <GlassButton
           size="md"

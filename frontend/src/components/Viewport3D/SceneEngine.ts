@@ -78,6 +78,7 @@ export class SceneEngine {
   private width = 800
   private height = 600
   private disposed = false
+  private pausedRendering = false
 
   // Lighting & studio rig
   private studioGroup: THREE.Group
@@ -199,7 +200,7 @@ export class SceneEngine {
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.075
     this.controls.maxDistance = 320
-    this.controls.minDistance = 0.25
+    this.controls.minDistance = 0.12
     this.controls.addEventListener('start', () => {
       this.isUserDragging = true
     })
@@ -323,7 +324,7 @@ export class SceneEngine {
   }
 
   private handleContextRestored = () => {
-    if (!this.disposed && this.rafId === null) {
+    if (!this.disposed && !this.pausedRendering && this.rafId === null) {
       this.lastTime = performance.now()
       this.tick(this.lastTime)
     }
@@ -539,7 +540,12 @@ export class SceneEngine {
 
     // Tune camera near/far planes cleanly for large 5 km real-world scenes vs. tabletop studio
     if (isDevice) {
-      this.camera.near = 0.04
+      const span = Math.max(
+        0.06,
+        ...this.robotSpec.dimensions_m.map(Math.abs),
+        this.robotSpec.wheelbase_m || 0.25,
+      )
+      this.camera.near = span < 0.2 ? 0.01 : 0.04
       this.camera.far = 1500
       this.controls.maxDistance = 40
     } else if (rwActive && this.rwSceneData) {
@@ -577,13 +583,13 @@ export class SceneEngine {
     this.controls.enableDamping = true
     if (stage === 'device') {
       const span = Math.max(
-        0.45,
+        0.065,
         ...this.robotSpec.dimensions_m.map(Math.abs),
-        this.robotSpec.wheelbase_m || 0.5,
+        this.robotSpec.wheelbase_m || 0.25,
       )
-      const dist = THREE.MathUtils.clamp(span * 2.55, 0.85, 5.2)
+      const dist = THREE.MathUtils.clamp(span * 2.55, 0.2, 6.2)
       this.camera.position.set(dist * 0.88, dist * 0.56, dist * 0.92)
-      this.controls.target.set(0, 0.04, 0)
+      this.controls.target.set(0, Math.min(0.08, span * 0.14), 0)
       this.camera.lookAt(this.controls.target)
       this.controls.update()
     } else if (stage === 'world') {
@@ -719,7 +725,7 @@ export class SceneEngine {
   }
 
   public setStage(stage: StageId): void {
-    if (this.stage === stage) return
+    if (stage === 'dataset' || this.stage === stage) return
     const prev = this.stage
     this.stage = stage
     this.canvas.style.cursor = this.navToolActive && stage !== 'device' ? 'crosshair' : ''
@@ -730,6 +736,23 @@ export class SceneEngine {
     this.applyStageVisibility()
     if (stage === 'device' || prev === 'device' || (stage === 'world' && prev !== 'world')) {
       this.resetCameraForStage(stage)
+    }
+  }
+
+  public setPausedRendering(paused: boolean): void {
+    if (this.disposed || this.pausedRendering === paused) return
+    this.pausedRendering = paused
+    if (paused) {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId)
+        this.rafId = null
+      }
+      return
+    }
+    this.lastTime = performance.now()
+    this.handleResize()
+    if (this.rafId === null) {
+      this.tick(this.lastTime)
     }
   }
 
@@ -882,7 +905,7 @@ export class SceneEngine {
   }
 
   private tick = (now: number): void => {
-    if (this.disposed) return
+    if (this.disposed || this.pausedRendering) return
     this.rafId = requestAnimationFrame(this.tick)
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000))

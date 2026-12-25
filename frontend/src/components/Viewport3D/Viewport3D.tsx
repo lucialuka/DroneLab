@@ -70,7 +70,7 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
     try {
       engine = new SceneEngine({
         canvas,
-        stage: initial.activeStage,
+        stage: initial.activeStage === 'dataset' ? 'train' : initial.activeStage,
         robot: initial.robot,
         env: initial.env,
         shaderMode: initial.shaderMode,
@@ -110,6 +110,9 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
     if (initial.simFrame) {
       engine.ingestFrame(initial.simFrame)
     }
+    if (initial.activeStage === 'dataset') {
+      engine.setPausedRendering(true)
+    }
 
     // Push 30-60Hz WebSocket telemetry directly into SceneEngine without React re-renders
     const unsubscribe = useDroneLabStore.subscribe((state, prev) => {
@@ -126,7 +129,13 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   }, [])
 
   useEffect(() => {
-    engineRef.current?.setStage(activeStage)
+    if (activeStage !== 'dataset') {
+      engineRef.current?.setStage(activeStage)
+    }
+  }, [activeStage])
+
+  useEffect(() => {
+    engineRef.current?.setPausedRendering(activeStage === 'dataset')
   }, [activeStage])
 
   useEffect(() => {

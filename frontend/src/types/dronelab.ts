@@ -73,6 +73,9 @@ export interface ActuatorSpec {
   no_load_current_a: number
   max_current_a: number
   motor_time_constant_s: number
+  motor_tau_down_s?: number | null
+  coaxial_efficiency?: number
+  blade_flapping_coeff?: number
   rotor_inertia_kgm2: number
   prop_diameter_m: number
   prop_pitch_m: number
@@ -131,11 +134,48 @@ export interface DerivedMetrics {
   allocation_rank: number
 }
 
+export interface RobotStructureProfile {
+  frame_material?: string
+  arm_count?: number
+  rotor_count?: number
+  prop_guard?: boolean
+  coaxial_stack?: boolean
+  foldable?: boolean
+  wind_rating_mps?: number
+  [key: string]: unknown
+}
+
+export interface RobotControlProfile {
+  flight_stack?: string
+  rate_kp?: number[]
+  rate_ki?: number[]
+  rate_kd?: number[]
+  max_rate_rads?: number
+  max_tilt_rad?: number
+  d_lpf_hz?: number
+  airmode_desat?: boolean
+  motor_tau_down_ratio?: number
+  [key: string]: unknown
+}
+
+export interface RobotFamily {
+  family_id: string
+  family_name: string
+  manufacturer: string
+  category: RobotCategory
+  variant_count: number
+  variants: RobotSpec[]
+}
+
 export interface RobotSpec {
   id: string
   name: string
   manufacturer: string
   category: RobotCategory
+  family_id?: string | null
+  family_name?: string | null
+  size_label?: string | null
+  size_rank?: number
   description: string
   open_source_repo?: string | null
   mass_kg: number
@@ -161,6 +201,8 @@ export interface RobotSpec {
   model_asset_url?: string | null
   model_format?: string | null
   procedural_style?: string | null
+  structure_profile?: RobotStructureProfile
+  control_profile?: RobotControlProfile
   derived_metrics?: DerivedMetrics | null
 }
 
@@ -200,6 +242,13 @@ export interface PhysicsParams {
   ground_effect_enabled: boolean
   vortex_ring_enabled: boolean
   physics_hz: number
+  sim2real_enabled?: boolean
+  action_delay_ms?: number
+  obs_delay_ms?: number
+  use_noisy_obs?: boolean
+  rotor_gyro_enabled?: boolean
+  air_density_thrust_scaling?: boolean
+  asymmetric_motor_lag?: boolean
 }
 
 export interface TerrainData {
@@ -295,6 +344,15 @@ export interface DomainRandomizationConfig {
   spawn_jitter_m: number
   obstacle_jitter_m: number
   extra_obstacles: number
+  com_offset_jitter_m?: number
+  inertia_scale_range?: [number, number]
+  motor_kt_scale_range?: [number, number]
+  motor_tau_scale_range?: [number, number]
+  drag_scale_range?: [number, number]
+  action_delay_ms_range?: [number, number]
+  sensor_noise_scale_range?: [number, number]
+  friction_scale_range?: [number, number]
+  hide_wind_in_obs?: boolean
 }
 
 export interface RLConfig {
@@ -330,6 +388,10 @@ export interface RLConfig {
   selected_model_id?: string | null
   adaptive_control_enabled?: boolean
   control_config?: Record<string, number> | null
+  user_data_enabled?: boolean
+  user_data_weight?: number
+  user_data_batch_size?: number
+  fresh_model_on_start?: boolean
 }
 
 export interface ModelHostConfig {
@@ -437,6 +499,10 @@ export interface SimFrame {
   policy_loss: number
   value_loss: number
   bc_loss: number
+  user_data_loss?: number
+  user_data_samples?: number
+  active_user_datasets?: number
+  sim2real_latency_ms?: number
   state: SimStateSnapshot
   active_incidents: ActiveIncidentRuntime[]
   events: Record<string, unknown>[]
@@ -486,9 +552,14 @@ export interface AIProviderInfo {
 }
 
 export interface AIOAuthStatus {
+  provider?: string
   connected: boolean
+  pending?: boolean
   email?: string | null
   account_label?: string | null
+  last_error?: string | null
+  active?: boolean
+  has_client_secret?: boolean
   expires_at?: number | string | null
   source?: string | null
 }
@@ -532,6 +603,10 @@ export interface TrainingMetricsSnapshot {
   policy_loss?: number
   value_loss?: number
   bc_loss?: number
+  user_data_loss?: number
+  user_data_samples?: number
+  active_user_datasets?: number
+  sim2real_latency_ms?: number
   fps?: number
   completion_pct?: number
   task_completed?: boolean
@@ -576,6 +651,9 @@ export interface DatasetSummary {
   available_fields?: string[]
   integrity_ok?: boolean
   env_ids?: number[]
+  user_data_rows?: number
+  active_user_datasets?: number
+  user_data_loss?: number
   [key: string]: unknown
 }
 
@@ -1001,4 +1079,185 @@ export interface EvalReportsResponse {
   multi_model_eval?: MultiModelEvalReport | null
   local_1b_control_eval?: Record<string, unknown> | null
   latest_multi_model?: MultiModelEvalReport | null
+}
+
+// --- Wave 2: O(1) Analytics, BYOD User Datasets, History & SysID ---
+
+export type DatasetSubTab = 'overview' | 'byod' | 'transitions'
+
+export type UserDatasetTrainingMode = 'bc_aux' | 'offline_rl_cql' | 'hybrid_bc_rl'
+
+export interface UserDatasetMeta {
+  id: string
+  name: string
+  source_format: string
+  filename: string
+  size_bytes: number
+  row_count: number
+  episode_count: number
+  original_columns: string[]
+  sample_rows: Record<string, unknown>[]
+  obs_keys: string[]
+  action_keys: string[]
+  reward_key: string | null
+  next_obs_key: string | null
+  done_key: string | null
+  episode_key: string | null
+  obs_dim: number
+  action_dim: number
+  active: boolean
+  mix_weight: number
+  training_mode: UserDatasetTrainingMode
+  created_at: number
+  has_rewards: boolean
+  has_next_obs: boolean
+}
+
+export interface UserDatasetConfigPatch {
+  active?: boolean
+  mix_weight?: number
+  training_mode?: UserDatasetTrainingMode
+  obs_keys?: string[]
+  action_keys?: string[]
+  reward_key?: string | null
+  next_obs_key?: string | null
+  done_key?: string | null
+  episode_key?: string | null
+}
+
+export interface UserDatasetDetailResponse {
+  dataset: UserDatasetMeta
+  sample_rows: Record<string, unknown>[]
+}
+
+export interface UserDatasetExportResult {
+  ok: boolean
+  dataset_id: string
+  filename: string
+  format: string
+  rows: number
+  columns: string[]
+  size_bytes: number
+  download_url: string
+  path?: string
+}
+
+export interface DatasetChartPoint {
+  step: number
+  episode: number
+  reward: number
+  episode_reward?: number
+  episodeReward?: number
+  policy_loss?: number
+  policyLoss?: number
+  value_loss?: number
+  valueLoss?: number
+  bc_loss?: number
+  bcLoss?: number
+  user_data_loss?: number
+  userDataLoss?: number
+  fps?: number
+  [key: string]: unknown
+}
+
+export interface DatasetAnalyticsResponse {
+  summary: DatasetSummary
+  training: TrainingMetricsSnapshot
+  checkpoint: CheckpointStatus
+  chart_points: DatasetChartPoint[]
+  episodes: EpisodeRow[]
+  user_datasets: UserDatasetMeta[]
+  history_count: number
+}
+
+export interface HistoryMetricPreviewPoint {
+  step: number
+  reward: number
+  user_data_loss: number
+}
+
+export interface HistoryEntry {
+  run_id: string
+  label: string
+  robot_id: string
+  robot_name: string
+  env_id: string
+  env_name: string
+  algorithm: string
+  policy_type: string
+  steps: number
+  episodes: number
+  best_reward: number
+  avg_reward: number
+  final_reward: number
+  has_checkpoint: boolean
+  created_at: number
+  updated_at: number
+  reason: string
+  user_datasets_count: number
+  metrics_preview: HistoryMetricPreviewPoint[]
+}
+
+export interface HistoryListResponse {
+  entries: HistoryEntry[]
+  count: number
+  max_entries: number
+}
+
+export interface NewSimulationRequest {
+  archive_current?: boolean
+  clear_dataset?: boolean
+  reset_robot_pose?: boolean
+  rl_config?: Partial<RLConfig>
+}
+
+export interface NewSimulationResponse {
+  ok: boolean
+  status: Record<string, unknown>
+}
+
+export interface HistoryRestoreResponse {
+  ok?: boolean
+  run_id?: string
+  robot?: RobotSpec
+  environment?: EnvironmentSpec
+  rl_config?: RLConfig
+  status?: Record<string, unknown>
+  [key: string]: unknown
+}
+
+export interface SysIDFitRequest {
+  dataset_id?: string | null
+  apply_to_robot?: boolean
+}
+
+export interface SysIDGapItem {
+  metric?: string
+  label?: string
+  value?: number
+  severity?: string
+  note?: string
+  [key: string]: unknown
+}
+
+export interface SysIDFitResponse {
+  ok?: boolean
+  sim2real_score: number
+  baseline_rmse_vel: number
+  fitted_rmse_vel: number
+  improvement_pct: number
+  estimated_delay_ms: number
+  fitted_params: Record<string, number>
+  recommended_robot_patch?: Record<string, unknown>
+  recommended_dr_config?: Partial<DomainRandomizationConfig>
+  gap_breakdown: Record<string, number | string> | SysIDGapItem[]
+  robot?: RobotSpec
+  patched_robot?: RobotSpec
+  [key: string]: unknown
+}
+
+export interface RobotCatalogResponse {
+  robots: RobotSpec[]
+  families: RobotFamily[]
+  count: number
 }
