@@ -571,8 +571,29 @@ async def read_manual(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
 @tool(
     "customize_robot_component",
     "Customize component",
-    "(component: str, params: dict, actuator_ids?: [str], variant_name?: str)",
-    "Customize a physical component on the active robot (frame/hull/chassis/fuselage/torso, arms/wings, motors/thrusters, propellers, battery, payload_gimbal, sensors, landing_gear, wheels, legs). Recomputes geometry, inertia, CoM, thrust/torque coefficients, and derived metrics.",
+    "(component: 'frame'|'arms'|'motors'|'propellers'|'battery'|'payload_gimbal'|'sensors'|'landing_gear'|'fuselage'|'wings'|'hull'|'thrusters'|'chassis'|'wheels'|'torso'|'legs', params: dict, actuator_ids?: [str], variant_name?: str)",
+    (
+        "Customize a physical component on the active robot and recompute geometry, inertia, CoM, thrust/torque coefficients, and derived metrics. "
+        "Components by category — multirotor: frame, arms, motors, propellers, battery, payload_gimbal, sensors, landing_gear; "
+        "fixed_wing/vtol: fuselage, wings, motors, propellers, battery, payload_gimbal, sensors; "
+        "auv_underwater: hull, thrusters, propellers, battery, payload_gimbal, sensors; "
+        "ugv_rover: chassis, wheels, motors, battery, payload_gimbal, sensors; "
+        "quadruped/humanoid: torso, legs, motors, battery, payload_gimbal, sensors. "
+        "Exact params keys (units, valid range): "
+        "frame/fuselage/chassis/torso: {length_m (0.05..8 m), width_m (0.05..8 m), height_m (0.02..4 m), mass_kg (0.02..500 kg)}; "
+        "hull: same + buoyancy_volume_m3 (0.0005..2 m3); "
+        "arms: {arm_length_m (0.03..3 m), arm_thickness_mm (2..120 mm), arm_z_offset_m (-0.5..0.5 m), prop_guard (bool)}; "
+        "wings: {wingspan_m (0.3..12 m), arm_thickness_mm (4..150 mm), arm_z_offset_m (-0.5..0.5 m), prop_guard (bool)}; "
+        "motors/thrusters: {kv_rpm_per_v (20..30000 KV), max_rpm (100..60000 RPM), max_current_a (0.1..2000 A), motor_time_constant_s (0.001..2 s), winding_resistance_ohm (0.005..10 ohm), bell_scale (0.5..2.5 x)}; "
+        "propellers: {prop_diameter_m (0.02..3 m), prop_diameter_in (0.8..120 in), prop_pitch_m (0.005..2 m), blade_count (2|3|4), thrust_to_weight (1.05..10)}; "
+        "battery: {cells_s (1..24 S), capacity_mah (50..500000 mAh), c_rating (1..300 C), mount_z_offset_m (-0.5..0.5 m), pack_scale (0.5..2.5 x)}; "
+        "payload_gimbal: {payload_kg (0..200 kg), mount_x_offset_m (-1.5..1.5 m), mount_z_offset_m (-1..1 m), camera_fov_deg (20..180 deg), gimbal_scale (0.4..2.5 x)}; "
+        "sensors: {lidar_enabled (bool), lidar_rays (4..360), lidar_max_range_m (1..500 m), lidar_fov_deg (10..360 deg), mast_height_m (0..0.8 m), camera_enabled (bool)}; "
+        "landing_gear: {skid_height_m (0.02..1 m), skid_width_m (0.05..2 m), skid_length_m (0.05..2.5 m)}; "
+        "wheels: {wheel_radius_m (0.03..1 m), wheel_width_m (0.01..0.6 m), wheelbase_m (0.1..5 m), track_width_m (0.1..4 m), ground_friction (0.1..2), max_steer_rad (0.1..1.2 rad)}; "
+        "legs: {leg_height_m (0.15..2.5 m), stance_width_m (0.08..1.5 m), max_speed_mps (0.2..12 m/s), foot_length_m (0.03..0.6 m)}. "
+        "Call directly with these exact keys; do not guess param names or loop get_robot."
+    ),
     "write",
 )
 async def customize_robot_component(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:

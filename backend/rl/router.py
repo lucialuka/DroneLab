@@ -14,17 +14,17 @@ import json
 import threading
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, get_args
 
 import numpy as np
 import torch
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from backend.catalog import get_default_robot
+from backend.catalog import get_default_robot, get_robot_by_id
 from backend.config import MODELS_DIR, RUNS_DIR, is_public_mode
-from backend.gis import get_default_environment
+from backend.gis import get_default_environment, get_preset_by_id
 from backend.rl.collector import HeadlessDataCollector
 from backend.rl.compute_budget import (
     UnrealisticHardwareConfigError,
@@ -61,6 +61,7 @@ from backend.rl.vec_env import VectorizedDroneEnv
 from backend.schemas.models import (
     ControlNudgeRequest,
     EdgeHardwareTarget,
+    EnvironmentSpec,
     ExportConfig,
     HeadlessTrainRequest,
     JobStatusResponse,
@@ -71,7 +72,9 @@ from backend.schemas.models import (
     NewSimulationRequest,
     ParallelCollectRequest,
     PolicyEvalRequest,
+    PolicyType,
     RLConfig,
+    RobotSpec,
     SSHConfig,
     SysIDFitRequest,
     UserDatasetConfigRequest,
@@ -232,10 +235,19 @@ class ValidateConfigPayload(BaseModel):
     tdp_w: Optional[float] = None
 
 
+_VALID_POLICY_TYPES = frozenset(get_args(PolicyType))
+
+
 class ReadinessCheckPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    rl_config: Optional[RLConfig] = None
+    rl_config: Optional[Dict[str, Any]] = None
+    robot: Optional[Dict[str, Any]] = None
+    env: Optional[Dict[str, Any]] = None
+    robot_id: Optional[str] = None
+    env_id: Optional[str] = None
+    model_id: Optional[str] = None
+    selected_model_id: Optional[str] = None
     execution_mode: Optional[str] = None
 
 
@@ -313,18 +325,76 @@ async def validate_rl_config(payload: Optional[ValidateConfigPayload] = None) ->
 async def check_rl_readiness(payload: Optional[ReadinessCheckPayload] = None) -> Dict[str, Any]:
     """Fix #1: Run pre-flight training readiness checks across robot, env, model, and parameters."""
     mgr = get_rl_manager()
-    robot, env = _active_robot_and_env()
+    active_robot, active_env = _active_robot_and_env()
     req = payload or ReadinessCheckPayload()
-    cfg = req.rl_config or mgr.config
+
+    if req.robot is not None:
+        try:
+            robot = RobotSpec.model_validate(req.robot)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid robot override: {exc.errors()[0]['msg']}") from exc
+    elif req.robot_id:
+        found_robot = get_robot_by_id(req.robot_id)
+        if found_robot is None:
+            raise HTTPException(status_code=404, detail=f"Unknown robot_id: {req.robot_id}")
+        robot = found_robot
+    else:
+        robot = active_robot
+
+    env_overridden = False
+    if req.env is not None:
+        try:
+            env = EnvironmentSpec.model_validate(req.env)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid env override: {exc.errors()[0]['msg']}") from exc
+        env_overridden = True
+    elif req.env_id:
+        found_env = get_preset_by_id(req.env_id)
+        if found_env is None:
+            raise HTTPException(status_code=404, detail=f"Unknown env_id: {req.env_id}")
+        env = found_env
+        env_overridden = True
+    else:
+        env = active_env
+
+    merged_cfg = mgr.config.model_dump()
+    raw_rl = req.rl_config or {}
+    if raw_rl:
+        merged_cfg.update(raw_rl)
+        raw_pt = raw_rl.get("policy_type")
+        if isinstance(raw_pt, str) and raw_pt.strip() and raw_pt not in _VALID_POLICY_TYPES:
+            merged_cfg["policy_type"] = "hf_backbone_adapter"
+            if not raw_rl.get("selected_model_id"):
+                merged_cfg["selected_model_id"] = raw_pt.strip()
+            merged_cfg["model_selection_mode"] = "explicit"
+
+    override_model_id = (req.selected_model_id or req.model_id or "").strip()
+    if override_model_id:
+        merged_cfg["selected_model_id"] = override_model_id
+        merged_cfg["model_selection_mode"] = "explicit"
+
+    if raw_rl or override_model_id:
+        try:
+            cfg = RLConfig.model_validate(merged_cfg)
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            loc = ".".join(str(p) for p in first["loc"])
+            raise HTTPException(status_code=422, detail=f"Invalid rl_config ({loc}): {first['msg']}") from exc
+    else:
+        cfg = mgr.config
+
     ssh_connected = mgr.is_remote_ssh_active()
     exec_mode = req.execution_mode or ("remote_ssh" if ssh_connected else "local")
+    rw_scene = getattr(mgr.engine, "_rw_scene", None)
+    if env_overridden and env.real_world_scene_id != getattr(active_env, "real_world_scene_id", None):
+        rw_scene = None
     res = validate_training_readiness(
         robot=robot,
         env=env,
         rl_config=cfg,
         ssh_connected=ssh_connected,
         ssh_config=get_ssh_runner().get_active_config(),
-        real_world_scene=getattr(mgr.engine, "_rw_scene", None),
+        real_world_scene=rw_scene,
         execution_mode=exec_mode,
     )
     return res.to_dict()
