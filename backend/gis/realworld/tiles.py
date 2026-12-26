@@ -30,6 +30,12 @@ LAYER_SPECS: Dict[str, Dict[str, Any]] = {
         "ext": "jpg",
         "max_zoom": 19,
     },
+    "ocean_base": {
+        "url": "https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}",
+        "content_type": "image/jpeg",
+        "ext": "jpg",
+        "max_zoom": 13,
+    },
     "osm": {
         "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         "content_type": "image/png",
@@ -60,7 +66,9 @@ def get_capabilities() -> Dict[str, Any]:
     return {
         "google_photorealistic_3d": bool(get_google_maps_api_key()),
         "imagery": ["esri_world_imagery"],
+        "ocean_imagery": "esri_world_ocean_base",
         "terrain": "aws_terrarium",
+        "bathymetry": "aws_terrarium_global_bathy",
         "vector": "openstreetmap_overpass",
         "geocoder": "nominatim",
         "max_area_km2": int(MAX_AREA_KM2),

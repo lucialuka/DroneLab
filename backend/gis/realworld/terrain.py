@@ -11,9 +11,10 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import httpx
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, map_coordinates, zoom as nd_zoom
+from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, zoom as nd_zoom
 
 from backend.gis.realworld.geo import (
+    bbox_center,
     bbox_size_m,
     latlon_to_tile_float,
     tile_bounds_for_bbox,
@@ -23,6 +24,8 @@ from backend.gis.realworld.tiles import TileFetchError, fetch_tile
 MAX_TERRAIN_DIM = 1025
 MIN_TERRAIN_DIM = 17
 MAX_TERRAIN_TILES_PER_ZOOM = 64
+BATHY_ZOOMS: Tuple[int, ...] = (10, 9, 8)
+MAX_BATHY_TILES_PER_ZOOM = 16
 
 
 def decode_terrarium_png(png_bytes: bytes) -> np.ndarray:
@@ -146,6 +149,235 @@ def _select_terrain_zooms(south: float, west: float, north: float, east: float) 
     return candidates or [12]
 
 
+def _grid_dims(width_m: float, height_m: float, terrain_cell_m: float) -> Tuple[int, int]:
+    """Compute target (rows, cols) grid dimensions clamped to [MIN_TERRAIN_DIM, MAX_TERRAIN_DIM]."""
+    cell = max(0.5, float(terrain_cell_m))
+    cols = int(round(width_m / cell)) + 1
+    rows = int(round(height_m / cell)) + 1
+    cols = max(MIN_TERRAIN_DIM, min(MAX_TERRAIN_DIM, cols))
+    rows = max(MIN_TERRAIN_DIM, min(MAX_TERRAIN_DIM, rows))
+    return rows, cols
+
+
+def _sample_mosaic_to_bbox(
+    mosaic: np.ndarray,
+    tx0: int,
+    ty0: int,
+    zoom: int,
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    rows: int,
+    cols: int,
+) -> np.ndarray:
+    """Sample a stitched north-up Terrarium mosaic onto exact south-up (rows, cols) bbox grid via bicubic."""
+    fx0, fy0 = latlon_to_tile_float(north, west, zoom)
+    fx1, fy1 = latlon_to_tile_float(south, east, zoom)
+
+    px0 = (fx0 - tx0) * 256.0
+    px1 = (fx1 - tx0) * 256.0
+    py0 = (fy0 - ty0) * 256.0
+    py1 = (fy1 - ty0) * 256.0
+
+    # Row 0 = SOUTH (py1), Row (rows-1) = NORTH (py0)
+    # Col 0 = WEST (px0), Col (cols-1) = EAST (px1)
+    y_coords = np.linspace(py1, py0, rows, dtype=np.float64)
+    x_coords = np.linspace(px0, px1, cols, dtype=np.float64)
+    y_coords = np.clip(y_coords, 0.0, mosaic.shape[0] - 1.0)
+    x_coords = np.clip(x_coords, 0.0, mosaic.shape[1] - 1.0)
+    yy, xx = np.meshgrid(y_coords, x_coords, indexing="ij")
+
+    return map_coordinates(mosaic, [yy, xx], order=3, mode="nearest")
+
+
+async def _fetch_bathymetry_mosaic(
+    client: httpx.AsyncClient,
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    rows: int,
+    cols: int,
+) -> Optional[np.ndarray]:
+    """Fetch global AWS Terrarium bathymetry tiles (z10, fallback z9, z8) and bicubic-resample to (rows, cols).
+
+    AWS Terrarium z11-z15 zeroes open-ocean pixels to 0.0 m, whereas z10/z9/z8 retain continuous global bathymetry.
+    Returns None gracefully if bathymetry tiles cannot be fetched or decoded.
+    """
+    for zoom in BATHY_ZOOMS:
+        tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, zoom)
+        nx = tx1 - tx0 + 1
+        ny = ty1 - ty0 + 1
+        if nx * ny > MAX_BATHY_TILES_PER_ZOOM:
+            continue
+
+        coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+
+        async def _get_one(tx: int, ty: int) -> Tuple[int, int, bytes]:
+            raw, _, _ = await fetch_tile("terrain", zoom, tx, ty, client=client)
+            return tx, ty, raw
+
+        try:
+            results = await asyncio.gather(*(_get_one(tx, ty) for tx, ty in coords))
+        except (TileFetchError, httpx.HTTPError, OSError, RuntimeError):
+            continue
+
+        def _assemble_bathy() -> np.ndarray:
+            mosaic = np.zeros((ny * 256, nx * 256), dtype=np.float64)
+            for tx, ty, raw in results:
+                ix = tx - tx0
+                iy = ty - ty0
+                mosaic[iy * 256 : (iy + 1) * 256, ix * 256 : (ix + 1) * 256] = decode_terrarium_png(raw)
+            resampled = _sample_mosaic_to_bbox(mosaic, tx0, ty0, zoom, south, west, north, east, rows, cols)
+            lo = float(np.min(mosaic))
+            hi = float(np.max(mosaic))
+            return np.clip(resampled, lo, hi)
+
+        try:
+            return await asyncio.to_thread(_assemble_bathy)
+        except Exception:
+            continue
+
+    return None
+
+
+def _center_height_bilinear(arr: np.ndarray) -> float:
+    """Bilinearly sample the exact geometric center (local ENU 0,0) of a (rows, cols) grid."""
+    rows, cols = arr.shape
+    v = 0.5 * float(rows - 1)
+    u = 0.5 * float(cols - 1)
+    r0 = int(math.floor(v))
+    c0 = int(math.floor(u))
+    r1 = min(rows - 1, r0 + 1)
+    c1 = min(cols - 1, c0 + 1)
+    fr = v - r0
+    fc = u - c0
+    h00 = float(arr[r0, c0])
+    h01 = float(arr[r0, c1])
+    h10 = float(arr[r1, c0])
+    h11 = float(arr[r1, c1])
+    return (h00 * (1.0 - fc) + h01 * fc) * (1.0 - fr) + (h10 * (1.0 - fc) + h11 * fc) * fr
+
+
+def fuse_topobathymetry(
+    land_abs: np.ndarray,
+    bathy_abs: Optional[np.ndarray],
+    center_lat: float = 0.0,
+    center_lon: float = 0.0,
+    *,
+    cell_m: Optional[Tuple[float, float]] = None,
+) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """Fuse high-resolution land DEM with z10/z9/z8 global bathymetry using a ~2-cell shoreline feather.
+
+    Returns (fused_abs_elevations_m, bathymetry_metadata_dict).
+    """
+    land = np.asarray(land_abs, dtype=np.float64)
+    if land.ndim != 2 or land.shape[0] < 2 or land.shape[1] < 2:
+        raise ValueError(f"land_abs must be 2D with shape >= (2, 2), got {land.shape}")
+
+    has_bathy = bathy_abs is not None
+    if has_bathy:
+        bathy = np.asarray(bathy_abs, dtype=np.float64)
+        if bathy.shape != land.shape:
+            zf = (land.shape[0] / float(bathy.shape[0]), land.shape[1] / float(bathy.shape[1]))
+            bathy = nd_zoom(bathy, zf, order=3, mode="nearest")
+            bathy = bathy[: land.shape[0], : land.shape[1]]
+
+        bathy_marine = (land <= 0.15) & (bathy < -0.25)
+        land_marine = land < -0.25
+        marine_mask = bathy_marine | land_marine
+
+        deep_target = np.where(
+            bathy_marine & land_marine,
+            np.minimum(land, bathy),
+            np.where(bathy_marine, bathy, land),
+        )
+
+        if np.any(marine_mask):
+            if np.all(marine_mask):
+                weight = np.ones_like(land, dtype=np.float64)
+            else:
+                # ~2-cell distance feather inside the marine side of the shoreline
+                dist_cells = distance_transform_edt(marine_mask)
+                t = np.clip((dist_cells - 0.5) / 2.0, 0.0, 1.0)
+                weight = t * t * (3.0 - 2.0 * t)
+            fused = np.where(marine_mask, land * (1.0 - weight) + deep_target * weight, land)
+        else:
+            fused = land.copy()
+        source = "aws_terrarium_global_bathy"
+    else:
+        fused = land.copy()
+        source = "aws_terrarium_topo_only"
+
+    origin_alt_m = _center_height_bilinear(fused)
+    sea_level_z = round(-origin_alt_m, 3)
+
+    ocean_mask = fused < -0.25
+    ocean_count = int(np.count_nonzero(ocean_mask))
+    ocean_fraction = float(ocean_count) / float(fused.size)
+    has_marine = bool(ocean_fraction > 0.005 or ocean_count >= 4)
+
+    if has_marine and not has_bathy:
+        source = "aws_terrarium_highres_bathy"
+
+    if ocean_fraction >= 0.85:
+        domain = "marine"
+    elif has_marine:
+        domain = "coastal"
+    else:
+        domain = "land"
+
+    dx = max(0.25, float(cell_m[0])) if cell_m is not None else 2.0
+    dy = max(0.25, float(cell_m[1])) if cell_m is not None else 2.0
+
+    if ocean_count > 0:
+        depths = -fused[ocean_mask]
+        min_depth_m = float(np.min(depths))
+        max_depth_m = float(np.max(depths))
+        mean_depth_m = float(np.mean(depths))
+        gy, gx = np.gradient(fused, dy, dx)
+        slope_deg = np.degrees(np.arctan(np.hypot(gx, gy)))
+        seabed_slope_max_deg = float(np.max(slope_deg[ocean_mask]))
+    else:
+        min_depth_m = 0.0
+        max_depth_m = 0.0
+        mean_depth_m = 0.0
+        seabed_slope_max_deg = 0.0
+
+    # Latitude + exponential depth thermocline model (toward 2.5 C at > 1000 m)
+    surface_temp = max(0.0, 28.0 - 0.55 * abs(float(center_lat)))
+    if has_marine:
+        water_temp_c = 2.5 + (surface_temp - 2.5) * math.exp(-mean_depth_m / 350.0)
+        salinity_psu = 35.0 if domain == "marine" else 33.5
+        lat_r = math.radians(float(center_lat))
+        lon_r = math.radians(float(center_lon))
+        base_u = -0.25 * math.cos(2.0 * lat_r)
+        base_v = 0.08 * math.sin(2.0 * lon_r) * math.cos(lat_r)
+        depth_scale = max(0.25, math.exp(-mean_depth_m / 2500.0))
+        current_mps = [round(base_u * depth_scale, 3), round(base_v * depth_scale, 3), 0.0]
+    else:
+        water_temp_c = surface_temp
+        salinity_psu = 0.0
+        current_mps = [0.0, 0.0, 0.0]
+
+    meta: Dict[str, Any] = {
+        "has_marine": has_marine,
+        "sea_level_z": sea_level_z,
+        "min_depth_m": round(min_depth_m, 3),
+        "max_depth_m": round(max_depth_m, 3),
+        "mean_depth_m": round(mean_depth_m, 3),
+        "ocean_fraction": round(ocean_fraction, 4),
+        "domain": domain,
+        "source": source,
+        "seabed_slope_max_deg": round(seabed_slope_max_deg, 2),
+        "water_temp_c": round(water_temp_c, 2),
+        "salinity_psu": salinity_psu,
+        "current_mps": current_mps,
+    }
+    return fused, meta
+
+
 def _resample_and_smooth_dem(
     mosaic: np.ndarray,
     tx0: int,
@@ -160,31 +392,8 @@ def _resample_and_smooth_dem(
     terrain_cell_m: float,
 ) -> Tuple[TerrainSampler, float]:
     """Crop stitched Terrarium mosaic to exact bbox, flip south-up, bicubic resample & lightly smooth."""
-    fx0, fy0 = latlon_to_tile_float(north, west, zoom)
-    fx1, fy1 = latlon_to_tile_float(south, east, zoom)
-
-    px0 = (fx0 - tx0) * 256.0
-    px1 = (fx1 - tx0) * 256.0
-    py0 = (fy0 - ty0) * 256.0
-    py1 = (fy1 - ty0) * 256.0
-
-    # Target grid dimensions from terrain_cell_m (capped at MAX_TERRAIN_DIM)
-    cell = max(0.5, float(terrain_cell_m))
-    cols = int(round(width_m / cell)) + 1
-    rows = int(round(height_m / cell)) + 1
-    cols = max(MIN_TERRAIN_DIM, min(MAX_TERRAIN_DIM, cols))
-    rows = max(MIN_TERRAIN_DIM, min(MAX_TERRAIN_DIM, rows))
-
-    # Sample directly at exact bbox grid coordinates with bicubic map_coordinates (order=3)
-    # Row 0 = SOUTH (py1), Row (rows-1) = NORTH (py0)
-    # Col 0 = WEST (px0), Col (cols-1) = EAST (px1)
-    y_coords = np.linspace(py1, py0, rows, dtype=np.float64)
-    x_coords = np.linspace(px0, px1, cols, dtype=np.float64)
-    y_coords = np.clip(y_coords, 0.0, mosaic.shape[0] - 1.0)
-    x_coords = np.clip(x_coords, 0.0, mosaic.shape[1] - 1.0)
-    yy, xx = np.meshgrid(y_coords, x_coords, indexing="ij")
-
-    resampled = map_coordinates(mosaic, [yy, xx], order=3, mode="nearest")
+    rows, cols = _grid_dims(width_m, height_m, terrain_cell_m)
+    resampled = _sample_mosaic_to_bbox(mosaic, tx0, ty0, zoom, south, west, north, east, rows, cols)
 
     # Light Gaussian smoothing to remove 1-px Terrarium quantization/terrace artifacts
     smoothed = gaussian_filter(resampled, sigma=0.7, mode="nearest")
@@ -207,12 +416,17 @@ async def build_terrain(
     terrain_cell_m: float = 2.0,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Tuple[TerrainSampler, float, Dict[str, Any], str]:
-    """Fetch AWS Terrarium tiles, stitch, decode, bicubic-resample, and return TerrainSampler.
+    """Fetch AWS Terrarium tiles + global z10 bathymetry, fuse topobathymetry, and return TerrainSampler.
 
-    Raises RuntimeError if no zoom level can be fetched (NO synthetic fallback).
+    Raises RuntimeError if no high-res zoom level can be fetched (NO synthetic fallback).
+    Bathymetry fetch failure degrades gracefully to land-only elevation.
     Returns (sampler, origin_alt_m, terrain_meta_dict, source_status).
     """
     width_m, height_m = bbox_size_m(south, west, north, east)
+    clat, clon = bbox_center(south, west, north, east)
+    rows, cols = _grid_dims(width_m, height_m, terrain_cell_m)
+    dx = width_m / float(cols - 1)
+    dy = height_m / float(rows - 1)
     zoom_candidates = _select_terrain_zooms(south, west, north, east)
     last_error: Optional[str] = None
 
@@ -237,33 +451,53 @@ async def build_terrain(
                 # Fall back to lower zoom on 404 or transient failure
                 continue
 
+            bathy_abs = await _fetch_bathymetry_mosaic(client, south, west, north, east, rows, cols)
+
             all_cached = all(r[3] for r in results)
             source_status = "cache" if all_cached else "live"
 
-            def _assemble() -> Tuple[TerrainSampler, float]:
+            def _assemble() -> Tuple[TerrainSampler, float, Dict[str, Any]]:
                 mosaic = np.zeros((ny * 256, nx * 256), dtype=np.float64)
                 for tx, ty, raw, _ in results:
                     ix = tx - tx0
                     iy = ty - ty0
                     mosaic[iy * 256 : (iy + 1) * 256, ix * 256 : (ix + 1) * 256] = decode_terrarium_png(raw)
-                return _resample_and_smooth_dem(
-                    mosaic, tx0, ty0, zoom, south, west, north, east, width_m, height_m, terrain_cell_m
+                resampled = _sample_mosaic_to_bbox(mosaic, tx0, ty0, zoom, south, west, north, east, rows, cols)
+                smoothed_land = gaussian_filter(resampled, sigma=0.7, mode="nearest")
+                fused_abs, bathy_meta = fuse_topobathymetry(
+                    smoothed_land,
+                    bathy_abs,
+                    center_lat=clat,
+                    center_lon=clon,
+                    cell_m=(dx, dy),
                 )
+                origin_alt = _center_height_bilinear(fused_abs)
+                bathy_meta["sea_level_z"] = round(-origin_alt, 3)
+                # Subtract origin_alt in float64 before float32 cast to keep sub-mm local ENU precision at trench depths
+                rel_heights = (fused_abs - origin_alt).astype(np.float32)
+                sampler = TerrainSampler(rel_heights, (width_m, height_m))
+                return sampler, float(origin_alt), bathy_meta
 
             if progress_cb:
-                progress_cb(0.7, f"Resampling DEM (z{zoom}) with bicubic interpolation...")
+                progress_cb(0.7, f"Resampling DEM (z{zoom}) & fusing bathymetry...")
 
-            sampler, origin_alt_m = await asyncio.to_thread(_assemble)
+            sampler, origin_alt_m, bathy_meta = await asyncio.to_thread(_assemble)
+            src_label = (
+                f"aws_terrarium z{zoom} + bathy + bicubic"
+                if bathy_meta["has_marine"] and bathy_abs is not None
+                else f"aws_terrarium z{zoom} + bicubic"
+            )
             meta = {
                 "cols": sampler.cols,
                 "rows": sampler.rows,
                 "cell_m": [round(sampler.dx, 4), round(sampler.dy, 4)],
                 "min_z": round(sampler.min_z, 3),
                 "max_z": round(sampler.max_z, 3),
-                "source": f"aws_terrarium z{zoom} + bicubic",
+                "source": src_label,
+                "bathymetry": bathy_meta,
             }
             if progress_cb:
-                progress_cb(1.0, f"Terrain ready ({sampler.cols}x{sampler.rows}, z{zoom})")
+                progress_cb(1.0, f"Terrain ready ({sampler.cols}x{sampler.rows}, z{zoom}, {bathy_meta['domain']})")
             return sampler, origin_alt_m, meta, source_status
 
     raise RuntimeError(f"Failed to fetch AWS Terrarium elevation tiles across zooms {zoom_candidates}: {last_error}")

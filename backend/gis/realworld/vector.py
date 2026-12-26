@@ -183,7 +183,17 @@ _LANDCOVER_MAP: Dict[str, str] = {
     "retail": "commercial",
     "cemetery": "cemetery",
     "beach": "beach",
+    "square": "square",
+    "parking": "parking",
 }
+
+_WALKABLE_ROAD_CLASSES = frozenset(
+    {"pedestrian", "footway", "cycleway", "path", "residential", "service", "track"}
+)
+_DRIVABLE_ROAD_CLASSES = frozenset(
+    {"motorway", "trunk", "primary", "secondary", "tertiary", "residential", "service", "track"}
+)
+_SIDEWALK_PRESENT_VALUES = frozenset({"both", "left", "right", "yes", "separate"})
 
 
 # --- Pure-Python + NumPy 2D Polygon Geometry Helpers ---
@@ -225,6 +235,69 @@ def ensure_orientation(ring: List[Tuple[float, float]], ccw: bool = True) -> Lis
     if (ccw and area < 0.0) or (not ccw and area > 0.0):
         r.reverse()
     return r
+
+
+def _dp_simplify_polyline(pts: Sequence[Tuple[float, float]], tol: float) -> List[Tuple[float, float]]:
+    """Iterative Douglas-Peucker simplification for an open 2D polyline."""
+    n = len(pts)
+    if n <= 2:
+        return list(pts)
+    tol_sq = tol * tol
+    keep = [False] * n
+    keep[0] = True
+    keep[-1] = True
+    stack: List[Tuple[int, int]] = [(0, n - 1)]
+
+    while stack:
+        i0, i1 = stack.pop()
+        if i1 <= i0 + 1:
+            continue
+        x0, y0 = pts[i0]
+        x1, y1 = pts[i1]
+        dx = x1 - x0
+        dy = y1 - y0
+        len_sq = dx * dx + dy * dy
+        max_d2 = -1.0
+        max_idx = i0
+        for i in range(i0 + 1, i1):
+            px, py = pts[i]
+            if len_sq > 1e-12:
+                t = ((px - x0) * dx + (py - y0) * dy) / len_sq
+                t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+                cx = x0 + t * dx
+                cy = y0 + t * dy
+                d2 = (px - cx) ** 2 + (py - cy) ** 2
+            else:
+                d2 = (px - x0) ** 2 + (py - y0) ** 2
+            if d2 > max_d2:
+                max_d2 = d2
+                max_idx = i
+        if max_d2 > tol_sq:
+            keep[max_idx] = True
+            stack.append((i0, max_idx))
+            stack.append((max_idx, i1))
+
+    return [pts[i] for i in range(n) if keep[i]]
+
+
+def simplify_ring(ring: Sequence[Tuple[float, float]], tol: float = 0.25) -> List[Tuple[float, float]]:
+    """Douglas-Peucker 2D simplification for unclosed polygon rings, applied only when len(ring) > 28."""
+    pts = [(float(p[0]), float(p[1])) for p in ring]
+    if len(pts) <= 28 or tol <= 0.0:
+        return pts
+
+    # Split closed cycle at vertex farthest from index 0 so endpoints are preserved symmetrically
+    x0, y0 = pts[0]
+    split_idx = max(
+        range(1, len(pts)),
+        key=lambda i: (pts[i][0] - x0) ** 2 + (pts[i][1] - y0) ** 2,
+    )
+    part1 = _dp_simplify_polyline(pts[: split_idx + 1], tol)
+    part2 = _dp_simplify_polyline(pts[split_idx:] + [pts[0]], tol)
+    simplified = clean_ring(part1[:-1] + part2[:-1])
+    if len(simplified) < 3 or abs(ring_signed_area(simplified)) < 0.5:
+        return pts
+    return simplified
 
 
 def point_in_ring(x: float, y: float, ring: Sequence[Tuple[float, float]]) -> bool:
@@ -631,6 +704,10 @@ def build_combined_query(
     if roads:
         parts.append(
             f'way["highway"]({bb});'
+            f'way["area:highway"]({bb});'
+            f'way["man_made"="bridge"]({bb});relation["man_made"="bridge"]({bb});'
+            f'way["highway"="steps"]({bb});'
+            f'way["footway"="sidewalk"]({bb});'
             f'way["railway"~"^(rail|tram|light_rail|subway|monorail)$"]({bb});'
         )
     if water:
@@ -646,8 +723,9 @@ def build_combined_query(
             f'way["landuse"]({bb});relation["landuse"]({bb});'
             f'way["natural"~"^(wood|scrub|grassland|sand|bare_rock|wetland|beach)$"]({bb});'
             f'relation["natural"~"^(wood|scrub|grassland|sand|bare_rock|wetland|beach)$"]({bb});'
-            f'way["leisure"~"^(park|garden|pitch|recreation_ground)$"]({bb});'
-            f'relation["leisure"~"^(park|garden|pitch|recreation_ground)$"]({bb});'
+            f'way["leisure"~"^(park|garden|pitch|recreation_ground|square)$"]({bb});'
+            f'relation["leisure"~"^(park|garden|pitch|recreation_ground|square)$"]({bb});'
+            f'way["amenity"="parking"]({bb});relation["amenity"="parking"]({bb});'
         )
     if vegetation_furniture:
         parts.append(
@@ -744,7 +822,8 @@ def _extract_polygon_rings(
             clipped = clip_ring_to_bbox(pts, -half_w, -half_h, half_w, half_h)
             oriented = ensure_orientation(clipped, ccw=True)
             if len(oriented) >= 3 and abs(ring_signed_area(oriented)) >= 0.5:
-                outers.append(oriented)
+                simplified = simplify_ring(oriented, tol=0.25)
+                outers.append(ensure_orientation(simplified, ccw=True) or oriented)
     elif el.get("type") == "relation":
         outer_segs: List[List[Tuple[float, float]]] = []
         inner_segs: List[List[Tuple[float, float]]] = []
@@ -764,12 +843,14 @@ def _extract_polygon_rings(
             clipped = clip_ring_to_bbox(r, -half_w, -half_h, half_w, half_h)
             oriented = ensure_orientation(clipped, ccw=True)
             if len(oriented) >= 3 and abs(ring_signed_area(oriented)) >= 0.5:
-                outers.append(oriented)
+                simplified = simplify_ring(oriented, tol=0.25)
+                outers.append(ensure_orientation(simplified, ccw=True) or oriented)
         for r in assemble_rings(inner_segs):
             clipped = clip_ring_to_bbox(r, -half_w, -half_h, half_w, half_h)
             oriented = ensure_orientation(clipped, ccw=False)
             if len(oriented) >= 3 and abs(ring_signed_area(oriented)) >= 0.5:
-                inners.append(oriented)
+                simplified = simplify_ring(oriented, tol=0.25)
+                inners.append(ensure_orientation(simplified, ccw=False) or oriented)
 
     return outers, inners
 
@@ -951,13 +1032,19 @@ def parse_roads(
         tags = el.get("tags") or {}
         hw = str(tags.get("highway") or "").strip().lower()
         rw = str(tags.get("railway") or "").strip().lower()
+        mm = str(tags.get("man_made") or "").strip().lower()
+        fw = str(tags.get("footway") or "").strip().lower()
 
         if hw in _HIGHWAY_CLASS_MAP:
             rclass, def_w, def_lanes, def_spd = _HIGHWAY_CLASS_MAP[hw]
+        elif fw == "sidewalk":
+            rclass, def_w, def_lanes, def_spd = "footway", 2.0, 1, 5
         elif rw in ("rail", "light_rail", "subway", "monorail"):
             rclass, def_w, def_lanes, def_spd = "rail", 4.5, 1, 100
         elif rw == "tram":
             rclass, def_w, def_lanes, def_spd = "tram", 3.0, 1, 50
+        elif mm == "bridge":
+            rclass, def_w, def_lanes, def_spd = "service", 6.0, 2, 30
         else:
             continue
 
@@ -976,7 +1063,10 @@ def parse_roads(
         zs = sampler.heights_at(xs, ys)
 
         layer = parse_int_tag(tags.get("layer")) or 0
-        bridge = str(tags.get("bridge") or "").lower() not in ("", "no", "false", "0")
+        bridge = (
+            str(tags.get("bridge") or "").lower() not in ("", "no", "false", "0")
+            or mm == "bridge"
+        )
         tunnel = str(tags.get("tunnel") or "").lower() not in ("", "no", "false", "0")
 
         # Bridge deck elevation: interpolate linearly between endpoints + layer clearance
@@ -1006,6 +1096,21 @@ def parse_roads(
         surface = str(tags.get("surface") or ("rail" if rclass in ("rail", "tram") else "asphalt")).lower()
         speed_kph = parse_speed_kph(tags.get("maxspeed"), def_spd)
 
+        sidewalk_raw = str(tags.get("sidewalk") or "").strip().lower()
+        is_sidewalk = fw == "sidewalk"
+        is_steps = hw == "steps"
+        crosswalk = (fw == "crossing") or (str(tags.get("crossing") or "").strip().lower() not in ("", "no", "false", "0"))
+        sidewalk = sidewalk_raw if sidewalk_raw else ("separate" if is_sidewalk else "none")
+        drivable = rclass in _DRIVABLE_ROAD_CLASSES and not is_sidewalk and not is_steps and not crosswalk
+        walkable = (
+            rclass in _WALKABLE_ROAD_CLASSES
+            or is_sidewalk
+            or is_steps
+            or crosswalk
+            or (sidewalk_raw in _SIDEWALK_PRESENT_VALUES)
+        )
+        deck_thickness_m = 1.2 if bridge else 0.0
+
         roads.append(
             {
                 "id": f"w{el['id']}",
@@ -1020,10 +1125,76 @@ def parse_roads(
                 "layer": int(layer),
                 "points": [[round(float(xs[i]), 3), round(float(ys[i]), 3), round(float(zs[i]), 3)] for i in range(len(kept))],
                 "speed_kph": speed_kph,
+                "walkable": walkable,
+                "drivable": drivable,
+                "deck_thickness_m": deck_thickness_m,
+                "sidewalk": sidewalk,
+                "is_sidewalk": is_sidewalk,
+                "crosswalk": crosswalk,
+                "is_steps": is_steps,
             }
         )
 
     return roads, round(total_len_m / 1000.0, 3)
+
+
+def compute_urban_profile(
+    buildings: Sequence[Dict[str, Any]],
+    roads: Sequence[Dict[str, Any]],
+    area_km2: float,
+) -> Dict[str, Any]:
+    """Summarize urban density, bridge presence, and road/walkway network complexity."""
+    building_count = len(buildings)
+    max_building_height_m = max(
+        (float(b.get("height") or 0.0) for b in buildings),
+        default=0.0,
+    )
+    safe_area = max(1e-4, float(area_km2))
+    density_per_km2 = float(building_count) / safe_area
+    bridge_count = sum(1 for r in roads if r.get("bridge"))
+    has_bridges = bridge_count > 0
+
+    drivable_m = 0.0
+    walkable_m = 0.0
+    for r in roads:
+        pts = r.get("points") or []
+        seg_len = 0.0
+        for i in range(1, len(pts)):
+            seg_len += math.hypot(
+                float(pts[i][0]) - float(pts[i - 1][0]),
+                float(pts[i][1]) - float(pts[i - 1][1]),
+            )
+        rclass = str(r.get("class") or "")
+        is_drivable = r.get("drivable")
+        if is_drivable is None:
+            is_drivable = rclass in _DRIVABLE_ROAD_CLASSES
+        is_walkable = r.get("walkable")
+        if is_walkable is None:
+            is_walkable = rclass in _WALKABLE_ROAD_CLASSES
+        if is_drivable:
+            drivable_m += seg_len
+        if is_walkable:
+            walkable_m += seg_len
+
+    if building_count >= 1500 or density_per_km2 >= 1800.0:
+        tier = "megacity"
+    elif building_count >= 400 or density_per_km2 >= 600.0 or max_building_height_m >= 50.0:
+        tier = "dense_urban"
+    elif building_count >= 80 or density_per_km2 >= 120.0:
+        tier = "suburban"
+    else:
+        tier = "sparse"
+
+    return {
+        "building_count": int(building_count),
+        "max_building_height_m": round(float(max_building_height_m), 2),
+        "density_per_km2": round(float(density_per_km2), 1),
+        "has_bridges": bool(has_bridges),
+        "bridge_count": int(bridge_count),
+        "drivable_road_km": round(drivable_m / 1000.0, 3),
+        "walkable_path_km": round(walkable_m / 1000.0, 3),
+        "complexity_tier": tier,
+    }
 
 
 def parse_water(
@@ -1124,7 +1295,7 @@ def parse_landcover(
     items: List[Dict[str, Any]] = []
     for el in data.get("elements") or []:
         tags = el.get("tags") or {}
-        raw = str(tags.get("natural") or tags.get("leisure") or tags.get("landuse") or "").strip().lower()
+        raw = str(tags.get("natural") or tags.get("leisure") or tags.get("landuse") or tags.get("amenity") or "").strip().lower()
         kind = _LANDCOVER_MAP.get(raw)
         if not kind:
             continue

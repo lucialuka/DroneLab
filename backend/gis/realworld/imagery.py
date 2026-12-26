@@ -15,6 +15,7 @@ from backend.gis.realworld.tiles import TileFetchError, fetch_tile
 MAX_IMAGERY_SIDE_PX = 8192
 MAX_IMAGERY_TILES = 256
 DEFAULT_IMAGERY_ZOOM = 18
+OCEAN_BASE_MAX_ZOOM = 13
 JPEG_QUALITY = 88
 
 
@@ -24,10 +25,13 @@ def choose_imagery_zoom(
     north: float,
     east: float,
     requested_zoom: Optional[int] = None,
+    *,
+    max_zoom: int = 19,
 ) -> int:
-    """Pick the highest zoom <= requested_zoom (default 18) whose cropped mosaic fits <= 8192 px."""
+    """Pick the highest zoom <= min(requested_zoom, max_zoom) whose cropped mosaic fits <= 8192 px."""
     start_z = int(requested_zoom) if requested_zoom is not None else DEFAULT_IMAGERY_ZOOM
-    start_z = max(10, min(19, start_z))
+    cap_z = max(10, min(19, int(max_zoom)))
+    start_z = max(10, min(cap_z, start_z))
     for z in range(start_z, 9, -1):
         fx0, fy0 = latlon_to_tile_float(north, west, z)
         fx1, fy1 = latlon_to_tile_float(south, east, z)
@@ -81,7 +85,55 @@ def _stitch_and_crop(
     return buf.getvalue(), w, h
 
 
-async def build_imagery(
+async def _build_layer_imagery(
+    layer: str,
+    label: str,
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    *,
+    imagery_zoom: Optional[int] = None,
+    max_zoom: int = 19,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> Tuple[bytes, int, int, int, str]:
+    zoom = choose_imagery_zoom(south, west, north, east, requested_zoom=imagery_zoom, max_zoom=max_zoom)
+    tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, zoom)
+    nx = tx1 - tx0 + 1
+    ny = ty1 - ty0 + 1
+
+    if progress_cb:
+        progress_cb(0.1, f"Fetching {nx}x{ny} {label} tiles (z{zoom})...")
+
+    coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        async def _get_one(tx: int, ty: int) -> Tuple[int, int, bytes, bool]:
+            raw, _, from_cache = await fetch_tile(layer, zoom, tx, ty, client=client)
+            return tx, ty, raw, from_cache
+
+        try:
+            results = await asyncio.gather(*(_get_one(tx, ty) for tx, ty in coords))
+        except TileFetchError as exc:
+            raise RuntimeError(f"Failed to fetch {label} tiles (z{zoom}): {exc}") from exc
+
+    all_cached = all(r[3] for r in results)
+    source_status = "cache" if all_cached else "live"
+
+    if progress_cb:
+        progress_cb(0.75, f"Stitching {nx}x{ny} {label} mosaic...")
+
+    tile_items = [(tx, ty, raw) for tx, ty, raw, _ in results]
+    jpeg_bytes, w, h = await asyncio.to_thread(
+        _stitch_and_crop, tile_items, tx0, ty0, nx, ny, zoom, south, west, north, east
+    )
+
+    if progress_cb:
+        progress_cb(1.0, f"{label} ready ({w}x{h} px, z{zoom})")
+    return jpeg_bytes, w, h, zoom, source_status
+
+
+async def build_ocean_imagery(
     south: float,
     west: float,
     north: float,
@@ -90,42 +142,52 @@ async def build_imagery(
     imagery_zoom: Optional[int] = None,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Tuple[bytes, int, int, int, str]:
-    """Fetch Esri World Imagery tiles for bbox and stitch into one north-up JPEG mosaic.
+    """Fetch Esri World Ocean Base tiles (max_zoom=13) and stitch into a north-up JPEG mosaic."""
+    return await _build_layer_imagery(
+        "ocean_base",
+        "Esri World Ocean Base",
+        south,
+        west,
+        north,
+        east,
+        imagery_zoom=imagery_zoom,
+        max_zoom=OCEAN_BASE_MAX_ZOOM,
+        progress_cb=progress_cb,
+    )
 
+
+async def build_imagery(
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    *,
+    imagery_zoom: Optional[int] = None,
+    prefer_ocean_base: bool = False,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> Tuple[bytes, int, int, int, str]:
+    """Fetch Esri World Imagery (or Ocean Base when prefer_ocean_base=True) tiles into one north-up JPEG mosaic.
+
+    Falls back cleanly to Esri World Imagery if ocean_base tiles fail.
     Returns (jpeg_bytes, width, height, zoom, source_status).
     Raises RuntimeError if tiles cannot be fetched (NO synthetic fallback).
     """
-    zoom = choose_imagery_zoom(south, west, north, east, requested_zoom=imagery_zoom)
-    tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, zoom)
-    nx = tx1 - tx0 + 1
-    ny = ty1 - ty0 + 1
-
-    if progress_cb:
-        progress_cb(0.1, f"Fetching {nx}x{ny} satellite imagery tiles (z{zoom})...")
-
-    coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
-
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        async def _get_one(tx: int, ty: int) -> Tuple[int, int, bytes, bool]:
-            raw, _, from_cache = await fetch_tile("imagery", zoom, tx, ty, client=client)
-            return tx, ty, raw, from_cache
-
+    if prefer_ocean_base:
         try:
-            results = await asyncio.gather(*(_get_one(tx, ty) for tx, ty in coords))
-        except TileFetchError as exc:
-            raise RuntimeError(f"Failed to fetch Esri World Imagery tiles (z{zoom}): {exc}") from exc
+            return await build_ocean_imagery(
+                south, west, north, east, imagery_zoom=imagery_zoom, progress_cb=progress_cb
+            )
+        except RuntimeError:
+            pass
 
-    all_cached = all(r[3] for r in results)
-    source_status = "cache" if all_cached else "live"
-
-    if progress_cb:
-        progress_cb(0.75, f"Stitching {nx}x{ny} satellite mosaic...")
-
-    tile_items = [(tx, ty, raw) for tx, ty, raw, _ in results]
-    jpeg_bytes, w, h = await asyncio.to_thread(
-        _stitch_and_crop, tile_items, tx0, ty0, nx, ny, zoom, south, west, north, east
+    return await _build_layer_imagery(
+        "imagery",
+        "Esri World Imagery",
+        south,
+        west,
+        north,
+        east,
+        imagery_zoom=imagery_zoom,
+        max_zoom=19,
+        progress_cb=progress_cb,
     )
-
-    if progress_cb:
-        progress_cb(1.0, f"Satellite imagery ready ({w}x{h} px, z{zoom})")
-    return jpeg_bytes, w, h, zoom, source_status

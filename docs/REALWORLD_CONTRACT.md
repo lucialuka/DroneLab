@@ -15,8 +15,9 @@ frontend (`frontend/src/realworld/**`, picker, 3D renderer). Do NOT drift from t
 `GET /api/geo/capabilities` ->
 ```json
 { "google_photorealistic_3d": true|false,      // true iff GOOGLE_MAPS_API_KEY present in backend env
-  "imagery": ["esri_world_imagery"], "terrain": "aws_terrarium", "vector": "openstreetmap_overpass",
-  "geocoder": "nominatim", "max_area_km2": 25 }
+  "imagery": ["esri_world_imagery"], "ocean_imagery": "esri_world_ocean_base",
+  "terrain": "aws_terrarium", "bathymetry": "aws_terrarium_global_bathy",
+  "vector": "openstreetmap_overpass", "geocoder": "nominatim", "max_area_km2": 25 }
 ```
 The Google key is NEVER sent to the browser. The browser only ever talks to our proxy.
 
@@ -27,8 +28,9 @@ The Google key is NEVER sent to the browser. The browser only ever talks to our 
 
 ## Tiles (cached same-origin proxies, disk cache under `DRONELAB_HOME/cache/tiles`, `Cache-Control: public, max-age=86400`)
 - `GET /api/geo/tiles/imagery/{z}/{x}/{y}` -> Esri World Imagery JPEG (`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`)
+- `GET /api/geo/tiles/ocean_base/{z}/{x}/{y}` -> Esri World Ocean Base JPEG (`https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}`, `max_zoom=13`, used automatically by the builder when `ocean_fraction >= 0.85` with fallback to `imagery`)
 - `GET /api/geo/tiles/osm/{z}/{x}/{y}` -> OSM standard PNG (set a real User-Agent; respect OSM tile policy)
-- `GET /api/geo/tiles/terrain/{z}/{x}/{y}` -> AWS Terrarium PNG
+- `GET /api/geo/tiles/terrain/{z}/{x}/{y}` -> AWS Terrarium PNG (z15..z12 high-res land DEM fused with z10/z9/z8 global bathymetry)
 - `ANY /api/geo/google3d/{path:path}` -> reverse proxy to `https://tile.googleapis.com/` appending `key=<GOOGLE_MAPS_API_KEY>`
   (and forwarding the `session` query param Google returns). Streams bytes + content-type, no buffering of whole tiles in RAM
   beyond one response. 404 JSON `{"error":"google_3d_not_configured"}` if no key.
@@ -64,8 +66,20 @@ mirrors, the job ends `error` with an honest message (and uses the on-disk cache
   "bbox": {"south":0,"west":0,"north":0,"east":0},
   "origin": {"lat":0,"lon":0,"alt_m":0},
   "size_m": [width_east_west, height_north_south],
-  "terrain": {"cols":513,"rows":513,"cell_m":[dx,dy],"min_z":0,"max_z":0,"heights_url":".../terrain.f32","source":"aws_terrarium z15 + bicubic"},
+  "terrain": {"cols":513,"rows":513,"cell_m":[dx,dy],"min_z":0,"max_z":0,"heights_url":".../terrain.f32","source":"aws_terrarium z15 + bicubic",
+    "bathymetry": {"has_marine":false,"sea_level_z":0.0,"min_depth_m":0.0,"max_depth_m":0.0,"mean_depth_m":0.0,"ocean_fraction":0.0,"domain":"land","source":"aws_terrarium_global_bathy","seabed_slope_max_deg":0.0,"water_temp_c":15.0,"salinity_psu":0.0,"current_mps":[0.0,0.0,0.0]}
+  },
   "imagery": {"url":".../imagery.jpg","width":0,"height":0,"zoom":18,"source":"Esri World Imagery"},
+  "bathymetry": {
+    "has_marine": false, "sea_level_z": 0.0, "min_depth_m": 0.0, "max_depth_m": 0.0, "mean_depth_m": 0.0,
+    "ocean_fraction": 0.0, "domain": "marine|coastal|land", "source": "aws_terrarium_global_bathy",
+    "seabed_slope_max_deg": 0.0, "water_temp_c": 15.0, "salinity_psu": 0.0, "current_mps": [0.0, 0.0, 0.0]
+  },
+  "urban_profile": {
+    "building_count": 0, "max_building_height_m": 0.0, "density_per_km2": 0.0,
+    "has_bridges": false, "bridge_count": 0, "drivable_road_km": 0.0, "walkable_path_km": 0.0,
+    "complexity_tier": "sparse|suburban|dense_urban|megacity"
+  },
   "buildings": [{
      "id":"w123","osm":"way/123","name":null,"kind":"apartments|commercial|house|industrial|church|...",
      "footprint":[[x,y],...],            // outer ring, CCW, local metres, NOT closed (first != last)
@@ -79,16 +93,24 @@ mirrors, the job ends `error` with an honest message (and uses the on-disk cache
   }],
   "roads": [{"id":"w9","class":"motorway|trunk|primary|secondary|tertiary|residential|service|pedestrian|footway|cycleway|path|track|rail|tram",
      "name":"Main St","width_m":7.0,"lanes":2,"oneway":false,"surface":"asphalt","bridge":false,"tunnel":false,"layer":0,
-     "points":[[x,y,z],...],"speed_kph":50}],
+     "points":[[x,y,z],...],"speed_kph":50,
+     "walkable":true,"drivable":true,"deck_thickness_m":0.0,"sidewalk":"none|both|left|right|yes|separate","is_sidewalk":false,"crosswalk":false,"is_steps":false}],
   "water": [{"id":"..","kind":"sea|lake|river|canal|pond|stream","rings":[[[x,y],...]],"holes":[],"level_z":0.0,"line":null|[[x,y,z]..],"width_m":null|12}],
   "landcover": [{"id":"..","kind":"forest|grass|park|farmland|sand|rock|wetland|residential|industrial|commercial|cemetery|beach","rings":[...],"holes":[...]}],
   "trees": [{"x":0,"y":0,"z":0,"height":9.0,"crown_r":2.6,"species":"deciduous|conifer|palm|unknown","source":"osm_node|osm_row|scatter"}],
   "furniture": [{"kind":"street_lamp|traffic_signal|bench|power_pole|tower|wind_turbine|...","x":0,"y":0,"z":0,"height":6.0}],
   "attribution": ["© OpenStreetMap contributors (ODbL)","Imagery © Esri","Terrain: AWS Terrain Tiles (Mapzen/USGS/NASA/etc.)"],
   "stats": {"buildings":0,"roads_km":0.0,"trees":0,"build_seconds":0.0},
-  "source_status": {"terrain":"live|cache","imagery":"live|cache","vector":"live:<mirror>|cache"}
+  "source_status": {"terrain":"live|cache","imagery":"live|cache","vector":"live:<mirror>|cache|ocean_empty_osm"}
 }
 ```
+
+### Additive Bathymetry & Open-Ocean Notes
+- High-resolution AWS Terrarium tiles (`z11`-`z15`) flatten open-ocean pixels to `0.0 m`, so the terrain pipeline fetches global bathymetry from `z10` (fallback `z9`, `z8`) and fuses it smoothly with a ~2-cell shoreline feather via `fuse_topobathymetry()`.
+- In deep ocean basins (e.g., Mariana Trench), `origin.alt_m` is centered on the seabed (`≈ -10800 m`), keeping local `z ≈ 0` for float32 ENU precision while `bathymetry.sea_level_z = round(-origin.alt_m, 3)`.
+- For open-ocean bboxes (`ocean_fraction >= 0.90`), Overpass failures or empty vector payloads do **not** fail the build (`source_status.vector = "ocean_empty_osm"`); the builder synthesizes a `global_ocean_surface` polygon in `scene.water` at `level_z = sea_level_z`.
+- For coastal/marine bboxes with `bathymetry.has_marine == true` and `ocean_fraction > 0.05`, `global_ocean_surface` is appended if no OSM `"sea"` ring is present.
+- `scene_to_environment_spec()` propagates `bathymetry` and `urban_profile` into `source_metadata`, enables physics water parameters (`water_enabled`, `water_level_m`, `water_current_mps`), and expands `bounds_m[2]` to cover `max(120, max_z + 80, max_bldg_z + 60, sea_level_z + 60)`.
 
 ## Environment / physics integration
 - `EnvironmentSpec` (backend `schemas/models.py` + frontend `types/dronelab.ts`) gains optional `real_world_scene_id: string|null`

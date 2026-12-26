@@ -1,4 +1,4 @@
-"""Six detailed procedural simulation environment presets in metric ENU coordinates."""
+"""Eight detailed procedural simulation environment presets in metric ENU coordinates."""
 
 from __future__ import annotations
 
@@ -336,6 +336,276 @@ def _mojave_range() -> EnvironmentSpec:
     )
 
 
+def _deep_sea_trench() -> EnvironmentSpec:
+    size = 240.0
+    g = 65
+
+    def h(x: float, y: float) -> float:
+        axis_x = 18.0 * math.sin(y * 0.025)
+        d = abs(x - axis_x)
+        t = min(1.0, max(0.0, (d - 14.0) / 56.0))
+        shelf_to_trench = -48.0 + 42.0 * (t ** 0.72)
+        terrace = 1.5 * math.sin(t * math.pi * 4.0) * (1.0 - 0.35 * t)
+        ridge = 1.6 * math.sin(x * 0.055) * math.cos(y * 0.048) + 0.9 * math.cos((x - y) * 0.09)
+        return max(-48.0, min(-6.0, shelf_to_trench + terrace + ridge))
+
+    td, arr = _make_terrain(g, size, h)
+    obstacles = [
+        BuildingSpec(
+            id="vent_chimney_w",
+            position=[-18.0, 14.0, round(_sample_height(arr, size, -18.0, 14.0), 2)],
+            size=[4.5, 4.5, 11.5],
+            color="#334155",
+            kind="hydrothermal_vent",
+        ),
+        BuildingSpec(
+            id="vent_chimney_e",
+            position=[22.0, -10.0, round(_sample_height(arr, size, 22.0, -10.0), 2)],
+            size=[5.0, 5.0, 14.0],
+            color="#3f3f46",
+            kind="hydrothermal_vent",
+        ),
+        BuildingSpec(
+            id="vent_spire_n",
+            position=[12.0, 46.0, round(_sample_height(arr, size, 12.0, 46.0), 2)],
+            size=[4.0, 4.0, 10.0],
+            color="#475569",
+            kind="hydrothermal_vent",
+        ),
+        BuildingSpec(
+            id="subsea_manifold",
+            position=[-12.0, -48.0, round(_sample_height(arr, size, -12.0, -48.0), 2)],
+            size=[8.0, 5.5, 4.5],
+            color="#d97706",
+            kind="subsea_structure",
+        ),
+        BuildingSpec(
+            id="subsea_pipeline_a",
+            position=[0.0, 28.0, round(_sample_height(arr, size, 0.0, 28.0), 2)],
+            size=[36.0, 2.2, 2.2],
+            color="#f59e0b",
+            kind="subsea_pipeline",
+        ),
+        BuildingSpec(
+            id="subsea_pipeline_b",
+            position=[-20.0, -28.0, round(_sample_height(arr, size, -20.0, -28.0), 2)],
+            size=[26.0, 2.0, 2.0],
+            color="#eab308",
+            kind="subsea_pipeline",
+        ),
+    ]
+    return EnvironmentSpec(
+        id="deep_sea_trench",
+        name="Deep Sea Submarine Canyon & Reef",
+        source="preset",
+        description="3D underwater canyon bathymetry dropping from -6 m coral reef shelves to a -48 m abyssal trench with vents, pipelines, and ocean currents.",
+        bounds_m=[size, size, 90.0],
+        physics=PhysicsParams(
+            air_density_kgm3=1.225,
+            temperature_c=6.5,
+            pressure_hpa=1013.25,
+            humidity_pct=92.0,
+            wind_mps=[0.0, 0.0, 0.0],
+            turbulence_intensity=0.14,
+            ground_friction_static=0.82,
+            ground_friction_dynamic=0.64,
+            ground_material="basalt_seabed",
+            water_enabled=True,
+            water_level_m=0.0,
+            water_density_kgm3=1025.0,
+            water_current_mps=[0.35, -0.2, 0.0],
+        ),
+        terrain=td,
+        buildings=obstacles,
+        trees=[],
+        water_zones=[
+            WaterZoneSpec(
+                id="abyssal_ocean",
+                center=[0.0, 0.0],
+                size=[size, size],
+                level_m=0.0,
+                kind="ocean",
+                flow_mps=[0.35, -0.2, 0.0],
+            )
+        ],
+        waypoints=[
+            [0.0, -25.0, -14.0],
+            [6.0, 4.0, -22.0],
+            [-6.0, 38.0, -28.0],
+            [18.0, 62.0, -18.0],
+        ],
+        spawn_position=[0.0, -25.0, -14.0],
+        incidents=[
+            IncidentSpec(
+                id="abyssal_surge",
+                name="Deep Canyon Current Surge",
+                type="wind_gust",
+                enabled=True,
+                trigger_mode="random_interval",
+                trigger_value=15.0,
+                gust_mps=[2.2, -1.4, -0.3],
+                duration_s=5.0,
+            ),
+            IncidentSpec(
+                id="drifting_kelp_debris",
+                name="Subsea Debris Drift",
+                type="moving_obstacle",
+                enabled=True,
+                trigger_mode="manual",
+                spawn_offset_m=[10.0, 6.0, -1.0],
+                velocity_mps=[-1.2, -0.6, 0.1],
+                mass_kg=4.5,
+                radius_m=0.75,
+                duration_s=20.0,
+            ),
+        ],
+        weather="fog",
+        source_metadata={
+            "bathymetry": {
+                "has_marine": True,
+                "sea_level_z": 0.0,
+                "min_depth_m": 6.0,
+                "max_depth_m": 48.0,
+                "ocean_fraction": 1.0,
+                "domain": "marine",
+            }
+        },
+    )
+
+
+def _metropolis_av_district() -> EnvironmentSpec:
+    size = 220.0
+    td, _ = _make_terrain(65, size, lambda x, y: 0.04 * math.sin(x * 0.03) * math.cos(y * 0.03))
+    palette = ["#334155", "#3b4c63", "#2d3a4b", "#475569", "#1e293b"]
+    buildings: List[BuildingSpec] = []
+    block_specs = [
+        # Inner downtown blocks framing x=0 and y=0 avenues
+        (-22.0, -22.0, 14.0, 14.0, 32.0, "office"),
+        (22.0, -22.0, 14.0, 14.0, 42.0, "skyscraper"),
+        (-22.0, 22.0, 14.0, 14.0, 28.0, "commercial"),
+        (22.0, 22.0, 14.0, 14.0, 38.0, "office"),
+        # Outer blocks framing x=+-38 and y=+-44 avenues
+        (-62.0, -22.0, 18.0, 18.0, 48.0, "skyscraper"),
+        (62.0, -22.0, 18.0, 18.0, 36.0, "office"),
+        (-62.0, 22.0, 18.0, 18.0, 34.0, "commercial"),
+        (62.0, 22.0, 18.0, 18.0, 52.0, "skyscraper"),
+        (-22.0, -68.0, 16.0, 14.0, 24.0, "commercial"),
+        (22.0, -68.0, 16.0, 14.0, 30.0, "office"),
+        (-22.0, 68.0, 16.0, 14.0, 40.0, "skyscraper"),
+        (22.0, 68.0, 16.0, 14.0, 26.0, "office"),
+        (-62.0, -68.0, 18.0, 16.0, 22.0, "retail"),
+        (62.0, -68.0, 18.0, 16.0, 34.0, "apartments"),
+        (-62.0, 68.0, 18.0, 16.0, 44.0, "apartments"),
+        (62.0, 68.0, 18.0, 16.0, 28.0, "commercial"),
+    ]
+    for idx, (bx, by, sx, sy, sz, kind) in enumerate(block_specs):
+        buildings.append(
+            BuildingSpec(
+                id=f"metro_bldg_{idx}",
+                position=[bx, by, 0.0],
+                size=[sx, sy, sz],
+                color=palette[idx % len(palette)],
+                kind=kind,
+            )
+        )
+    # Elevated overpass bridge pillars flanking the central avenue crosswalk corridor
+    pillar_coords = [(-13.5, -11.5), (13.5, -11.5), (-13.5, 11.5), (13.5, 11.5)]
+    for idx, (px, py) in enumerate(pillar_coords):
+        buildings.append(
+            BuildingSpec(
+                id=f"overpass_pillar_{idx}",
+                position=[px, py, 0.0],
+                size=[2.2, 2.2, 7.2],
+                color="#64748b",
+                kind="pillar",
+            )
+        )
+    tree_coords = [
+        (-12.0, -34.0), (12.0, -34.0), (-12.0, 34.0), (12.0, 34.0),
+        (-30.0, -11.5), (30.0, -11.5), (-30.0, 11.5), (30.0, 11.5),
+        (-12.0, -56.0), (12.0, -56.0), (-12.0, 56.0), (12.0, 56.0),
+        (50.0, -11.5), (50.0, 11.5), (-50.0, -11.5), (-50.0, 11.5),
+    ]
+    trees = [
+        TreeSpec(
+            id=f"avenue_tree_{i}",
+            position=[tx, ty, 0.0],
+            height_m=7.2 if i % 2 == 0 else 8.4,
+            radius_m=1.9,
+            kind="oak",
+        )
+        for i, (tx, ty) in enumerate(tree_coords)
+    ]
+    return EnvironmentSpec(
+        id="metropolis_av_district",
+        name="Smart City AV & Humanoid District",
+        source="preset",
+        description="Dense multi-block downtown avenues, crosswalk corridors, urban plazas, elevated overpass bridge pillars, and street trees for AV, humanoid, and aerial testing.",
+        bounds_m=[size, size, 95.0],
+        physics=PhysicsParams(
+            air_density_kgm3=1.225,
+            temperature_c=21.0,
+            pressure_hpa=1012.0,
+            humidity_pct=52.0,
+            wind_mps=[1.8, -0.8, 0.0],
+            turbulence_intensity=0.22,
+            ground_friction_static=0.9,
+            ground_friction_dynamic=0.72,
+            ground_material="asphalt",
+        ),
+        terrain=td,
+        buildings=buildings,
+        trees=trees,
+        waypoints=[
+            [0.0, -52.0, 1.0],
+            [0.0, 0.0, 1.0],
+            [38.0, 0.0, 1.0],
+            [38.0, 44.0, 1.0],
+            [-38.0, 44.0, 1.0],
+        ],
+        spawn_position=[0.0, -52.0, 1.0],
+        incidents=[
+            IncidentSpec(
+                id="crosswalk_vehicle",
+                name="Crossing Delivery Robot",
+                type="moving_obstacle",
+                enabled=True,
+                trigger_mode="manual",
+                spawn_offset_m=[16.0, 10.0, 0.0],
+                velocity_mps=[-3.2, 0.0, 0.0],
+                mass_kg=45.0,
+                radius_m=0.85,
+                duration_s=25.0,
+            ),
+            IncidentSpec(
+                id="urban_canyon_jam",
+                name="Downtown GNSS Multipath",
+                type="gps_jamming",
+                enabled=True,
+                trigger_mode="manual",
+                duration_s=6.0,
+            ),
+            IncidentSpec(
+                id="street_gust",
+                name="Intersection Crosswind",
+                type="wind_gust",
+                enabled=True,
+                trigger_mode="random_interval",
+                trigger_value=18.0,
+                gust_mps=[6.5, -3.5, 0.0],
+                duration_s=3.5,
+            ),
+        ],
+        weather="clear",
+        source_metadata={
+            "urban_profile": {
+                "complexity_tier": "dense_urban",
+                "has_bridges": True,
+            }
+        },
+    )
+
+
 _PRESET_GEO: Dict[str, Dict[str, object]] = {
     "alpine_canyon": {"lat": 46.5935, "lon": 7.9091, "elev_m": 1520.0, "name": "Lauterbrunnen Valley, Swiss Alps", "hour": 13.0, "doy": 165},
     "urban_corridor": {"lat": 40.7549, "lon": -73.9840, "elev_m": 25.0, "name": "Midtown Manhattan, New York", "hour": 11.0, "doy": 140},
@@ -343,6 +613,8 @@ _PRESET_GEO: Dict[str, Dict[str, object]] = {
     "industrial_warehouse": {"lat": 51.9054, "lon": 4.4666, "elev_m": 5.0, "name": "Rotterdam Logistics Bay, NL", "hour": 22.0, "doy": 110},
     "coastal_harbor": {"lat": 37.8080, "lon": -122.4177, "elev_m": 2.0, "name": "San Francisco Bay Harbor, CA", "hour": 15.0, "doy": 240},
     "mojave_test_range": {"lat": 35.0594, "lon": -117.8837, "elev_m": 710.0, "name": "Mojave Desert Test Range, CA", "hour": 14.0, "doy": 200},
+    "deep_sea_trench": {"lat": 36.7980, "lon": -121.9250, "elev_m": 0.0, "name": "Monterey Submarine Canyon, CA", "hour": 12.0, "doy": 190},
+    "metropolis_av_district": {"lat": 35.6595, "lon": 139.7005, "elev_m": 24.0, "name": "Metropolitan AV District, Tokyo", "hour": 14.0, "doy": 150},
 }
 
 
@@ -397,6 +669,8 @@ _PRESETS: List[EnvironmentSpec] = [
         _industrial_warehouse(),
         _coastal_harbor(),
         _mojave_range(),
+        _deep_sea_trench(),
+        _metropolis_av_district(),
     )
 ]
 _PRESET_MAP: Dict[str, EnvironmentSpec] = {p.id: p for p in _PRESETS}

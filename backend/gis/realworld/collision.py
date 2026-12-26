@@ -42,6 +42,45 @@ class WaterPoly:
     level_z: float
 
 
+@dataclass
+class RoadSegment:
+    x0: float
+    y0: float
+    z0: float
+    x1: float
+    y1: float
+    z1: float
+    half_width: float
+    road_class: str
+    road_name: Optional[str]
+    is_sidewalk: bool
+    is_bridge: bool
+    speed_kph: int
+    heading_rad: float
+    deck_thickness_m: float
+
+
+def _point_to_segment_2d(
+    x: float,
+    y: float,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+) -> Tuple[float, float]:
+    """Return (param_t_in_0_1, perpendicular_distance_m) from (x, y) to segment (x0,y0)-(x1,y1)."""
+    dx = x1 - x0
+    dy = y1 - y0
+    len2 = dx * dx + dy * dy
+    if len2 <= 1e-12:
+        return 0.0, math.hypot(x - x0, y - y0)
+    t = ((x - x0) * dx + (y - y0) * dy) / len2
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    px = x0 + t * dx
+    py = y0 + t * dy
+    return t, math.hypot(x - px, y - py)
+
+
 def _point_in_ring_np_single(x: float, y: float, ring: np.ndarray) -> bool:
     n = ring.shape[0]
     if n < 3:
@@ -79,14 +118,34 @@ def _closest_point_on_ring(x: float, y: float, ring: np.ndarray) -> Tuple[float,
 class RealWorldCollisionWorld:
     """Uniform 2D spatial grid index for fast collision and LiDAR raycasting on a RealWorldScene."""
 
-    def __init__(self, scene: Dict[str, Any], sampler: TerrainSampler, cell_size_m: float = 25.0) -> None:
+    def __init__(
+        self,
+        scene: Dict[str, Any],
+        sampler: TerrainSampler,
+        cell_size_m: Optional[float] = None,
+    ) -> None:
         self.scene_id: str = str(scene.get("id") or "")
         self.sampler = sampler
         self.width_m = sampler.width_m
         self.height_m = sampler.height_m
         self.half_w = sampler.half_w
         self.half_h = sampler.half_h
-        self.cell_size = max(12.0, float(cell_size_m))
+        self.bathymetry: Dict[str, Any] = dict(
+            scene.get("bathymetry") or (scene.get("terrain") or {}).get("bathymetry") or {}
+        )
+
+        buildings = scene.get("buildings") or []
+        if cell_size_m is None:
+            n_b = len(buildings)
+            if n_b > 1500:
+                chosen = 15.0
+            elif n_b > 500:
+                chosen = 20.0
+            else:
+                chosen = 25.0
+        else:
+            chosen = float(cell_size_m)
+        self.cell_size = max(12.0, chosen)
 
         self.prisms: List[BuildingPrism] = []
         self._bldg_grid: Dict[Tuple[int, int], List[int]] = {}
@@ -94,11 +153,16 @@ class RealWorldCollisionWorld:
         self.waters: List[WaterPoly] = []
         self._water_grid: Dict[Tuple[int, int], List[int]] = {}
 
+        self.road_segments: List[RoadSegment] = []
+        self._road_grid: Dict[Tuple[int, int], List[int]] = {}
+        self._bridge_grid: Dict[Tuple[int, int], List[int]] = {}
+
         self._tree_grid: Dict[Tuple[int, int], List[int]] = {}
         self._furn_grid: Dict[Tuple[int, int], List[int]] = {}
 
-        self._build_buildings(scene.get("buildings") or [])
+        self._build_buildings(buildings)
         self._build_water(scene.get("water") or [])
+        self._build_roads(scene.get("roads") or [])
         self._build_trees(scene.get("trees") or [])
         self._build_furniture(scene.get("furniture") or [])
 
@@ -197,6 +261,55 @@ class RealWorldCollisionWorld:
                     for gy in range(cy0, cy1 + 1):
                         self._water_grid.setdefault((gx, gy), []).append(idx)
 
+    def _build_roads(self, roads: List[Dict[str, Any]]) -> None:
+        for r in roads:
+            pts = r.get("points") or []
+            if len(pts) < 2:
+                continue
+            rclass = str(r.get("class") or "residential")
+            rname = r.get("name")
+            half_w = max(0.5, float(r.get("width_m") or 6.0) * 0.5)
+            is_bridge = bool(r.get("bridge"))
+            is_sidewalk = bool(r.get("is_sidewalk")) or rclass in ("footway", "pedestrian")
+            speed_kph = int(r.get("speed_kph") or 30)
+            deck_thick = float(r.get("deck_thickness_m") or (1.2 if is_bridge else 0.0))
+
+            for i in range(len(pts) - 1):
+                p0 = pts[i]
+                p1 = pts[i + 1]
+                x0, y0, z0 = float(p0[0]), float(p0[1]), float(p0[2])
+                x1, y1, z1 = float(p1[0]), float(p1[1]), float(p1[2])
+                heading = math.atan2(y1 - y0, x1 - x0)
+                idx = len(self.road_segments)
+                self.road_segments.append(
+                    RoadSegment(
+                        x0=x0,
+                        y0=y0,
+                        z0=z0,
+                        x1=x1,
+                        y1=y1,
+                        z1=z1,
+                        half_width=half_w,
+                        road_class=rclass,
+                        road_name=str(rname) if rname is not None else None,
+                        is_sidewalk=is_sidewalk,
+                        is_bridge=is_bridge,
+                        speed_kph=speed_kph,
+                        heading_rad=heading,
+                        deck_thickness_m=deck_thick,
+                    )
+                )
+                min_x = min(x0, x1) - half_w
+                max_x = max(x0, x1) + half_w
+                min_y = min(y0, y1) - half_w
+                max_y = max(y0, y1) + half_w
+                cx0, cy0, cx1, cy1 = self._cell_range(min_x, min_y, max_x, max_y)
+                for gx in range(cx0, cx1 + 1):
+                    for gy in range(cy0, cy1 + 1):
+                        self._road_grid.setdefault((gx, gy), []).append(idx)
+                        if is_bridge:
+                            self._bridge_grid.setdefault((gx, gy), []).append(idx)
+
     def _build_trees(self, trees: List[Dict[str, Any]]) -> None:
         n = len(trees)
         self.tree_x = np.zeros(n, dtype=np.float64)
@@ -290,7 +403,7 @@ class RealWorldCollisionWorld:
         return p.z_top * (1.0 - frac) + p.z_eave * frac
 
     def water_level_at(self, x: float, y: float) -> Tuple[bool, float]:
-        """Test whether (x, y) lies inside any real-world water polygon."""
+        """Test whether (x, y) lies inside any real-world water polygon or bathymetric marine basin."""
         cand = self._query_grid(self._water_grid, x, y, x, y)
         for idx in cand:
             w = self.waters[idx]
@@ -300,7 +413,106 @@ class RealWorldCollisionWorld:
                 in_hole = any(_point_in_ring_np_single(x, y, h) for h in w.holes)
                 if not in_hole:
                     return True, w.level_z
+        if self.bathymetry.get("has_marine"):
+            sea_lvl = float(self.bathymetry.get("sea_level_z", 0.0))
+            if self.sampler.height_at(x, y) < sea_lvl - 0.05:
+                return True, sea_lvl
         return False, -1e6
+
+    def surface_height_at(self, x: float, y: float, current_z: Optional[float] = None) -> float:
+        """Return drivable/walkable surface height considering elevated bridge/overpass decks."""
+        terrain_z = self.sampler.height_at(x, y)
+        best_z = terrain_z
+        cand = self._query_grid(self._bridge_grid, x, y, x, y)
+        for idx in cand:
+            seg = self.road_segments[idx]
+            t, dist = _point_to_segment_2d(x, y, seg.x0, seg.y0, seg.x1, seg.y1)
+            if dist <= seg.half_width + 0.2:
+                deck_z = seg.z0 + t * (seg.z1 - seg.z0)
+                if current_z is None or current_z >= deck_z - 1.5:
+                    if deck_z > best_z:
+                        best_z = deck_z
+        return float(best_z)
+
+    def road_context_at(self, x: float, y: float) -> Dict[str, Any]:
+        """Return road, sidewalk, and bridge context at local ENU (x, y)."""
+        cand = self._query_grid(self._road_grid, x - 4.0, y - 4.0, x + 4.0, y + 4.0)
+        on_road = False
+        on_sidewalk = False
+        on_bridge = False
+        best_seg: Optional[RoadSegment] = None
+        best_dist = 999.0
+        best_inside = False
+
+        for idx in cand:
+            seg = self.road_segments[idx]
+            _, dist = _point_to_segment_2d(x, y, seg.x0, seg.y0, seg.x1, seg.y1)
+            inside = dist <= seg.half_width
+            if inside:
+                if seg.is_sidewalk:
+                    on_sidewalk = True
+                elif seg.road_class not in ("rail", "tram"):
+                    on_road = True
+                if seg.is_bridge:
+                    on_bridge = True
+            if (inside and not best_inside) or (inside == best_inside and dist < best_dist):
+                best_inside = inside
+                best_dist = dist
+                best_seg = seg
+
+        matched = on_road or on_sidewalk or on_bridge
+        return {
+            "on_road": on_road,
+            "on_sidewalk": on_sidewalk,
+            "on_bridge": on_bridge,
+            "road_class": best_seg.road_class if (best_seg is not None and matched) else None,
+            "road_name": best_seg.road_name if (best_seg is not None and matched) else None,
+            "road_offset_m": round(float(best_dist), 3) if best_seg is not None else 999.0,
+            "speed_kph": int(best_seg.speed_kph) if (best_seg is not None and matched) else 0,
+            "heading_rad": round(float(best_seg.heading_rad), 4) if best_seg is not None else 0.0,
+        }
+
+    def marine_context_at(self, x: float, y: float, z: float) -> Dict[str, Any]:
+        """Return underwater depth, seabed altitude, pressure, temperature, and current at ENU (x, y, z)."""
+        in_water_xy, water_lvl = self.water_level_at(x, y)
+        bathy = self.bathymetry
+        has_marine = bool(bathy.get("has_marine"))
+        sea_level_z = float(water_lvl) if in_water_xy else float(bathy.get("sea_level_z", 0.0))
+        seabed_z = self.sampler.height_at(x, y)
+
+        in_water = bool(in_water_xy and z <= water_lvl)
+        depth_m = max(0.0, water_lvl - z) if in_water else 0.0
+        altitude_above_seabed_m = max(0.0, z - seabed_z)
+
+        salinity = float(bathy.get("salinity_psu", 35.0 if has_marine else 0.0))
+        rho_w = 1025.0 if (has_marine or salinity >= 20.0) else 1000.0
+        hydrostatic_pressure_bar = 1.01325 + (rho_w * 9.80665 * depth_m) / 1e5
+
+        base_temp = float(bathy.get("water_temp_c", 15.0))
+        if in_water and has_marine and depth_m > 0.0:
+            water_temp_c = min(base_temp, 2.5 + (max(base_temp, 2.5) - 2.5) * math.exp(-depth_m / 600.0))
+        else:
+            water_temp_c = base_temp
+
+        raw_cur = bathy.get("current_mps") or [0.0, 0.0, 0.0]
+        if in_water:
+            current_mps = [
+                round(float(raw_cur[0]), 3),
+                round(float(raw_cur[1]), 3),
+                round(float(raw_cur[2]) if len(raw_cur) > 2 else 0.0, 3),
+            ]
+        else:
+            current_mps = [0.0, 0.0, 0.0]
+
+        return {
+            "in_water": in_water,
+            "sea_level_z": round(sea_level_z, 3),
+            "depth_m": round(depth_m, 3),
+            "altitude_above_seabed_m": round(altitude_above_seabed_m, 3),
+            "hydrostatic_pressure_bar": round(hydrostatic_pressure_bar, 4),
+            "water_temp_c": round(water_temp_c, 2),
+            "current_mps": current_mps,
+        }
 
     def resolve_sphere_contacts(
         self,

@@ -20,14 +20,16 @@ from backend.gis.realworld.collision import RealWorldCollisionWorld
 from backend.gis.realworld.geo import (
     MAX_AREA_KM2,
     LocalENU,
+    bbox_area_km2,
     bbox_center,
     bbox_size_m,
     validate_bbox,
 )
-from backend.gis.realworld.imagery import build_imagery
+from backend.gis.realworld.imagery import build_imagery, build_ocean_imagery
 from backend.gis.realworld.terrain import TerrainSampler, build_terrain
 from backend.gis.realworld.vector import (
     build_combined_query,
+    compute_urban_profile,
     parse_buildings,
     parse_landcover,
     parse_roads,
@@ -245,6 +247,19 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
     size_m = scene["size_m"]
     ter = scene["terrain"]
     alt_m = float(origin.get("alt_m", 0.0))
+    bathy = dict(scene.get("bathymetry") or ter.get("bathymetry") or {})
+    urban_profile = dict(scene.get("urban_profile") or {})
+    has_marine = bool(bathy.get("has_marine"))
+    sea_level_z = float(bathy.get("sea_level_z", 0.0))
+    water_list = scene.get("water") or []
+    water_enabled = bool(has_marine or len(water_list) > 0)
+    water_level_m = sea_level_z if has_marine else 0.0
+    raw_cur = bathy.get("current_mps") or [0.0, 0.0, 0.0]
+    water_current_mps = [
+        float(raw_cur[0]),
+        float(raw_cur[1]),
+        float(raw_cur[2]) if len(raw_cur) > 2 else 0.0,
+    ]
 
     # ISA air density from real elevation
     pressure_hpa = 1013.25 * math.pow(max(0.1, 1.0 - 2.25577e-5 * max(0.0, alt_m)), 5.25588)
@@ -258,7 +273,7 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
         (float(b.get("base_z", 0.0)) + float(b.get("height", 0.0)) for b in scene.get("buildings") or []),
         default=0.0,
     )
-    max_z = max(120.0, float(ter.get("max_z", 0.0)) + 80.0, max_bldg_z + 60.0)
+    max_z = max(120.0, float(ter.get("max_z", 0.0)) + 80.0, max_bldg_z + 60.0, sea_level_z + 60.0)
 
     # Spawn default at origin, 30 m above terrain (contract)
     spawn_z = 30.0
@@ -288,7 +303,10 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
             air_density_kgm3=round(rho, 3),
             wind_mps=[2.5, 1.2, 0.0],
             turbulence_intensity=0.22,
-            water_enabled=False,
+            water_enabled=water_enabled,
+            water_level_m=round(water_level_m, 3),
+            water_density_kgm3=1025.0,
+            water_current_mps=water_current_mps,
         ),
         terrain=TerrainData(
             grid_size=2,
@@ -334,6 +352,8 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
             "stats": scene.get("stats", {}),
             "source_status": scene.get("source_status", {}),
             "origin_alt_m": alt_m,
+            "bathymetry": bathy,
+            "urban_profile": urban_profile,
         },
     )
 
@@ -355,7 +375,7 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         need_veg_furn = feat.vegetation or feat.furniture
         need_any_vector = need_buildings or need_roads or need_water or need_landcover or need_veg_furn
 
-        # Fetch terrain, imagery, and vector data concurrently (1 vector request avoids 429 rate limits)
+        # Fetch terrain + vector concurrently first so ocean_fraction drives ocean_base imagery & Overpass tolerance
         async def _fetch_terrain_task():
             return await build_terrain(
                 req.south,
@@ -366,19 +386,9 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
                 progress_cb=lambda p, m: job.update(stage="terrain", progress=0.05 + 0.25 * p, message=m),
             )
 
-        async def _fetch_imagery_task():
-            return await build_imagery(
-                req.south,
-                req.west,
-                req.north,
-                req.east,
-                imagery_zoom=req.imagery_zoom,
-                progress_cb=lambda p, m: job.update(stage="imagery", progress=max(job.progress, 0.20 + 0.20 * p), message=m),
-            )
-
-        async def _fetch_vector_task() -> Tuple[Dict[str, Any], Optional[str]]:
+        async def _fetch_vector_task() -> Tuple[Optional[Dict[str, Any]], Optional[str], Optional[Exception]]:
             if not need_any_vector:
-                return {"elements": []}, None
+                return {"elements": []}, None, None
             combined_q = build_combined_query(
                 req.south,
                 req.west,
@@ -390,21 +400,77 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
                 landcover=need_landcover,
                 vegetation_furniture=need_veg_furn,
             )
-            return await query_overpass(
-                combined_q,
-                bbox=(req.south, req.west, req.north, req.east),
-            )
+            try:
+                payload, src = await query_overpass(
+                    combined_q,
+                    bbox=(req.south, req.west, req.north, req.east),
+                )
+                return payload, src, None
+            except Exception as exc:
+                return None, None, exc
 
-        terrain_res, imagery_res, vec_res = await asyncio.gather(
+        terrain_res, vec_res = await asyncio.gather(
             _fetch_terrain_task(),
-            _fetch_imagery_task(),
             _fetch_vector_task(),
         )
 
         sampler, origin_alt_m, terrain_meta, terrain_src = terrain_res
-        imagery_bytes, img_w, img_h, img_zoom, imagery_src = imagery_res
-        osm_payload, vec_src_raw = vec_res
-        vector_src = vec_src_raw or "cache"
+        bathy_meta = dict(terrain_meta.get("bathymetry") or {})
+        ocean_fraction = float(bathy_meta.get("ocean_fraction", 0.0))
+        has_marine = bool(bathy_meta.get("has_marine"))
+        sea_level_z = float(bathy_meta.get("sea_level_z", 0.0))
+
+        osm_payload_opt, vec_src_raw, vec_err = vec_res
+        if vec_err is not None:
+            if ocean_fraction >= 0.90:
+                logger.warning(
+                    "Open-ocean build %s tolerating Overpass error (ocean_fraction=%.3f): %s",
+                    job.job_id,
+                    ocean_fraction,
+                    vec_err,
+                )
+                osm_payload: Dict[str, Any] = {"elements": []}
+                vector_src = "ocean_empty_osm"
+            else:
+                raise vec_err
+        else:
+            osm_payload = osm_payload_opt if osm_payload_opt is not None else {"elements": []}
+            vector_src = vec_src_raw or "cache"
+
+        imagery_progress = lambda p, m: job.update(stage="imagery", progress=max(job.progress, 0.28 + 0.16 * p), message=m)
+        if ocean_fraction >= 0.85:
+            try:
+                imagery_bytes, img_w, img_h, img_zoom, imagery_src = await build_ocean_imagery(
+                    req.south,
+                    req.west,
+                    req.north,
+                    req.east,
+                    imagery_zoom=req.imagery_zoom,
+                    progress_cb=imagery_progress,
+                )
+                imagery_source_label = "Esri World Ocean Base"
+            except RuntimeError as exc:
+                logger.warning("Ocean base imagery failed for %s, falling back to Esri World Imagery: %s", job.job_id, exc)
+                imagery_bytes, img_w, img_h, img_zoom, imagery_src = await build_imagery(
+                    req.south,
+                    req.west,
+                    req.north,
+                    req.east,
+                    imagery_zoom=req.imagery_zoom,
+                    progress_cb=imagery_progress,
+                )
+                imagery_source_label = "Esri World Imagery"
+        else:
+            imagery_bytes, img_w, img_h, img_zoom, imagery_src = await build_imagery(
+                req.south,
+                req.west,
+                req.north,
+                req.east,
+                imagery_zoom=req.imagery_zoom,
+                progress_cb=imagery_progress,
+            )
+            imagery_source_label = "Esri World Imagery"
+
         bldg_ovp = (osm_payload, vec_src_raw)
         roads_ovp = (osm_payload, vec_src_raw)
         water_ovp = (osm_payload, vec_src_raw)
@@ -439,6 +505,21 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
             if feat.water
             else []
         )
+        has_osm_sea = any(str(w.get("kind") or "") == "sea" and bool(w.get("rings")) for w in water)
+        if not has_osm_sea and (ocean_fraction >= 0.90 or (has_marine and ocean_fraction > 0.05)):
+            rw = round(half_w, 3)
+            rh = round(half_h, 3)
+            water.append(
+                {
+                    "id": "global_ocean_surface",
+                    "kind": "sea",
+                    "rings": [[[-rw, -rh], [rw, -rh], [rw, rh], [-rw, rh]]],
+                    "holes": [],
+                    "level_z": round(sea_level_z, 3),
+                    "line": None,
+                    "width_m": None,
+                }
+            )
 
         # Stage: vegetation + landcover + furniture
         job.update(stage="vegetation", progress=0.80, message="Building landcover, trees, and street furniture...")
@@ -462,6 +543,8 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
 
         # Stage: collision validation
         job.update(stage="collision", progress=0.90, message="Indexing spatial collision geometry...")
+        area_km2 = bbox_area_km2(req.south, req.west, req.north, req.east)
+        urban_profile = compute_urban_profile(buildings, roads, area_km2)
         build_seconds = round(time.perf_counter() - t0, 3)
 
         scene: Dict[str, Any] = {
@@ -490,8 +573,10 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
                 "width": img_w,
                 "height": img_h,
                 "zoom": img_zoom,
-                "source": "Esri World Imagery",
+                "source": imagery_source_label,
             },
+            "bathymetry": bathy_meta,
+            "urban_profile": urban_profile,
             "buildings": buildings,
             "roads": roads,
             "water": water,
