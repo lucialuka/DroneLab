@@ -98,8 +98,8 @@
 
 | Mac 芯片架构 | 直接下载 |
 | :--- | :--- |
-| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [![下载 arm64](docs/assets/badges/dmg-arm64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
-| **Intel** (`x64`) | [![下载 x64](docs/assets/badges/dmg-x64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [下载 arm64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-arm64.dmg) |
+| **Intel** (`x64`) | [下载 x64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-x64.dmg) |
 
 <details>
 <summary><strong>macOS 首次打开提示（Gatekeeper）处理方法</strong></summary>
@@ -113,14 +113,6 @@ xattr -dr com.apple.quarantine /Applications/DroneLab.app
 更多桌面端说明与安装包校验信息见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。
 </details>
 
-```mermaid
-flowchart LR
-  Web[打开在线工作室] --> Device[选择机型]
-  Mac[打开 Mac 应用] --> Device
-  Device --> World[设置场景]
-  World --> Train[飞行或训练]
-  Train --> Export[导出数据集或策略]
-```
 
 ---
 

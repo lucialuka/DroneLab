@@ -96,10 +96,12 @@ Runs natively on macOS 12+ with its own built-in simulation engine — download,
 
 Source version **v1.2.1** · [Release notes](docs/releases/v1.2.1.md)
 
+
 | Mac Architecture | Direct Download |
 | :--- | :--- |
-| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [![Download arm64](docs/assets/badges/dmg-arm64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
-| **Intel** (`x64`) | [![Download x64](docs/assets/badges/dmg-x64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [Download arm64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-arm64.dmg) |
+| **Intel** (`x64`) | [Download x64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-x64.dmg) |
+
 
 <details>
 <summary><strong>macOS Gatekeeper tip</strong> (if macOS blocks the first launch)</summary>
@@ -113,14 +115,6 @@ xattr -dr com.apple.quarantine /Applications/DroneLab.app
 See [`docs/DESKTOP.md`](docs/DESKTOP.md) for full Mac app details and release checksums.
 </details>
 
-```mermaid
-flowchart LR
-  Web[Open Web Studio] --> Device[Choose a design]
-  Mac[Open the Mac app] --> Device
-  Device --> World[Set up the world]
-  World --> Train[Fly or train]
-  Train --> Export[Export datasets or trained model]
-```
 
 ---
 
