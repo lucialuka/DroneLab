@@ -13,11 +13,12 @@ import type {
 
 export type FitLevel = 'fit' | 'barely_fit' | 'not_fit'
 
-export interface FitRatios {
+export type FitRatios = {
   vram_ratio: number
   tops_ratio: number
   latency_ratio: number
   tdp_ratio: number
+  [key: string]: number
 }
 
 export type HardwareRealismValidationWithFit = HardwareRealismValidation & {
