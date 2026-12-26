@@ -18,6 +18,20 @@ ModelFamily = Literal["hf_llm", "neural_policy", "decision_model"]
 _SIZE_TAG_RE = re.compile(r"(?:^|[-_/])(\d+(?:\.\d+)?)\s*([bm])(?:$|[-_/])", re.IGNORECASE)
 
 
+def format_param_size(param_count: int) -> str:
+    """Format an exact parameter count as a concise human-readable label."""
+    n = max(0, int(param_count))
+    if n >= 1_000_000_000:
+        return f"{n / 1_000_000_000:.2f}B"
+    if n >= 1_000_000:
+        val = n / 1_000_000
+        return f"{val:.0f}M" if val >= 100 else f"{val:.1f}M"
+    if n >= 1_000:
+        val = n / 1_000
+        return f"{val:.0f}K" if val >= 10 else f"{val:.1f}K"
+    return str(n)
+
+
 @dataclass(frozen=True)
 class ModelSpecEntry:
     """Catalog metadata entry for a supported DroneLab AI model or policy architecture."""
@@ -32,36 +46,55 @@ class ModelSpecEntry:
     preferred_devices: List[str] = field(default_factory=list)
     requires_hf_download: bool = False
     description: str = ""
+    size_label: str = ""
+    size_rank: int = 0
+    memory_mb: float = 0.0
+    flops_per_step: int = 0
+    min_tops_required: float = 0.0
+    recommended_max_hz: int = 50
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        d["size_label"] = self.size_label or format_param_size(self.param_count)
+        d["one_line_description"] = self.description
+        return d
 
 
-_CATALOG_ENTRIES: List[ModelSpecEntry] = [
-    # Family A: Small Hugging Face Language Models (<= 2B)
+_RAW_CATALOG_ENTRIES: List[ModelSpecEntry] = [
+    # Ranked strictly largest -> smallest by parameter count
     ModelSpecEntry(
-        model_id="HuggingFaceTB/SmolLM2-360M-Instruct",
-        display_name="SmolLM2 360M Instruct",
+        model_id="Qwen/Qwen3-1.7B",
+        display_name="Qwen3 1.7B",
         family="hf_llm",
-        architecture="LlamaForCausalLM",
-        param_count=361_821_120,
+        architecture="Qwen3ForCausalLM",
+        param_count=1_720_574_976,
         within_2b_cap=True,
-        min_ram_gb=2.0,
-        preferred_devices=["mps", "cpu", "cuda"],
+        min_ram_gb=6.0,
+        preferred_devices=["cuda", "mps", "cpu"],
         requires_hf_download=True,
-        description="Ultra-compact <0.4B instruction LM suitable for low-RAM hosts and fast CPU/MPS inference.",
+        size_label="1.72B",
+        memory_mb=3850.0,
+        flops_per_step=55_000_000_000,
+        min_tops_required=60.0,
+        recommended_max_hz=10,
+        description="1.72B Qwen3 reasoning backbone for high-level mission planning on high-VRAM GPUs (AGX Orin / CUDA).",
     ),
     ModelSpecEntry(
-        model_id="Qwen/Qwen2.5-0.5B-Instruct",
-        display_name="Qwen2.5 0.5B Instruct",
+        model_id="Qwen/Qwen2.5-1.5B-Instruct",
+        display_name="Qwen2.5 1.5B Instruct",
         family="hf_llm",
         architecture="Qwen2ForCausalLM",
-        param_count=494_032_768,
+        param_count=1_543_714_304,
         within_2b_cap=True,
-        min_ram_gb=2.5,
-        preferred_devices=["mps", "cuda", "cpu"],
+        min_ram_gb=5.0,
+        preferred_devices=["cuda", "mps", "cpu"],
         requires_hf_download=True,
-        description="Lightweight <1B Qwen2.5 instruction model with reliable structured JSON output.",
+        size_label="1.54B",
+        memory_mb=3450.0,
+        flops_per_step=49_400_000_000,
+        min_tops_required=50.0,
+        recommended_max_hz=10,
+        description="1.54B Qwen2.5 instruction backbone supporting DroneLab LoRA flight adapters on high-TOPS GPUs.",
     ),
     ModelSpecEntry(
         model_id="Qwen/Qwen3-0.6B",
@@ -73,82 +106,47 @@ _CATALOG_ENTRIES: List[ModelSpecEntry] = [
         min_ram_gb=3.0,
         preferred_devices=["mps", "cuda", "cpu"],
         requires_hf_download=True,
-        description="Compact 0.6B Qwen3 causal LM (configured with non-thinking structured flight output).",
+        size_label="752M",
+        memory_mb=1750.0,
+        flops_per_step=24_000_000_000,
+        min_tops_required=25.0,
+        recommended_max_hz=15,
+        description="752M compact Qwen3 causal model for structured mid-rate flight decisions on Orin Nano / MPS.",
     ),
     ModelSpecEntry(
-        model_id="Qwen/Qwen2.5-1.5B-Instruct",
-        display_name="Qwen2.5 1.5B Instruct",
+        model_id="Qwen/Qwen2.5-0.5B-Instruct",
+        display_name="Qwen2.5 0.5B Instruct",
         family="hf_llm",
         architecture="Qwen2ForCausalLM",
-        param_count=1_543_714_304,
+        param_count=494_032_768,
         within_2b_cap=True,
-        min_ram_gb=5.0,
+        min_ram_gb=2.5,
         preferred_devices=["mps", "cuda", "cpu"],
         requires_hf_download=True,
-        description="1.54B Qwen2.5 instruction model compatible with DroneLab structured control LoRA adapters.",
+        size_label="494M",
+        memory_mb=1200.0,
+        flops_per_step=15_800_000_000,
+        min_tops_required=18.0,
+        recommended_max_hz=20,
+        description="494M lightweight Qwen2.5 instruction model producing reliable structured flight commands.",
     ),
     ModelSpecEntry(
-        model_id="Qwen/Qwen3-1.7B",
-        display_name="Qwen3 1.7B",
+        model_id="HuggingFaceTB/SmolLM2-360M-Instruct",
+        display_name="SmolLM2 360M Instruct",
         family="hf_llm",
-        architecture="Qwen3ForCausalLM",
-        param_count=1_720_574_976,
+        architecture="LlamaForCausalLM",
+        param_count=361_821_120,
         within_2b_cap=True,
-        min_ram_gb=6.0,
-        preferred_devices=["mps", "cuda", "cpu"],
-        requires_hf_download=True,
-        description="1.7B Qwen3 causal LM within the 2B cap for higher-capacity reasoning.",
-    ),
-    # Family B: Non-LLM Neural Policies
-    ModelSpecEntry(
-        model_id="edge_mlp",
-        display_name="Edge MLP Policy",
-        family="neural_policy",
-        architecture="EdgeMLPPolicy",
-        param_count=29_836,
-        within_2b_cap=True,
-        min_ram_gb=0.5,
-        preferred_devices=["npu", "cpu", "mps", "cuda"],
-        requires_hf_download=False,
-        description="Ultra-low-latency feedforward actor-critic ideal for edge NPUs and constrained CPUs.",
-    ),
-    ModelSpecEntry(
-        model_id="edge_gru",
-        display_name="Edge GRU Policy",
-        family="neural_policy",
-        architecture="EdgeGRUPolicy",
-        param_count=123_532,
-        within_2b_cap=True,
-        min_ram_gb=0.5,
-        preferred_devices=["cpu", "mps", "cuda"],
-        requires_hf_download=False,
-        description="Recurrent GRU memory policy for partially observable wind, occlusion, and GPS-denied flight.",
-    ),
-    ModelSpecEntry(
-        model_id="lidar_cnn",
-        display_name="LiDAR 1D-CNN Policy",
-        family="neural_policy",
-        architecture="LiDARCNNPolicy",
-        param_count=41_844,
-        within_2b_cap=True,
-        min_ram_gb=0.5,
-        preferred_devices=["cpu", "mps", "cuda"],
-        requires_hf_download=False,
-        description="1D convolutional spatial LiDAR encoder fused with proprioceptive drone state.",
-    ),
-    ModelSpecEntry(
-        model_id="hf_backbone_adapter",
-        display_name="HF Backbone Adapter Policy",
-        family="neural_policy",
-        architecture="HFBackboneAdapterPolicy",
-        param_count=94_284,
-        within_2b_cap=True,
-        min_ram_gb=1.0,
+        min_ram_gb=2.0,
         preferred_devices=["mps", "cpu", "cuda"],
-        requires_hf_download=False,
-        description="Residual LayerNorm/SiLU adapter network for distilled foundation representations.",
+        requires_hf_download=True,
+        size_label="362M",
+        memory_mb=920.0,
+        flops_per_step=11_600_000_000,
+        min_tops_required=12.0,
+        recommended_max_hz=20,
+        description="362M ultra-compact instruction LM for constrained edge GPUs and fast low-RAM inference.",
     ),
-    # Family C: Sequence / Decision Model Architectures
     ModelSpecEntry(
         model_id="decision_transformer",
         display_name="Decision Transformer Policy",
@@ -159,7 +157,12 @@ _CATALOG_ENTRIES: List[ModelSpecEntry] = [
         min_ram_gb=1.0,
         preferred_devices=["mps", "cuda", "cpu"],
         requires_hf_download=False,
-        description="Pure-tensor causal multi-head attention sequence decision model (TorchScript & ONNX exportable).",
+        size_label="206K",
+        memory_mb=24.0,
+        flops_per_step=1_650_000,
+        min_tops_required=0.5,
+        recommended_max_hz=250,
+        description="206K causal multi-head attention policy capturing temporal flight context at real-time control rates.",
     ),
     ModelSpecEntry(
         model_id="tcn_decision",
@@ -171,19 +174,123 @@ _CATALOG_ENTRIES: List[ModelSpecEntry] = [
         min_ram_gb=0.8,
         preferred_devices=["cpu", "mps", "cuda"],
         requires_hf_download=False,
-        description="Multi-scale dilated Conv1d residual network with GLU gated decision head.",
+        size_label="152K",
+        memory_mb=18.0,
+        flops_per_step=1_220_000,
+        min_tops_required=0.3,
+        recommended_max_hz=300,
+        description="152K multi-scale dilated Conv1d+GLU temporal network for smooth disturbance-rejecting flight.",
     ),
+    ModelSpecEntry(
+        model_id="edge_gru",
+        display_name="Edge GRU Policy",
+        family="neural_policy",
+        architecture="EdgeGRUPolicy",
+        param_count=123_532,
+        within_2b_cap=True,
+        min_ram_gb=0.5,
+        preferred_devices=["cpu", "mps", "cuda"],
+        requires_hf_download=False,
+        size_label="124K",
+        memory_mb=14.0,
+        flops_per_step=520_000,
+        min_tops_required=0.2,
+        recommended_max_hz=400,
+        description="124K recurrent GRU memory policy built for wind gusts, occlusions, and GPS-denied navigation.",
+    ),
+    ModelSpecEntry(
+        model_id="hf_backbone_adapter",
+        display_name="HF Backbone Adapter Policy",
+        family="neural_policy",
+        architecture="HFBackboneAdapterPolicy",
+        param_count=94_284,
+        within_2b_cap=True,
+        min_ram_gb=1.0,
+        preferred_devices=["mps", "cpu", "cuda"],
+        requires_hf_download=False,
+        size_label="94K",
+        memory_mb=12.0,
+        flops_per_step=380_000,
+        min_tops_required=0.15,
+        recommended_max_hz=400,
+        description="94K residual LayerNorm/SiLU adapter distilling foundation priors into fast onboard control.",
+    ),
+    ModelSpecEntry(
+        model_id="lidar_cnn",
+        display_name="LiDAR 1D-CNN Policy",
+        family="neural_policy",
+        architecture="LiDARCNNPolicy",
+        param_count=41_844,
+        within_2b_cap=True,
+        min_ram_gb=0.5,
+        preferred_devices=["cpu", "mps", "cuda"],
+        requires_hf_download=False,
+        size_label="42K",
+        memory_mb=8.0,
+        flops_per_step=340_000,
+        min_tops_required=0.1,
+        recommended_max_hz=500,
+        description="42K 1D-CNN spatial LiDAR encoder fused with proprioceptive state for cluttered obstacle avoidance.",
+    ),
+    ModelSpecEntry(
+        model_id="edge_mlp",
+        display_name="Edge MLP Policy",
+        family="neural_policy",
+        architecture="EdgeMLPPolicy",
+        param_count=29_836,
+        within_2b_cap=True,
+        min_ram_gb=0.5,
+        preferred_devices=["npu", "cpu", "mps", "cuda"],
+        requires_hf_download=False,
+        size_label="30K",
+        memory_mb=4.0,
+        flops_per_step=120_000,
+        min_tops_required=0.02,
+        recommended_max_hz=1000,
+        description="30K ultra-low-latency feedforward actor-critic runnable on any microcontroller or edge NPU.",
+    ),
+]
+
+# Guarantee strict largest-to-smallest parameter-count ordering with 1-indexed size_rank
+_CATALOG_ENTRIES: List[ModelSpecEntry] = [
+    ModelSpecEntry(
+        model_id=e.model_id,
+        display_name=e.display_name,
+        family=e.family,
+        architecture=e.architecture,
+        param_count=e.param_count,
+        within_2b_cap=e.within_2b_cap,
+        min_ram_gb=e.min_ram_gb,
+        preferred_devices=list(e.preferred_devices),
+        requires_hf_download=e.requires_hf_download,
+        description=" ".join(e.description.splitlines()).strip(),
+        size_label=e.size_label or format_param_size(e.param_count),
+        size_rank=idx,
+        memory_mb=e.memory_mb,
+        flops_per_step=e.flops_per_step,
+        min_tops_required=e.min_tops_required,
+        recommended_max_hz=e.recommended_max_hz,
+    )
+    for idx, e in enumerate(
+        sorted(_RAW_CATALOG_ENTRIES, key=lambda item: item.param_count, reverse=True),
+        start=1,
+    )
 ]
 
 _CATALOG_MAP: Dict[str, ModelSpecEntry] = {entry.model_id: entry for entry in _CATALOG_ENTRIES}
 _CATALOG_MAP_LOWER: Dict[str, ModelSpecEntry] = {entry.model_id.lower(): entry for entry in _CATALOG_ENTRIES}
 
 
-def list_model_catalog(family: Optional[ModelFamily] = None) -> List[ModelSpecEntry]:
-    """Return catalog entries, optionally filtered by family."""
-    if family is None:
-        return list(_CATALOG_ENTRIES)
-    return [entry for entry in _CATALOG_ENTRIES if entry.family == family]
+def list_model_catalog(
+    family: Optional[ModelFamily] = None,
+    *,
+    sort_by_size_desc: bool = True,
+) -> List[ModelSpecEntry]:
+    """Return catalog entries strictly ranked from largest parameter count to smallest."""
+    entries = list(_CATALOG_ENTRIES) if family is None else [e for e in _CATALOG_ENTRIES if e.family == family]
+    if sort_by_size_desc:
+        entries.sort(key=lambda e: e.param_count, reverse=True)
+    return entries
 
 
 def get_model_entry(model_id: str) -> Optional[ModelSpecEntry]:
@@ -387,6 +494,7 @@ __all__ = [
     "ModelFamily",
     "ModelSpecEntry",
     "estimate_hf_config_params",
+    "format_param_size",
     "get_model_entry",
     "list_model_catalog",
     "validate_hf_repo_param_cap",

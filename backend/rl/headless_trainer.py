@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -23,7 +24,13 @@ from backend.control.dynamic_controller import (
 )
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
+from backend.rl.compute_budget import (
+    ComputeBudgetEnforcer,
+    UnrealisticHardwareConfigError,
+    validate_hardware_model_realism,
+)
 from backend.rl.external_data import ExternalDatasetManager, UserSchemaCoTrainer
+from backend.rl.ssh_runner import get_ssh_runner
 from backend.rl.policies import (
     BaseActorCritic,
     EdgeGRUPolicy,
@@ -343,7 +350,48 @@ class HeadlessRLTrainer:
         export_precision: str = "fp32",
         progress_cb: Optional[Callable[[float, str], None]] = None,
         filename_prefix: Optional[str] = None,
+        stop_event: Optional[threading.Event] = None,
+        enforce_realism: bool = True,
     ) -> Dict[str, Any]:
+        # Req #8: Strictly reject unrealistic hardware/model combinations before any training
+        ssh = get_ssh_runner()
+        exec_mode = "remote_ssh" if ssh.is_remote_mode_active() else "local"
+        val = validate_hardware_model_realism(
+            robot=self.robot,
+            rl_config=self.config,
+            execution_mode=exec_mode,
+        )
+        if enforce_realism and not val.valid:
+            raise UnrealisticHardwareConfigError(val)
+
+        # Req #3: Pure Remote SSH Execution — ZERO local simulation/training when SSH mode is active
+        if ssh.is_remote_mode_active():
+            ssh_cfg = ssh.get_active_config()
+            assert ssh_cfg is not None
+            if progress_cb:
+                progress_cb(15.0, "Routing headless training strictly to remote SSH host (0% local compute)...")
+            remote_res = ssh.sync_and_run(
+                ssh_cfg,
+                self.config,
+                robot=self.robot,
+                env=self.env,
+                enforce_realism=enforce_realism,
+            )
+            if progress_cb:
+                progress_cb(100.0, "Remote SSH training launched (0% local compute).")
+            return {
+                "ok": bool(remote_res.get("ok", False)),
+                "execution_mode": "remote_ssh",
+                "local_compute_pct": 0.0,
+                "remote_job": remote_res,
+                "compute_budget": val.budget.to_dict() if val.budget is not None else None,
+            }
+
+        # Req #8: Enforce per-task onboard NPU/GPU compute budget quotas locally
+        budget_enforcer = ComputeBudgetEnforcer(val.budget) if val.budget is not None else None
+        if budget_enforcer is not None:
+            budget_enforcer.apply_process_quotas(self.device)
+
         seed = int(self.config.seed)
         np.random.seed(seed)
         torch.manual_seed(seed)
@@ -520,6 +568,14 @@ class HeadlessRLTrainer:
             t_start = time.perf_counter()
 
             for update_idx in range(1, num_updates + 1):
+                if stop_event is not None and stop_event.is_set():
+                    return {
+                        "ok": False,
+                        "stopped": True,
+                        "cancelled": True,
+                        "steps_completed": (update_idx - 1) * steps_per_update,
+                        "history": history,
+                    }
                 # Linear learning-rate schedule
                 frac = 1.0 - (update_idx - 1) / float(max(1, num_updates))
                 cur_lr = lr * max(0.15, frac)
@@ -528,6 +584,14 @@ class HeadlessRLTrainer:
 
                 self.policy.eval()
                 for t in range(rollout_T):
+                    if stop_event is not None and stop_event.is_set():
+                        return {
+                            "ok": False,
+                            "stopped": True,
+                            "cancelled": True,
+                            "steps_completed": (update_idx - 1) * steps_per_update + t * num_envs,
+                            "history": history,
+                        }
                     raw_obs_buf[t] = raw_obs
                     norm_obs = self.obs_rms.normalize(raw_obs)
                     obs_buf[t] = norm_obs
@@ -790,6 +854,8 @@ class HeadlessRLTrainer:
                 "delta_reward": round(trained_metrics["mean_return"] - baseline_metrics["mean_return"], 4),
                 "checkpoint_path": str(ckpt_path),
                 "exported": exported,
+                "compute_budget": budget_enforcer.to_telemetry_dict() if budget_enforcer is not None else None,
+                "execution_mode": "local",
                 "history": history,
             }
         finally:

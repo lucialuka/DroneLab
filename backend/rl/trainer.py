@@ -37,6 +37,13 @@ from backend.control.adaptive_control import (
 from backend.control.dynamic_controller import ControlEngineeringConfig
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
+from backend.rl.compute_budget import (
+    ComputeBudgetEnforcer,
+    UnrealisticHardwareConfigError,
+    derive_onboard_compute_budget,
+    extract_thermal_throttle_multiplier,
+    validate_hardware_model_realism,
+)
 from backend.rl.dataset import DatasetPipeline
 from backend.rl.external_data import ExternalDatasetManager, UserSchemaCoTrainer
 from backend.rl.hardware_selector import (
@@ -55,7 +62,9 @@ from backend.rl.policies import (
     select_device,
 )
 from backend.rl.reward import compute_reward
+from backend.rl.ssh_runner import get_ssh_runner
 from backend.schemas.models import EnvironmentSpec, RLConfig, RobotSpec
+from backend.sim_state import reset_simulation_state
 
 logger = logging.getLogger("dronelab.rl")
 
@@ -133,6 +142,11 @@ class OnlineRLManager:
         self.mode: str = "stopped"  # training | preview | paused | stopped
         self._loop_task: Optional[asyncio.Task[Any]] = None
         self._ws_callbacks: List[Callable[[Dict[str, Any]], Any]] = []
+        self._stop_event = threading.Event()
+        self._cancel_jobs_cb: Optional[Callable[[], List[str]]] = None
+        self.compute_budget_enforcer: Optional[ComputeBudgetEnforcer] = None
+        self.local_step_executions: int = 0
+        self.local_train_updates: int = 0
 
         # Networks & optimizers
         self.obs_dim: int = 50
@@ -204,6 +218,37 @@ class OnlineRLManager:
 
         if engine is not None:
             self.bind_engine(engine)
+        ssh = get_ssh_runner()
+        ssh.set_dataset_sink(self.dataset)
+        ssh.register_frame_callback(self._emit_frame)
+
+    def is_remote_ssh_active(self) -> bool:
+        return get_ssh_runner().is_remote_mode_active()
+
+    def register_cancel_jobs_callback(self, cb: Callable[[], List[str]]) -> None:
+        self._cancel_jobs_cb = cb
+
+    def refresh_compute_budget(self, *, apply_quotas: bool = False) -> Optional[ComputeBudgetEnforcer]:
+        if self.engine is None:
+            return None
+        model_id = (
+            (self.active_model_decision.model_id if self.active_model_decision is not None else None)
+            or self.config.selected_model_id
+            or self.config.policy_type
+        )
+        throttle = extract_thermal_throttle_multiplier(self.engine)
+        budget = derive_onboard_compute_budget(
+            robot=self.engine.robot,
+            model_id=model_id,
+            control_hz=int(self.config.target_sim_hz),
+            thermal_throttle_multiplier=throttle,
+            parallel_tasks=int(self.config.num_envs),
+            execution_mode="remote_ssh" if self.is_remote_ssh_active() else "local",
+        )
+        self.compute_budget_enforcer = ComputeBudgetEnforcer(budget)
+        if apply_quotas:
+            self.compute_budget_enforcer.apply_process_quotas(self.device)
+        return self.compute_budget_enforcer
 
     # --- Engine / Callback Binding ---
 
@@ -469,6 +514,7 @@ class OnlineRLManager:
         self.loaded_policy_path = None
         self._loaded_lidar_fov_deg = None
         self._weight_generation += 1
+        self.refresh_compute_budget(apply_quotas=False)
 
     def _clear_ppo_rollout(self) -> None:
         self._ppo_obs.clear()
@@ -880,6 +926,10 @@ class OnlineRLManager:
 
     def step_once(self, dt: float = FIXED_CONTROL_DT, train_enabled: bool = True) -> Dict[str, Any]:
         """Advance physics by 1 frame, compute reward, record dataset, and update policy."""
+        if self.is_remote_ssh_active():
+            raise RuntimeError(
+                "Local simulation/training step blocked: SSH remote execution mode is active (0% local compute)."
+            )
         assert self.engine is not None, "PhysicsEngine not bound"
         with self._lock:
             if self._last_obs is None:
@@ -890,6 +940,7 @@ class OnlineRLManager:
             policy_obs = normalize_obs_with_stats(obs, self._obs_rms) if self._obs_rms is not None else obs
             m = self.manual_state
             manual_active = bool(self.config.human_override_enabled and (m.get("active") or m.get("sticky")))
+            t_infer_start = time.perf_counter()
 
             if manual_active:
                 manual_dict = {
@@ -941,7 +992,22 @@ class OnlineRLManager:
                     val_est = 0.0
                     control_source = "idle"
 
+            measured_infer_ms = (time.perf_counter() - t_infer_start) * 1000.0
             next_obs, state_dict = self.engine.step(act_np, dt=dt, manual_override=manual_dict, fixed_step=True)
+            self.local_step_executions += 1
+
+            # Req #8: Update thermal throttling hook & enforce per-task onboard compute budget
+            cb_telemetry: Optional[Dict[str, Any]] = None
+            if self.compute_budget_enforcer is None:
+                self.refresh_compute_budget(apply_quotas=False)
+            if self.compute_budget_enforcer is not None:
+                self.compute_budget_enforcer.update_thermal_throttle(
+                    extract_thermal_throttle_multiplier(state_dict)
+                )
+                cb_telemetry = self.compute_budget_enforcer.measure_and_enforce_step(
+                    measured_infer_ms,
+                    enforce_wall_sleep=False,
+                )
             reward, _ = compute_reward(
                 self.config.reward,
                 prev_dist_goal=self._prev_dist_goal,
@@ -967,11 +1033,12 @@ class OnlineRLManager:
                 self._best_reward = float(self.episode_reward)
 
             phys = self.engine.env.physics
-            self.sim2real_latency_ms = round(
+            base_delay_ms = (
                 float(getattr(phys, "action_delay_ms", 0.0) or 0.0)
-                + float(getattr(phys, "obs_delay_ms", 0.0) or 0.0),
-                2,
+                + float(getattr(phys, "obs_delay_ms", 0.0) or 0.0)
             )
+            enforced_infer_ms = float(cb_telemetry.get("effective_latency_ms", 0.0)) if cb_telemetry else 0.0
+            self.sim2real_latency_ms = round(base_delay_ms + enforced_infer_ms, 2)
 
             if train_enabled:
                 self.replay.push(obs, act_np, reward, next_obs, done)
@@ -986,18 +1053,22 @@ class OnlineRLManager:
                     rollout_cap = max(16, int(self.config.rollout_steps))
                     if len(self._ppo_obs) >= rollout_cap or (done and len(self._ppo_obs) >= 16):
                         self.update_ppo()
+                        self.local_train_updates += 1
                 elif algo == "sac":
                     if len(self.replay) >= max(16, int(self.config.batch_size) // 2):
                         self.update_sac()
+                        self.local_train_updates += 1
                 elif algo == "td3":
                     if len(self.replay) >= max(16, int(self.config.batch_size) // 2):
                         self.update_td3()
+                        self.local_train_updates += 1
                 elif algo == "bc_dagger":
                     if self.step_count % 4 == 0 and (
                         len(self.human_bc) >= 4
                         or (bool(self.config.user_data_enabled) and self._sync_user_cotrainer())
                     ):
                         self.update_bc_dagger()
+                        self.local_train_updates += 1
 
             if train_enabled or manual_active:
                 self.total_transitions += 1
@@ -1081,6 +1152,10 @@ class OnlineRLManager:
             frame["user_data_samples"] = int(self.user_data_samples)
             frame["active_user_datasets"] = int(self.active_user_datasets)
             frame["sim2real_latency_ms"] = float(self.sim2real_latency_ms)
+            frame["execution_mode"] = "local"
+            frame["local_compute_pct"] = 100.0
+            if cb_telemetry is not None:
+                frame["compute_budget"] = cb_telemetry
 
             if train_enabled and self.policy is not None and self.step_count > 0 and self.step_count % 500 == 0:
                 try:
@@ -1110,7 +1185,7 @@ class OnlineRLManager:
     async def _run_loop(self) -> None:
         last_t = time.perf_counter()
         accumulator = 0.0
-        while self.mode in ("training", "preview"):
+        while self.mode in ("training", "preview") and not self._stop_event.is_set() and not self.is_remote_ssh_active():
             now = time.perf_counter()
             frame_dt = min(0.1, max(0.0, now - last_t))
             last_t = now
@@ -1119,7 +1194,7 @@ class OnlineRLManager:
             steps = 0
             try:
                 while accumulator >= FIXED_CONTROL_DT and steps < 2:
-                    if self.mode not in ("training", "preview"):
+                    if self.mode not in ("training", "preview") or self._stop_event.is_set() or self.is_remote_ssh_active():
                         break
                     if self.engine is not None:
                         frame = await asyncio.to_thread(
@@ -1127,7 +1202,7 @@ class OnlineRLManager:
                             FIXED_CONTROL_DT,
                             self.mode == "training",
                         )
-                        if self.mode not in ("training", "preview"):
+                        if self.mode not in ("training", "preview") or self._stop_event.is_set():
                             break
                         self._emit_frame(frame)
                     accumulator -= FIXED_CONTROL_DT
@@ -1469,12 +1544,48 @@ class OnlineRLManager:
     def start(self, override_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         was_stopped = self.mode == "stopped"
         resume_flag = bool((override_cfg or {}).get("resume", False))
+        candidate_cfg = self.config
         if override_cfg:
             merged = self.config.model_dump()
             for k, v in override_cfg.items():
                 if v is not None and k != "resume":
                     merged[k] = v
-            self.update_config(RLConfig.model_validate(merged))
+            candidate_cfg = RLConfig.model_validate(merged)
+
+        # Req #8: Strictly reject unrealistic hardware/model settings BEFORE starting training
+        if self.engine is not None:
+            val = validate_hardware_model_realism(
+                robot=self.engine.robot,
+                rl_config=candidate_cfg,
+                execution_mode="remote_ssh" if self.is_remote_ssh_active() else "local",
+            )
+            if not val.valid:
+                raise UnrealisticHardwareConfigError(val)
+
+        if override_cfg:
+            self.update_config(candidate_cfg)
+
+        self._stop_event.clear()
+
+        # Req #3: Pure Remote SSH Execution — ZERO local simulation/training when SSH mode is active
+        if self.is_remote_ssh_active():
+            ssh = get_ssh_runner()
+            ssh_cfg = ssh.get_active_config()
+            assert ssh_cfg is not None
+            loop_task = self._loop_task
+            if loop_task is not None and not loop_task.done():
+                loop_task.cancel()
+            remote_res = ssh.sync_and_run(
+                ssh_cfg,
+                self.config,
+                robot=self.engine.robot if self.engine is not None else None,
+                env=self.engine.env if self.engine is not None else None,
+                enforce_realism=True,
+            )
+            self.mode = "training" if remote_res.get("ok") else "stopped"
+            status = self.get_status()
+            status["remote_job"] = remote_res
+            return status
 
         if was_stopped:
             if self._preserve_on_next_start:
@@ -1497,6 +1608,7 @@ class OnlineRLManager:
                         self._rebuild_networks(self.obs_dim, self.action_dim)
                     self._reset_training_state(reset_engine=True, clear_human_bc=True)
 
+        self.refresh_compute_budget(apply_quotas=True)
         self.mode = "training"
         self._ensure_loop()
         if self.policy is not None and not self._checkpoint_file_exists():
@@ -1507,6 +1619,9 @@ class OnlineRLManager:
         return self.get_status()
 
     def start_preview(self) -> Dict[str, Any]:
+        if self.is_remote_ssh_active():
+            return self.get_status()
+        self._stop_event.clear()
         self.mode = "preview"
         self._ensure_loop()
         return self.get_status()
@@ -1533,11 +1648,29 @@ class OnlineRLManager:
         self.last_checkpoint = str(ckpt_path)
         return self.last_checkpoint
 
-    def stop(self) -> Dict[str, Any]:
+    def stop(self, *, reset_simulation: bool = True) -> Dict[str, Any]:
+        """Req #5: Immediately cancel local/remote training, halt playback, and reset simulation state."""
+        self._stop_event.set()
         self.mode = "stopped"
         loop_task = self._loop_task
         if loop_task is not None and not loop_task.done():
             loop_task.cancel()
+
+        cancelled_jobs: List[str] = []
+        if self._cancel_jobs_cb is not None:
+            try:
+                cancelled_jobs = list(self._cancel_jobs_cb() or [])
+            except Exception as exc:
+                logger.warning("Background job cancellation failed on stop: %s", exc)
+
+        remote_stopped: Optional[Dict[str, Any]] = None
+        ssh = get_ssh_runner()
+        if ssh.is_remote_mode_active() or ssh._remote_pid is not None:
+            try:
+                remote_stopped = ssh.stop_remote()
+            except Exception as exc:
+                logger.warning("Remote SSH stop failed: %s", exc)
+
         try:
             self.dataset.flush()
         except Exception as exc:
@@ -1551,7 +1684,25 @@ class OnlineRLManager:
                 self.archive_current_run(reason="stop")
             except Exception as exc:
                 logger.warning("History archive failed on stop: %s", exc)
-        return self.get_status()
+
+        reset_res: Dict[str, Any] = {"reset": False, "state": {}, "frame": {}}
+        if reset_simulation:
+            with self._lock:
+                reset_res = reset_simulation_state(self.engine, self, clear_manual=True)
+            if reset_res.get("frame"):
+                self._emit_frame(reset_res["frame"])
+
+        status = self.get_status()
+        status.update({
+            "stopped": True,
+            "reset": bool(reset_res.get("reset", False)),
+            "state": reset_res.get("state") or {},
+            "reset_state": reset_res.get("state") or {},
+            "frame": reset_res.get("frame") or {},
+            "cancelled_jobs": cancelled_jobs,
+            "remote_stopped": remote_stopped,
+        })
+        return status
 
     def _latest_checkpoint_path(self) -> Optional[Path]:
         candidates: List[Path] = []
@@ -1832,6 +1983,16 @@ class OnlineRLManager:
             "adaptive_control_enabled": bool(self.config.adaptive_control_enabled),
             "weight_generation": int(self._weight_generation),
             "edge_profile": profile,
+            "execution_mode": "remote_ssh" if self.is_remote_ssh_active() else "local",
+            "local_compute_pct": 0.0 if self.is_remote_ssh_active() else 100.0,
+            "ssh_remote_active": self.is_remote_ssh_active(),
+            "local_step_executions": int(self.local_step_executions),
+            "local_train_updates": int(self.local_train_updates),
+            "compute_budget": (
+                self.compute_budget_enforcer.to_telemetry_dict()
+                if self.compute_budget_enforcer is not None
+                else None
+            ),
         }
 
 

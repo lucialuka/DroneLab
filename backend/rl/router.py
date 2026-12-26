@@ -19,13 +19,19 @@ from typing import Any, Callable, Dict, List, Optional
 import numpy as np
 import torch
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from backend.catalog import get_default_robot
 from backend.config import MODELS_DIR, RUNS_DIR, is_public_mode
 from backend.gis import get_default_environment
 from backend.rl.collector import HeadlessDataCollector
+from backend.rl.compute_budget import (
+    UnrealisticHardwareConfigError,
+    derive_onboard_compute_budget,
+    extract_thermal_throttle_multiplier,
+    validate_hardware_model_realism,
+)
 from backend.rl.eval_suite import run_multi_model_eval_suite
 from backend.rl.hardware_selector import (
     probe_hardware_capabilities,
@@ -53,6 +59,7 @@ from backend.rl.trainer import get_rl_manager
 from backend.rl.vec_env import VectorizedDroneEnv
 from backend.schemas.models import (
     ControlNudgeRequest,
+    EdgeHardwareTarget,
     ExportConfig,
     HeadlessTrainRequest,
     JobStatusResponse,
@@ -73,6 +80,22 @@ rl_router = APIRouter(tags=["rl"])
 
 _JOBS_LOCK = threading.RLock()
 _JOBS: Dict[str, Dict[str, Any]] = {}
+_JOB_STOP_EVENTS: Dict[str, threading.Event] = {}
+
+
+def _cancel_all_active_jobs() -> List[str]:
+    """Signal all running/queued background RL jobs to stop immediately."""
+    cancelled: List[str] = []
+    with _JOBS_LOCK:
+        for jid, ev in list(_JOB_STOP_EVENTS.items()):
+            ev.set()
+            job = _JOBS.get(jid)
+            if job is not None and job.get("status") in ("queued", "running"):
+                job["status"] = "failed"
+                job["message"] = "Stopped immediately by user."
+                job["error"] = "cancelled"
+                cancelled.append(jid)
+    return cancelled
 
 
 def _create_job(kind: str, message: str = "Queued") -> str:
@@ -119,23 +142,35 @@ def _launch_job(
     kind: str,
     initial_message: str,
     worker_fn: Callable[[Callable[[float, str], None]], Dict[str, Any]],
+    *,
+    stop_event: Optional[threading.Event] = None,
 ) -> Dict[str, str]:
     job_id = _create_job(kind, initial_message)
+    ev = stop_event or threading.Event()
+    with _JOBS_LOCK:
+        _JOB_STOP_EVENTS[job_id] = ev
 
     def _progress(pct: float, msg: str) -> None:
+        if ev.is_set():
+            return
         _update_job(job_id, status="running", progress_pct=pct, message=msg)
 
     def _runner() -> None:
+        if ev.is_set():
+            return
         _update_job(job_id, status="running", progress_pct=2.0, message=initial_message)
         try:
             res = worker_fn(_progress)
-            _update_job(
-                job_id,
-                status="completed",
-                progress_pct=100.0,
-                message=f"{kind} completed",
-                result=res,
-            )
+            if ev.is_set() or (isinstance(res, dict) and res.get("cancelled")):
+                _update_job(job_id, status="failed", message=f"{kind} stopped by user", result=res, error="cancelled")
+            else:
+                _update_job(
+                    job_id,
+                    status="completed",
+                    progress_pct=100.0,
+                    message=f"{kind} completed",
+                    result=res,
+                )
         except Exception as exc:
             _update_job(
                 job_id,
@@ -143,6 +178,9 @@ def _launch_job(
                 message=f"{kind} failed: {str(exc)[:220]}",
                 error=str(exc)[:500],
             )
+        finally:
+            with _JOBS_LOCK:
+                _JOB_STOP_EVENTS.pop(job_id, None)
 
     t = threading.Thread(target=_runner, daemon=True)
     t.start()
@@ -182,7 +220,111 @@ class SSHSyncRunPayload(BaseModel):
     rl_config: Optional[RLConfig] = None
 
 
+class ValidateConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    model_id: Optional[str] = None
+    rl_config: Optional[RLConfig] = None
+    edge_target: Optional[EdgeHardwareTarget] = None
+    control_hz: Optional[int] = None
+    thermal_throttle_multiplier: Optional[float] = None
+    tdp_w: Optional[float] = None
+
+
 # --- RL Control ---
+
+@rl_router.get("/api/rl/models")
+async def list_rl_models(
+    family: Optional[str] = Query(default=None),
+    include_compatibility: bool = Query(default=True),
+) -> Dict[str, Any]:
+    """Req #2: Return all RL models ranked strictly largest-to-smallest with 1-line descriptions."""
+    mgr = get_rl_manager()
+    robot, _ = _active_robot_and_env()
+    entries = list_model_catalog(family=family if family in ("hf_llm", "neural_policy", "decision_model") else None)
+    models_out: List[Dict[str, Any]] = []
+    for entry in entries:
+        item = entry.to_dict()
+        if include_compatibility:
+            check = validate_hardware_model_realism(
+                robot=robot,
+                rl_config=mgr.config,
+                model_id=entry.model_id,
+                include_suggestions=False,
+            )
+            item["compatible"] = bool(check.valid)
+            item["compatibility_reason"] = check.reason
+            item["bottleneck"] = check.bottleneck
+            if check.budget is not None:
+                item["est_latency_ms"] = check.budget.simulated_inference_latency_ms
+                item["est_memory_mb"] = check.budget.model_memory_mb
+                item["max_control_hz"] = check.budget.max_control_hz
+        models_out.append(item)
+    return {
+        "models": models_out,
+        "count": len(models_out),
+        "sort_order": "param_count_desc",
+        "max_param_cap": MAX_MODEL_PARAMS,
+        "device_name": robot.edge_target.device_name,
+    }
+
+
+@rl_router.post("/api/rl/validate-config")
+async def validate_rl_config(payload: Optional[ValidateConfigPayload] = None) -> Any:
+    """Req #8: Validate hardware/model realism and reject unrealistic settings with HTTP 422."""
+    mgr = get_rl_manager()
+    robot, _ = _active_robot_and_env()
+    req = payload or ValidateConfigPayload()
+    cfg = req.rl_config or mgr.config
+    throttle = (
+        float(req.thermal_throttle_multiplier)
+        if req.thermal_throttle_multiplier is not None
+        else extract_thermal_throttle_multiplier(mgr.engine)
+    )
+    res = validate_hardware_model_realism(
+        robot=robot,
+        rl_config=cfg,
+        model_id=req.model_id,
+        edge_target_override=req.edge_target,
+        control_hz=req.control_hz,
+        thermal_throttle_multiplier=throttle,
+        tdp_override_w=req.tdp_w,
+        execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
+    )
+    body = res.to_dict()
+    if not res.valid:
+        return JSONResponse(status_code=422, content=body)
+    return body
+
+
+@rl_router.get("/api/rl/compute-budget")
+async def get_rl_compute_budget() -> Dict[str, Any]:
+    """Req #8: Return active per-task onboard NPU/GPU compute budget & live enforcement telemetry."""
+    mgr = get_rl_manager()
+    robot, _ = _active_robot_and_env()
+    enforcer = mgr.compute_budget_enforcer or mgr.refresh_compute_budget(apply_quotas=False)
+    if enforcer is not None:
+        budget_dict = enforcer.budget.to_dict()
+        telemetry = enforcer.to_telemetry_dict()
+    else:
+        model_id = mgr.config.selected_model_id or mgr.config.policy_type
+        budget_obj = derive_onboard_compute_budget(
+            robot=robot,
+            model_id=model_id,
+            control_hz=int(mgr.config.target_sim_hz),
+            parallel_tasks=int(mgr.config.num_envs),
+            execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
+        )
+        budget_dict = budget_obj.to_dict()
+        telemetry = budget_dict
+    return {
+        "ok": True,
+        "execution_mode": "remote_ssh" if mgr.is_remote_ssh_active() else "local",
+        "local_compute_pct": 0.0 if mgr.is_remote_ssh_active() else 100.0,
+        "budget": budget_dict,
+        "telemetry": telemetry,
+    }
+
 
 @rl_router.get("/api/rl/config")
 async def get_rl_config() -> Dict[str, Any]:
@@ -190,13 +332,27 @@ async def get_rl_config() -> Dict[str, Any]:
 
 
 @rl_router.put("/api/rl/config")
-async def update_rl_config(cfg: RLConfig) -> Dict[str, Any]:
-    return get_rl_manager().update_config(cfg).model_dump()
+async def update_rl_config(cfg: RLConfig) -> Any:
+    mgr = get_rl_manager()
+    robot, _ = _active_robot_and_env()
+    val = validate_hardware_model_realism(
+        robot=robot,
+        rl_config=cfg,
+        execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
+    )
+    if not val.valid:
+        return JSONResponse(status_code=422, content=val.to_dict())
+    return mgr.update_config(cfg).model_dump()
 
 
 @rl_router.post("/api/rl/start")
-async def start_rl(payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    return get_rl_manager().start(override_cfg=payload or None)
+async def start_rl(payload: Optional[Dict[str, Any]] = None) -> Any:
+    mgr = get_rl_manager()
+    mgr.register_cancel_jobs_callback(_cancel_all_active_jobs)
+    try:
+        return mgr.start(override_cfg=payload or None)
+    except UnrealisticHardwareConfigError as exc:
+        return JSONResponse(status_code=422, content=exc.to_response_dict())
 
 
 @rl_router.post("/api/rl/pause")
@@ -211,7 +367,9 @@ async def resume_rl() -> Dict[str, Any]:
 
 @rl_router.post("/api/rl/stop")
 async def stop_rl() -> Dict[str, Any]:
-    return get_rl_manager().stop()
+    mgr = get_rl_manager()
+    mgr.register_cancel_jobs_callback(_cancel_all_active_jobs)
+    return mgr.stop(reset_simulation=True)
 
 
 @rl_router.post("/api/rl/sim/preview")
@@ -301,12 +459,23 @@ async def collect_parallel_rl(req: ParallelCollectRequest) -> Dict[str, str]:
 
 
 @rl_router.post("/api/rl/train-headless", status_code=202)
-async def train_headless_rl(req: HeadlessTrainRequest) -> Dict[str, str]:
+async def train_headless_rl(req: HeadlessTrainRequest) -> Any:
+    mgr = get_rl_manager()
     robot, env = _active_robot_and_env()
+    cfg = req.rl_config.model_copy(deep=True) if req.rl_config is not None else mgr.config.model_copy(deep=True)
+
+    # Req #8: Enforce realism validation synchronously before queueing headless training
+    val = validate_hardware_model_realism(
+        robot=robot,
+        rl_config=cfg,
+        execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
+    )
+    if not val.valid:
+        return JSONResponse(status_code=422, content=val.to_dict())
+
+    stop_ev = threading.Event()
 
     def _work(progress_cb: Callable[[float, str], None]) -> Dict[str, Any]:
-        mgr = get_rl_manager()
-        cfg = req.rl_config.model_copy(deep=True) if req.rl_config is not None else mgr.config.model_copy(deep=True)
         bc_data = list(mgr.human_bc.buf) if len(mgr.human_bc) > 0 else None
         trainer = HeadlessRLTrainer(
             robot=robot,
@@ -320,9 +489,11 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Dict[str, str]:
             eval_episodes=max(1, int(req.eval_episodes)),
             export_precision=req.export_precision,
             progress_cb=progress_cb,
+            stop_event=stop_ev,
+            enforce_realism=True,
         )
 
-    return _launch_job("train_headless", "Queued headless parallel RL training", _work)
+    return _launch_job("train_headless", "Queued headless parallel RL training", _work, stop_event=stop_ev)
 
 
 _PATH_KEYS_TO_MASK = {
@@ -790,6 +961,15 @@ async def select_model(req: ModelSelectRequest) -> Dict[str, Any]:
             if entry is None or not _is_hf_model_locally_available(decision.model_id):
                 _require_private_mode("Server-side Hugging Face model downloads")
 
+    realism = validate_hardware_model_realism(
+        robot=robot,
+        rl_config=mgr.config,
+        model_id=decision.model_id,
+        execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
+    )
+    if req.activate and not realism.valid:
+        return JSONResponse(status_code=422, content=realism.to_dict())
+
     mgr_mid = None if (req.selection_mode == "auto" and raw_mid and raw_mid.lower() == "auto") else raw_mid
     try:
         res = mgr.apply_model_selection(
@@ -802,6 +982,7 @@ async def select_model(req: ModelSelectRequest) -> Dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    res["realism"] = realism.to_dict()
     if public:
         res = _mask_paths_for_public(res)
     return res
@@ -904,10 +1085,47 @@ async def ssh_test(cfg: SSHConfig) -> Dict[str, Any]:
     return get_ssh_runner().test_connection(cfg)
 
 
-@rl_router.post("/api/ssh/sync-and-run")
-async def ssh_sync_and_run(payload: SSHSyncRunPayload) -> Dict[str, Any]:
+@rl_router.post("/api/ssh/connect")
+async def ssh_connect(cfg: SSHConfig) -> Dict[str, Any]:
+    """Req #3: Connect to remote SSH host and activate pure remote execution (0% local compute)."""
     _require_private_mode("Remote SSH execution")
-    return get_ssh_runner().sync_and_run(payload.ssh, payload.rl_config)
+    res = get_ssh_runner().connect_remote_mode(cfg)
+    if res.get("ok"):
+        mgr = get_rl_manager()
+        if mgr.mode in ("training", "preview"):
+            mgr.mode = "stopped"
+            if mgr._loop_task is not None and not mgr._loop_task.done():
+                mgr._loop_task.cancel()
+    return res
+
+
+@rl_router.post("/api/ssh/disconnect")
+async def ssh_disconnect() -> Dict[str, Any]:
+    """Req #3: Stop remote SSH job and return to local execution mode."""
+    _require_private_mode("Remote SSH execution")
+    return get_ssh_runner().disconnect_remote_mode()
+
+
+@rl_router.post("/api/ssh/sync-and-run")
+async def ssh_sync_and_run(payload: SSHSyncRunPayload) -> Any:
+    _require_private_mode("Remote SSH execution")
+    mgr = get_rl_manager()
+    robot, env = _active_robot_and_env()
+    # Halt any local loop immediately so zero local computation occurs
+    if mgr.mode in ("training", "preview"):
+        mgr.mode = "stopped"
+        if mgr._loop_task is not None and not mgr._loop_task.done():
+            mgr._loop_task.cancel()
+    try:
+        return get_ssh_runner().sync_and_run(
+            payload.ssh,
+            payload.rl_config or mgr.config,
+            robot=robot,
+            env=env,
+            enforce_realism=True,
+        )
+    except UnrealisticHardwareConfigError as exc:
+        return JSONResponse(status_code=422, content=exc.to_response_dict())
 
 
 @rl_router.get("/api/ssh/status")
@@ -925,7 +1143,14 @@ async def ssh_stop() -> Dict[str, Any]:
 @rl_router.post("/api/ssh/pull")
 async def ssh_pull() -> Dict[str, Any]:
     _require_private_mode("Remote SSH execution")
-    return get_ssh_runner().pull_artifacts()
+    return get_ssh_runner().pull_artifacts(import_dataset=True)
+
+
+@rl_router.post("/api/ssh/import-data")
+async def ssh_import_data() -> Dict[str, Any]:
+    """Req #3: Pull and import remote SSH rollout datasets, frames, and checkpoints locally."""
+    _require_private_mode("Remote SSH execution")
+    return get_ssh_runner().pull_artifacts(import_dataset=True)
 
 
 # --- Live Dataset Explorer & 5-Format Export ---
