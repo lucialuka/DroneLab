@@ -37,6 +37,62 @@ import type { RealWorldQuality } from '@/types/realworld'
 
 type WorldTab = 'location' | 'hazards' | 'course'
 
+interface BathymetrySummaryLike {
+  has_marine?: boolean
+  sea_level_z?: number
+  min_depth_m?: number
+  max_depth_m?: number
+  mean_depth_m?: number
+  ocean_fraction?: number
+  domain?: string
+  water_temp_c?: number
+}
+
+interface UrbanProfileSummaryLike {
+  building_count?: number
+  max_building_height_m?: number
+  density_per_km2?: number
+  has_bridges?: boolean
+  bridge_count?: number
+  drivable_road_km?: number
+  walkable_path_km?: number
+  complexity_tier?: string
+}
+
+function getEnvBathymetry(
+  env: EnvironmentSpec,
+  scene: { bathymetry?: BathymetrySummaryLike | null } | null,
+): BathymetrySummaryLike | null {
+  if (scene?.bathymetry) return scene.bathymetry
+  const meta = env.source_metadata
+  if (meta && typeof meta === 'object' && meta.bathymetry && typeof meta.bathymetry === 'object') {
+    return meta.bathymetry as BathymetrySummaryLike
+  }
+  return null
+}
+
+function getEnvUrbanProfile(
+  env: EnvironmentSpec,
+  scene: { urban_profile?: UrbanProfileSummaryLike | null } | null,
+): UrbanProfileSummaryLike | null {
+  if (scene?.urban_profile) return scene.urban_profile
+  const meta = env.source_metadata
+  if (
+    meta &&
+    typeof meta === 'object' &&
+    meta.urban_profile &&
+    typeof meta.urban_profile === 'object'
+  ) {
+    return meta.urban_profile as UrbanProfileSummaryLike
+  }
+  return null
+}
+
+function formatComplexityTier(tier?: string): string {
+  const raw = String(tier ?? 'urban').toLowerCase()
+  return raw.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
+
 const WEATHER_OPTIONS = [
   { value: 'clear', label: 'Clear Sky' },
   { value: 'overcast', label: 'Overcast' },
@@ -304,6 +360,10 @@ export function EnvironmentPanel() {
     env.physics.wind_mps?.[1] ?? 0,
     env.physics.wind_mps?.[2] ?? 0,
   )
+  const activeBathymetry = getEnvBathymetry(env, realWorldScene)
+  const showMarineCard = Boolean(activeBathymetry?.has_marine) || env.id === 'deep_sea_trench'
+  const activeUrbanProfile = getEnvUrbanProfile(env, realWorldScene)
+  const showUrbanCard = Boolean(activeUrbanProfile) || env.id === 'metropolis_av_district'
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -381,6 +441,88 @@ export function EnvironmentPanel() {
       {/* TAB 1: LOCATION, EARTH THERMAL PROFILE & WORLD SOURCE */}
       {tab === 'location' && (
         <div className="flex flex-col gap-3">
+          {/* Marine Bathymetry Card */}
+          {showMarineCard && (
+            <div className="studio-section flex flex-col gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/[0.06] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold tracking-[-0.01em] text-cyan-100">
+                  Marine Bathymetry
+                </span>
+                <span className="rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 font-mono text-[9px] font-semibold text-cyan-200 uppercase">
+                  {activeBathymetry?.domain || 'marine'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px] tabular-nums">
+                <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
+                  <div className="text-[9px] text-faint">Depth</div>
+                  <div className="font-semibold text-cyan-100">
+                    {formatNum(activeBathymetry?.min_depth_m ?? 6, 0)}–
+                    {formatNum(activeBathymetry?.max_depth_m ?? 48, 0)} m
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
+                  <div className="text-[9px] text-faint">Sea Level</div>
+                  <div className="font-semibold text-ink">
+                    {formatNum(activeBathymetry?.sea_level_z ?? env.physics.water_level_m ?? 0, 1)} m
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
+                  <div className="text-[9px] text-faint">Water Temp</div>
+                  <div className="font-semibold text-ink">
+                    {formatNum(activeBathymetry?.water_temp_c ?? env.physics.temperature_c ?? 12, 1)}°C
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
+                  <div className="text-[9px] text-faint">Ocean</div>
+                  <div className="font-semibold text-cyan-200">
+                    {Math.round((activeBathymetry?.ocean_fraction ?? 1) * 100)}%
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Urban 3D Complexity Card */}
+          {showUrbanCard && (
+            <div className="studio-section flex flex-col gap-2 rounded-xl border border-violet-400/25 bg-violet-500/[0.06] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold tracking-[-0.01em] text-violet-100">
+                  Urban 3D Complexity
+                </span>
+                <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 font-mono text-[9px] font-semibold text-violet-200 uppercase">
+                  {formatComplexityTier(activeUrbanProfile?.complexity_tier ?? 'dense_urban')}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px] tabular-nums">
+                <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
+                  <div className="text-[9px] text-faint">Buildings</div>
+                  <div className="font-semibold text-ink">
+                    {activeUrbanProfile?.building_count ?? env.buildings?.length ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
+                  <div className="text-[9px] text-faint">Bridges</div>
+                  <div className="font-semibold text-ink">
+                    {activeUrbanProfile?.bridge_count !== undefined
+                      ? activeUrbanProfile.bridge_count
+                      : activeUrbanProfile?.has_bridges
+                        ? 'Yes'
+                        : '0'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
+                  <div className="text-[9px] text-faint">Drivable / Walk</div>
+                  <div className="font-semibold text-violet-100">
+                    {activeUrbanProfile?.drivable_road_km !== undefined ||
+                    activeUrbanProfile?.walkable_path_km !== undefined
+                      ? `${formatNum(activeUrbanProfile?.drivable_road_km ?? 0, 1)} / ${formatNum(activeUrbanProfile?.walkable_path_km ?? 0, 1)} km`
+                      : 'AV Grid'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Req #9: Global Earth Thermal Conditions */}
           <EarthThermalSection
             conditions={earthThermal}
@@ -497,10 +639,15 @@ export function EnvironmentPanel() {
           <CollapsibleSection
             title="Synthetic Test Arenas"
             subtitle={`${presets.length} physics-ready benchmark arenas`}
+            defaultOpen
           >
-            <div className="flex flex-col gap-1.5">
+            <div className="flex max-h-[320px] flex-col gap-1.5 overflow-y-auto pr-0.5">
               {presets.map((p) => {
                 const active = !realWorldScene && p.id === env.id
+                const presetBathy = getEnvBathymetry(p, null)
+                const presetUrban = getEnvUrbanProfile(p, null)
+                const isMarinePreset = Boolean(presetBathy?.has_marine) || p.id === 'deep_sea_trench'
+                const isUrbanAvPreset = Boolean(presetUrban) || p.id === 'metropolis_av_district'
                 return (
                   <button
                     key={p.id}
@@ -516,8 +663,22 @@ export function EnvironmentPanel() {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] font-medium text-ink">{p.name}</span>
-                      <span className="font-mono text-[9.5px] text-faint uppercase">{p.weather}</span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-[12px] font-medium text-ink">{p.name}</span>
+                        {isMarinePreset && (
+                          <span className="shrink-0 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-0.2 font-mono text-[8.5px] font-semibold text-cyan-200 uppercase">
+                            Marine
+                          </span>
+                        )}
+                        {isUrbanAvPreset && (
+                          <span className="shrink-0 rounded-full border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.2 font-mono text-[8.5px] font-semibold text-violet-200 uppercase">
+                            Urban AV
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-[9.5px] text-faint uppercase">
+                        {p.weather}
+                      </span>
                     </div>
                     <p className="mt-0.5 line-clamp-2 text-[10.5px] text-muted">{p.description}</p>
                   </button>

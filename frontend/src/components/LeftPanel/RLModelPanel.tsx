@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   PauseIcon,
@@ -12,6 +12,7 @@ import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { ComputeTargetCard } from './ComputeTargetCard'
 import { ModelSelector } from './ModelSelector'
+import { evaluateTrainingReadiness, type ReadinessGroup } from './trainingReadiness'
 import {
   CollapsibleSection,
   InlineNotice,
@@ -84,6 +85,10 @@ export function RLModelPanel() {
   const saveRLConfig = useDroneLabStore((s) => s.saveRLConfig)
   const health = useDroneLabStore((s) => s.health)
   const robot = useDroneLabStore((s) => s.robot)
+  const env = useDroneLabStore((s) => s.env)
+  const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
+  const realWorldBuildJob = useDroneLabStore((s) => s.realWorldBuildJob)
+  const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
   const simFrame = useDroneLabStore((s) => s.simFrame)
   const rankedModels = useDroneLabStore((s) => s.rankedModels)
   const rewardProfiles = useDroneLabStore((s) => s.rewardProfiles)
@@ -116,6 +121,7 @@ export function RLModelPanel() {
   const [saving, setSaving] = useState(false)
   const [totalTrainSteps, setTotalTrainSteps] = useState(8192)
   const [headlessPrecision, setHeadlessPrecision] = useState<PrecisionType>('fp16')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [rewardPreview, setRewardPreview] = useState<RewardPreviewResponse | null>(null)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error' | 'warning'; text: string } | null>(
     null,
@@ -130,7 +136,51 @@ export function RLModelPanel() {
   const jobRunning = Boolean(
     activeRLJob && (activeRLJob.status === 'queued' || activeRLJob.status === 'running'),
   )
-  const isRejected = Boolean(hardwareValidation?.rejected)
+  const readiness = useMemo(
+    () =>
+      evaluateTrainingReadiness({
+        robot,
+        env,
+        realWorldScene,
+        realWorldBuildJob,
+        rlConfig,
+        selectedModelId,
+        hardwareValidation,
+        rankedModels,
+        computeTarget,
+        sshConfig,
+        sshRemoteStatus,
+      }),
+    [
+      robot,
+      env,
+      realWorldScene,
+      realWorldBuildJob,
+      rlConfig,
+      selectedModelId,
+      hardwareValidation,
+      rankedModels,
+      computeTarget,
+      sshConfig,
+      sshRemoteStatus,
+    ],
+  )
+  const isNotReady = !readiness.ready
+  const isBarelyFit = readiness.ready && readiness.fit_level === 'barely_fit'
+  const modelIsSoleBlocker =
+    isNotReady && readiness.blocking_issues.every((item) => item.group === 'model')
+
+  const jumpToReadinessGroup = (group: ReadinessGroup) => {
+    if (group === 'robot') {
+      setActiveStage('device')
+    } else if (group === 'environment') {
+      setActiveStage('world')
+    } else if (group === 'parameters') {
+      setAdvancedOpen(true)
+    } else {
+      document.getElementById('dronelab-model-selector')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }
 
   // Re-evaluate hardware realism whenever drone hardware, selected model, or compute target changes
   useEffect(() => {
@@ -334,10 +384,23 @@ export function RLModelPanel() {
   const handleStartTraining = async () => {
     setNotice(null)
     const validation = await validateHardwareRealism(selectedModelId)
-    if (validation.rejected) {
+    const freshReadiness = evaluateTrainingReadiness({
+      robot,
+      env,
+      realWorldScene,
+      realWorldBuildJob,
+      rlConfig,
+      selectedModelId,
+      hardwareValidation: validation,
+      rankedModels,
+      computeTarget,
+      sshConfig,
+      sshRemoteStatus,
+    })
+    if (!freshReadiness.ready) {
       setNotice({
         kind: 'error',
-        text: `Blocked: ${validation.reason}`,
+        text: `Blocked: ${freshReadiness.blocking_issues[0]?.message ?? validation.reason}`,
       })
       return
     }
@@ -405,8 +468,24 @@ export function RLModelPanel() {
 
   const handleStartHeadless = async () => {
     const validation = await validateHardwareRealism(selectedModelId)
-    if (validation.rejected) {
-      setNotice({ kind: 'error', text: `Blocked: ${validation.reason}` })
+    const freshReadiness = evaluateTrainingReadiness({
+      robot,
+      env,
+      realWorldScene,
+      realWorldBuildJob,
+      rlConfig,
+      selectedModelId,
+      hardwareValidation: validation,
+      rankedModels,
+      computeTarget,
+      sshConfig,
+      sshRemoteStatus,
+    })
+    if (!freshReadiness.ready) {
+      setNotice({
+        kind: 'error',
+        text: `Blocked: ${freshReadiness.blocking_issues[0]?.message ?? validation.reason}`,
+      })
       return
     }
     try {
@@ -500,14 +579,17 @@ export function RLModelPanel() {
           />
 
           {/* STEP 3: RL MODEL SELECTION & HARDWARE REALISM GUARD (Reqs #2 & #8) */}
-          <ModelSelector
-            models={rankedModels}
-            selectedModelId={selectedModelId}
-            edgeTarget={robot.edge_target}
-            validation={hardwareValidation}
-            busy={modelBusy}
-            onSelectModel={(m) => void handleSelectModel(m)}
-          />
+          <div id="dronelab-model-selector">
+            <ModelSelector
+              models={rankedModels}
+              selectedModelId={selectedModelId}
+              edgeTarget={robot.edge_target}
+              robot={robot}
+              validation={hardwareValidation}
+              busy={modelBusy}
+              onSelectModel={(m) => void handleSelectModel(m)}
+            />
+          </div>
 
           {/* STEP 4: TRAINING CONTROLS & PER-TASK ONBOARD COMPUTE BUDGET (Reqs #5 & #8) */}
           <div className="studio-section flex flex-col gap-3 rounded-xl p-3">
@@ -555,6 +637,84 @@ export function RLModelPanel() {
               </div>
             )}
 
+            {/* Fix #1: Compact 4-pill Readiness Strip right above Start Training */}
+            <div className="flex flex-col gap-2">
+              <div
+                className="grid grid-cols-4 gap-1"
+                role="status"
+                aria-label="Training readiness checks"
+              >
+                {(['robot', 'environment', 'model', 'parameters'] as ReadinessGroup[]).map((key) => {
+                  const grp = readiness.groups[key]
+                  const cls =
+                    grp.status === 'fail'
+                      ? 'border-rose-500/45 bg-rose-500/12 text-rose-200 hover:bg-rose-500/20'
+                      : grp.status === 'warn'
+                        ? 'border-amber-400/40 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20'
+                        : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/16'
+                  const dotCls =
+                    grp.status === 'fail'
+                      ? 'bg-rose-400'
+                      : grp.status === 'warn'
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => jumpToReadinessGroup(key)}
+                      title={
+                        grp.status === 'fail'
+                          ? `${grp.label}: ${grp.failCount} blocking issue(s) — click to fix`
+                          : grp.status === 'warn'
+                            ? `${grp.label}: warning (${grp.warnCount}) — training still allowed`
+                            : `${grp.label}: ready`
+                      }
+                      className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-full border px-1.5 py-1 font-mono text-[9.5px] font-semibold transition-colors ${cls}`}
+                    >
+                      <span className={`size-1.5 shrink-0 rounded-full ${dotCls}`} />
+                      <span className="truncate">{grp.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {isNotReady && (
+                <div
+                  role="alert"
+                  className="flex flex-col gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 p-2 text-[10px] text-rose-100"
+                >
+                  {readiness.blocking_issues.map((issue, idx) => {
+                    const jumpLabel =
+                      issue.group === 'robot'
+                        ? 'Open Device →'
+                        : issue.group === 'environment'
+                          ? 'Open World →'
+                          : issue.group === 'parameters'
+                            ? 'Open Params →'
+                            : 'Select Model →'
+                    return (
+                      <div
+                        key={`${issue.code}_${idx}`}
+                        className="flex items-start justify-between gap-2"
+                      >
+                        <span className="min-w-0 flex-1 leading-snug text-rose-200/95">
+                          {issue.message}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => jumpToReadinessGroup(issue.group)}
+                          className="shrink-0 cursor-pointer font-mono text-[9.5px] font-semibold text-rose-100 underline-offset-2 hover:underline"
+                        >
+                          {jumpLabel}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Primary Start / Immediate Stop & Reset Bar (Req #5) */}
             <div className="flex gap-2">
               {isTraining || isPaused || jobRunning ? (
@@ -588,28 +748,41 @@ export function RLModelPanel() {
                 <GlassButton
                   size="md"
                   material="tinted"
-                  disabled={actionBusy || isRejected}
+                  disabled={actionBusy || isNotReady}
                   title={
-                    isRejected
-                      ? hardwareValidation?.reason || 'Fix hardware/model incompatibility first'
-                      : 'Start RL training'
+                    isNotReady
+                      ? readiness.blocking_issues.map((i) => i.message).join(' • ')
+                      : isBarelyFit
+                        ? 'Start training (Barely Fit — tight onboard headroom)'
+                        : 'Start RL training'
                   }
                   onClick={() => void handleStartTraining()}
                   className={`w-full ${
-                    isRejected
+                    isNotReady
                       ? 'border-rose-500/30 bg-rose-500/15 text-rose-300'
                       : 'border-ink bg-ink text-black'
                   }`}
                   icon={<HugeiconsIcon icon={PlayIcon} />}
                   iconPosition="start"
                 >
-                  {isRejected
-                    ? 'Incompatible Hardware / Model'
-                    : actionBusy
-                      ? 'Starting…'
-                      : computeTarget === 'remote_ssh'
-                        ? 'Start Remote SSH Training'
-                        : 'Start Training'}
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>
+                      {isNotReady
+                        ? modelIsSoleBlocker
+                          ? 'Not Fit for Device'
+                          : 'Complete Setup to Train'
+                        : actionBusy
+                          ? 'Starting…'
+                          : computeTarget === 'remote_ssh'
+                            ? 'Start Remote SSH Training'
+                            : 'Start Training'}
+                    </span>
+                    {!isNotReady && !actionBusy && isBarelyFit && (
+                      <span className="rounded-full border border-amber-500/60 bg-amber-500/20 px-1.5 py-0.2 font-mono text-[9px] font-semibold text-amber-800">
+                        Barely Fit
+                      </span>
+                    )}
+                  </span>
                 </GlassButton>
               )}
             </div>
@@ -635,6 +808,8 @@ export function RLModelPanel() {
           <CollapsibleSection
             title="Advanced RL, Parallel & Domain Randomization"
             subtitle={`${rlConfig.algorithm.toUpperCase()} · ${rlConfig.num_envs ?? 4} envs · DR ${drCfg.enabled ? 'ON' : 'OFF'} · ${userDatasetsCount} BYOD`}
+            open={advancedOpen}
+            onOpenChange={setAdvancedOpen}
           >
             <GlassSelect
               label="RL Algorithm"
@@ -819,11 +994,20 @@ export function RLModelPanel() {
                 <GlassButton
                   size="sm"
                   material="tinted"
-                  disabled={jobRunning || isRejected}
+                  disabled={jobRunning || isNotReady}
+                  title={
+                    isNotReady
+                      ? readiness.blocking_issues.map((i) => i.message).join(' • ')
+                      : 'Run headless parallel batch training'
+                  }
                   onClick={() => void handleStartHeadless()}
                   className="flex-1 bg-go text-go-ink"
                 >
-                  Headless Batch
+                  {isNotReady
+                    ? modelIsSoleBlocker
+                      ? 'Not Fit for Device'
+                      : 'Complete Setup to Train'
+                    : 'Headless Batch'}
                 </GlassButton>
               </div>
             </div>

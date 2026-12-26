@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
@@ -27,6 +27,7 @@ import {
   GlassTabs,
 } from '@/components/liquid-glass'
 import { DroneLabMark } from '@/components/DroneLabMark'
+import { evaluateTrainingReadiness } from '@/components/LeftPanel/trainingReadiness'
 import { api } from '@/lib/api'
 import { setTheme, useTheme } from '@/lib/theme'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -114,6 +115,14 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   const resetEpisodeLive = useDroneLabStore((s) => s.resetEpisodeLive)
   const startNewSimulation = useDroneLabStore((s) => s.startNewSimulation)
   const rlConfig = useDroneLabStore((s) => s.rlConfig)
+  const robot = useDroneLabStore((s) => s.robot)
+  const env = useDroneLabStore((s) => s.env)
+  const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
+  const realWorldBuildJob = useDroneLabStore((s) => s.realWorldBuildJob)
+  const hardwareValidation = useDroneLabStore((s) => s.hardwareValidation)
+  const rankedModels = useDroneLabStore((s) => s.rankedModels)
+  const computeTarget = useDroneLabStore((s) => s.computeTarget)
+  const sshConfig = useDroneLabStore((s) => s.sshConfig)
   const leftPanelOpen = useDroneLabStore((s) => s.leftPanelOpen)
   const rightPanelOpen = useDroneLabStore((s) => s.rightPanelOpen)
   const setLeftPanelOpen = useDroneLabStore((s) => s.setLeftPanelOpen)
@@ -135,6 +144,51 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   const isTraining = mode === 'training' || backendMode === 'training'
   const isPaused = mode === 'paused' || backendMode === 'paused'
   const sshState = extractSshState(simFrame, rlStatusSnapshot, sshPollSnapshot, storeSshStatus)
+
+  const selectedModelId =
+    rlConfig.selected_model_id ||
+    rlConfig.policy_type ||
+    rankedModels[rankedModels.length - 1]?.model_id ||
+    'edge_mlp'
+
+  const readiness = useMemo(
+    () =>
+      evaluateTrainingReadiness({
+        robot,
+        env,
+        realWorldScene,
+        realWorldBuildJob,
+        rlConfig,
+        selectedModelId,
+        hardwareValidation,
+        rankedModels,
+        computeTarget,
+        sshConfig,
+        sshRemoteStatus: storeSshStatus,
+      }),
+    [
+      robot,
+      env,
+      realWorldScene,
+      realWorldBuildJob,
+      rlConfig,
+      selectedModelId,
+      hardwareValidation,
+      rankedModels,
+      computeTarget,
+      sshConfig,
+      storeSshStatus,
+    ],
+  )
+  const startBlocked = !isTraining && !isPaused && !readiness.ready
+  const primaryTitle =
+    isTraining || isPaused
+      ? 'Stop training and reset simulation'
+      : startBlocked
+        ? `Not ready to train: ${readiness.blocking_issues.map((i) => i.message).join(' • ')}`
+        : readiness.fit_level === 'barely_fit'
+          ? 'Start Online RL (Barely Fit — tight onboard headroom)'
+          : 'Start Online RL training'
 
   useEffect(() => {
     let alive = true
@@ -229,6 +283,10 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
         if (typeof stopped.mode === 'string') setBackendMode(stopped.mode)
         else setBackendMode('stopped')
       } else {
+        if (!readiness.ready) {
+          setInlineError(readiness.blocking_issues[0]?.message ?? 'Complete setup before training')
+          return
+        }
         const started = await api.startRL(rlConfig)
         if (typeof started.mode === 'string') setBackendMode(started.mode)
         if (activeStage !== 'train') setActiveStage('train')
@@ -467,7 +525,8 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
         <GlassButton
           size="md"
           material="tinted"
-          disabled={rlBusy}
+          disabled={rlBusy || startBlocked}
+          title={primaryTitle}
           aria-label={isTraining || isPaused ? 'Stop Training' : 'Start Online RL'}
           onClick={handlePrimaryAction}
           icon={
@@ -484,7 +543,9 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
           className={
             isTraining || isPaused
               ? 'border-[#FF453A]/40 bg-[#FF453A] text-[#fff]'
-              : 'border-ink bg-ink text-black'
+              : startBlocked
+                ? 'border-rose-500/35 bg-rose-500/15 text-rose-200'
+                : 'border-ink bg-ink text-black'
           }
         >
           {rlBusy

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { api, registerStopRLHooks } from '@/lib/api'
 import { isFixtureModeEnabled, realworldApi } from '@/lib/realworldApi'
-import { API_BASE } from '@/lib/runtimeConfig'
+import { API_BASE, apiUrl } from '@/lib/runtimeConfig'
 import { FIXTURE_SCENE_ID } from '@/realworld/fixtures/demoScene'
 import { buildRoadGraph, findRoadRouteAStar } from '@/realworld/routing'
 import {
@@ -11,6 +11,9 @@ import {
 import {
   computeOfflineEarthThermal,
   evaluateHardwareRealismClient,
+  type FitLevel,
+  type FitRatios,
+  type HardwareRealismValidationWithFit,
 } from '@/components/LeftPanel/realismEngine'
 import type {
   AIProgressEvent,
@@ -509,7 +512,7 @@ export interface DroneLabState {
   modelCatalog: ModelsCatalogResponse | null
   rankedModels: ModelCatalogEntry[]
   rewardProfiles: RewardProfileSpec[]
-  hardwareValidation: HardwareRealismValidation | null
+  hardwareValidation: HardwareRealismValidationWithFit | null
   computeBudget: ComputeBudgetSummary | null
 
   // Pure Remote SSH & Earth Thermal (Reqs #3, #9)
@@ -582,7 +585,7 @@ export interface DroneLabState {
   refreshRankedModels: () => Promise<ModelCatalogEntry[]>
   refreshRewardProfiles: () => Promise<RewardProfileSpec[]>
   selectModel: (req: ModelSelectRequest) => Promise<ModelSelectResponse>
-  validateHardwareRealism: (overrideModelId?: string) => Promise<HardwareRealismValidation>
+  validateHardwareRealism: (overrideModelId?: string) => Promise<HardwareRealismValidationWithFit>
 
   // Pure Remote SSH & Earth Thermal Actions (Reqs #3, #5, #9)
   setComputeTarget: (target: ComputeExecutionTarget) => void
@@ -626,6 +629,15 @@ export interface DroneLabState {
   resetEpisodeLive: () => void
   bootstrap: () => Promise<void>
 }
+
+const INITIAL_HARDWARE_VALIDATION: HardwareRealismValidationWithFit =
+  evaluateHardwareRealismClient({
+    robot: DEFAULT_ROBOT,
+    rlConfig: DEFAULT_RL_CONFIG,
+    models: DEFAULT_RANKED_RL_MODELS,
+    selectedModelId: DEFAULT_RL_CONFIG.selected_model_id ?? DEFAULT_RL_CONFIG.policy_type,
+    executionTarget: 'local',
+  })
 
 let robotSaveQueue: Promise<unknown> = Promise.resolve()
 
@@ -682,8 +694,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   modelCatalog: null,
   rankedModels: DEFAULT_RANKED_RL_MODELS,
   rewardProfiles: DEFAULT_REWARD_PROFILES,
-  hardwareValidation: null,
-  computeBudget: null,
+  hardwareValidation: INITIAL_HARDWARE_VALIDATION,
+  computeBudget: INITIAL_HARDWARE_VALIDATION.budget,
   computeTarget: 'local',
   sshConfig: {
     host: '',
@@ -1270,30 +1282,129 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       models: rankedModels,
       selectedModelId: modelId,
       executionTarget: computeTarget,
-      thermalThrottleFactor: simFrame?.thermal?.compute_throttle_factor ?? simFrame?.state?.thermal?.compute_throttle_factor ?? 1.0,
+      thermalThrottleFactor:
+        simFrame?.thermal?.compute_throttle_factor ??
+        simFrame?.state?.thermal?.compute_throttle_factor ??
+        1.0,
     })
     set({ hardwareValidation: localVal, computeBudget: localVal.budget })
 
     try {
-      const remoteVal = await api.validateRLConfig({
-        robot,
-        rl_config: { ...rlConfig, selected_model_id: modelId },
-        model_id: modelId,
-        execution_target: computeTarget,
+      const res = await fetch(apiUrl('/api/rl/validate-config'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          robot,
+          rl_config: { ...rlConfig, selected_model_id: modelId },
+          model_id: modelId,
+          execution_target: computeTarget,
+        }),
       })
-      if (remoteVal) {
-        const mergedBudget = remoteVal.budget ?? localVal.budget
-        const merged: HardwareRealismValidation = {
-          ...localVal,
-          ...remoteVal,
-          issues: remoteVal.issues?.length ? remoteVal.issues : localVal.issues,
-          recommended_model_ids: remoteVal.recommended_model_ids?.length
-            ? remoteVal.recommended_model_ids
-            : localVal.recommended_model_ids,
-          budget: mergedBudget,
+      if (res.status !== 404 && res.status !== 405) {
+        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null
+        if (data) {
+          const body =
+            typeof data.detail === 'object' && data.detail !== null
+              ? (data.detail as Record<string, unknown>)
+              : data
+          const valid =
+            res.ok && body.valid !== false && body.rejected !== true && body.ok !== false
+          const warnings = Array.isArray(body.warnings)
+            ? body.warnings.map((w) => String(w))
+            : localVal.warnings ?? []
+          const rawFitLevel = body.fit_level
+          const fitLevel: FitLevel =
+            rawFitLevel === 'fit' || rawFitLevel === 'barely_fit' || rawFitLevel === 'not_fit'
+              ? rawFitLevel
+              : !valid
+                ? 'not_fit'
+                : warnings.length > 0
+                  ? 'barely_fit'
+                  : 'fit'
+          const fitLabel =
+            typeof body.fit_label === 'string' && body.fit_label
+              ? body.fit_label
+              : fitLevel === 'fit'
+                ? 'Fit'
+                : fitLevel === 'barely_fit'
+                  ? 'Barely Fit'
+                  : 'Not Fit'
+          const rawRatios =
+            body.fit_ratios && typeof body.fit_ratios === 'object'
+              ? (body.fit_ratios as Partial<FitRatios>)
+              : null
+          const fitRatios: FitRatios | undefined =
+            rawRatios &&
+            typeof rawRatios.vram_ratio === 'number' &&
+            typeof rawRatios.tops_ratio === 'number' &&
+            typeof rawRatios.latency_ratio === 'number' &&
+            typeof rawRatios.tdp_ratio === 'number'
+              ? {
+                  vram_ratio: rawRatios.vram_ratio,
+                  tops_ratio: rawRatios.tops_ratio,
+                  latency_ratio: rawRatios.latency_ratio,
+                  tdp_ratio: rawRatios.tdp_ratio,
+                }
+              : localVal.fit_ratios
+          const rawIssues = Array.isArray(body.issues)
+            ? (body.issues as HardwareRealismValidation['issues'])
+            : Array.isArray(body.violations)
+              ? (body.violations as Record<string, unknown>[]).map((v) => ({
+                  code: String(v.code ?? 'violation'),
+                  severity: 'error' as const,
+                  metric: String(v.metric ?? 'constraint'),
+                  message: String(v.message ?? body.reason ?? 'Hardware constraint violated'),
+                  required:
+                    typeof v.required === 'number' || typeof v.required === 'string'
+                      ? v.required
+                      : undefined,
+                  available:
+                    typeof v.available === 'number' || typeof v.available === 'string'
+                      ? v.available
+                      : undefined,
+                }))
+              : []
+          const rawRecs = Array.isArray(body.recommended_model_ids)
+            ? body.recommended_model_ids
+            : Array.isArray(body.compatible_models)
+              ? body.compatible_models
+              : []
+          const recIds = rawRecs
+            .map((entry) =>
+              typeof entry === 'string'
+                ? entry
+                : entry && typeof entry === 'object' && 'model_id' in entry
+                  ? String((entry as { model_id: unknown }).model_id)
+                  : '',
+            )
+            .filter(Boolean)
+          const mergedBudget =
+            (body.budget ?? body.compute_budget) as ComputeBudgetSummary | undefined ??
+            localVal.budget
+          const isNotFit = fitLevel === 'not_fit'
+          const merged: HardwareRealismValidationWithFit = {
+            ...localVal,
+            valid: !isNotFit,
+            rejected: isNotFit,
+            status: isNotFit ? 'rejected' : fitLevel === 'barely_fit' ? 'warning' : 'compatible',
+            fit_level: fitLevel,
+            fit_label: fitLabel,
+            fit_ratios: fitRatios,
+            warnings,
+            reason: String(
+              body.reason ??
+                body.message ??
+                body.error ??
+                localVal.reason,
+            ),
+            bottleneck: (body.bottleneck as string | null) ?? localVal.bottleneck ?? null,
+            issues: rawIssues.length ? rawIssues : localVal.issues,
+            recommended_model_ids: recIds.length ? recIds : localVal.recommended_model_ids,
+            budget: mergedBudget,
+          }
+          set({ hardwareValidation: merged, computeBudget: mergedBudget })
+          return merged
         }
-        set({ hardwareValidation: merged, computeBudget: mergedBudget })
-        return merged
       }
     } catch {
       // Keep deterministic client validation when backend endpoint is unavailable
@@ -1497,6 +1608,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     })
     get().refreshControlStatus().catch(() => {})
     get().refreshModelCatalog().catch(() => {})
+    get().validateHardwareRealism(res.decision.model_id).catch(() => {})
     return res
   },
 

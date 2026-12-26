@@ -1,15 +1,113 @@
-import { estimateModelRequirements, formatParamSize } from './ModelSelector'
 import type {
   ComputeBudgetSummary,
   ComputeExecutionTarget,
   EarthSeason,
   EarthThermalConditions,
+  EdgeHardwareTarget,
   HardwareRealismIssue,
   HardwareRealismValidation,
   ModelCatalogEntry,
   RLConfig,
   RobotSpec,
 } from '@/types/dronelab'
+
+export type FitLevel = 'fit' | 'barely_fit' | 'not_fit'
+
+export interface FitRatios {
+  vram_ratio: number
+  tops_ratio: number
+  latency_ratio: number
+  tdp_ratio: number
+}
+
+export type HardwareRealismValidationWithFit = HardwareRealismValidation & {
+  fit_level?: FitLevel
+  fit_label?: string
+  fit_ratios?: FitRatios
+  warnings?: string[]
+}
+
+export interface ModelFitEvaluation {
+  level: FitLevel
+  label: 'Fit' | 'Barely Fit' | 'Not Fit'
+  reason: string
+  vramRatio: number
+  topsRatio: number
+  latencyRatio: number
+  tdpRatio: number
+  warnings: string[]
+  inferenceLatencyMs: number
+  controlPeriodMs: number
+  maxControlHz: number
+  vramMb: number
+  minTops: number
+  tdpW: number
+  powerBudgetW: number
+  isLLM: boolean
+}
+
+const MAX_MODEL_PARAMS = 2_000_000_000
+const NON_AERIAL_CATEGORIES = new Set(['ugv_rover', 'quadruped', 'humanoid', 'auv_underwater'])
+const FIT_LABELS: Record<FitLevel, 'Fit' | 'Barely Fit' | 'Not Fit'> = {
+  fit: 'Fit',
+  barely_fit: 'Barely Fit',
+  not_fit: 'Not Fit',
+}
+const PREC_LLM_MEM_MULT: Record<EdgeHardwareTarget['precision'], number> = {
+  int8: 0.58,
+  fp16: 1.0,
+  fp32: 1.95,
+}
+const PREC_MIN_TOPS_MULT: Record<EdgeHardwareTarget['precision'], number> = {
+  int8: 0.75,
+  fp16: 1.0,
+  fp32: 1.6,
+}
+
+export function formatParamSize(count: number, sizeLabel?: string): string {
+  if (sizeLabel) return sizeLabel
+  if (!Number.isFinite(count) || count <= 0) return '—'
+  if (count >= 1e9) return `${(count / 1e9).toFixed(2)}B`
+  if (count >= 1e6) return `${Math.round(count / 1e6)}M`
+  if (count >= 1e3) return `${Math.round(count / 1e3)}K`
+  return String(count)
+}
+
+export function estimateModelRequirements(
+  model: ModelCatalogEntry,
+  precision: EdgeHardwareTarget['precision'],
+): { vramMb: number; minTops: number; estLatencyMs: number } {
+  const prec: EdgeHardwareTarget['precision'] =
+    precision === 'int8' || precision === 'fp32' ? precision : 'fp16'
+  const isLLM = model.family === 'hf_llm' || model.param_count >= 300_000_000
+  const bytesPerParam = prec === 'int8' ? 1.15 : prec === 'fp16' ? 2.15 : 4.2
+
+  const vramMb =
+    model.memory_mb !== undefined
+      ? isLLM
+        ? Math.max(2, Math.round(model.memory_mb * PREC_LLM_MEM_MULT[prec]))
+        : Number(model.memory_mb.toFixed(1))
+      : Math.max(2, Math.round((model.param_count * bytesPerParam) / (1024 * 1024) + 8))
+
+  // Realistic TOPS demand scales with parameter count & family
+  const defaultTops =
+    model.min_tops_required ??
+    (model.param_count >= 1_200_000_000
+      ? 45
+      : model.param_count >= 600_000_000
+        ? 24
+        : model.param_count >= 300_000_000
+          ? 14
+          : model.param_count >= 150_000
+            ? 0.4
+            : model.param_count >= 80_000
+              ? 0.15
+              : 0.02)
+
+  const minTops = Number((defaultTops * PREC_MIN_TOPS_MULT[prec]).toFixed(2))
+  const estLatencyMs = model.est_latency_ms ?? (isLLM ? 42 : 1.5)
+  return { vramMb, minTops, estLatencyMs }
+}
 
 /**
  * Deterministic ISA + latitude + solar-zenith offline Earth thermal resolver.
@@ -109,8 +207,142 @@ export function computeOfflineEarthThermal(params: {
 }
 
 /**
+ * Mirror of `backend/rl/compute_budget.py` HuggingFace-style 3-level fit classification:
+ *   - `'fit'`: comfortable headroom across VRAM, TOPS, latency, and TDP
+ *   - `'barely_fit'`: tight headroom, training allowed with advisory warnings
+ *   - `'not_fit'`: exceeds hard physical limit, blocked
+ */
+export function evaluateModelFitLevel(
+  model: ModelCatalogEntry | null | undefined,
+  edge: EdgeHardwareTarget,
+  robot?: RobotSpec,
+  controlHz?: number,
+  thermalThrottle?: number,
+): ModelFitEvaluation {
+  const throttle = Math.max(0.15, Math.min(1.0, thermalThrottle ?? 1.0))
+  const reqs = model
+    ? estimateModelRequirements(model, edge.precision)
+    : { vramMb: 4, minTops: 0.05, estLatencyMs: 1.0 }
+
+  const isLLM = Boolean(model && (model.family === 'hf_llm' || model.param_count >= 300_000_000))
+  const effectiveTops = Math.max(0.01, Number((edge.tops * throttle).toFixed(4)))
+  const targetHz = Math.max(1, controlHz ?? edge.target_hz ?? 30)
+  const controlPeriodMs = Number((1000 / targetHz).toFixed(2))
+
+  const baseLatencyMs = isLLM
+    ? (reqs.minTops / Math.max(0.05, effectiveTops)) * 38
+    : (reqs.minTops / Math.max(0.05, effectiveTops)) * 2.2 + 0.35
+  const inferenceLatencyMs = Number(Math.max(0.25, baseLatencyMs).toFixed(2))
+  const maxControlHz = Math.max(1, Math.min(400, Math.floor(1000 / Math.max(0.5, inferenceLatencyMs))))
+
+  const tdpW = Number(
+    (edge.tdp_w ?? robot?.thermal?.compute_tdp_w ?? robot?.battery?.compute_power_w ?? 10).toFixed(2),
+  )
+
+  let maxBatteryPowerW = Infinity
+  let powerBudgetW = Infinity
+  let avionicsW = 8
+  if (robot) {
+    maxBatteryPowerW =
+      Math.max(1, robot.battery.nominal_voltage_v) *
+      Math.max(0.05, robot.battery.capacity_mah / 1000) *
+      Math.max(1, robot.battery.c_rating)
+    const isAerial = !NON_AERIAL_CATEGORIES.has(robot.category)
+    const massPowerCapW = Math.max(1.5, robot.mass_kg * (isAerial ? 35 : 50))
+    powerBudgetW = Number(Math.min(maxBatteryPowerW * 0.45, massPowerCapW).toFixed(2))
+    avionicsW = robot.battery.avionics_power_w ?? 8
+  }
+
+  const vramRatio = reqs.vramMb / Math.max(1, edge.vram_mb)
+  const topsRatio = reqs.minTops / Math.max(0.01, effectiveTops)
+  const latencyRatio = inferenceLatencyMs / Math.max(0.1, controlPeriodMs)
+  const tdpRatio = Number.isFinite(powerBudgetW) ? tdpW / Math.max(0.5, powerBudgetW) : 0
+
+  const paramExceeded = (model?.param_count ?? 0) > MAX_MODEL_PARAMS
+  const vramExceeded = vramRatio > 1.05
+  const topsExceeded = topsRatio > 1.85
+  const hardLatLimit = isLLM ? 15.0 : 2.5
+  const latencyExceeded = latencyRatio > hardLatLimit
+  const tdpExceeded =
+    robot !== undefined &&
+    (tdpRatio > 1.35 || tdpW + avionicsW > maxBatteryPowerW * 0.85)
+
+  const warnings: string[] = []
+  if (throttle < 0.99) {
+    warnings.push(`Thermal throttling active (${Math.round(throttle * 100)}% compute capacity).`)
+  }
+
+  const comfortLatLimit = isLLM ? 4.0 : 1.0
+  let level: FitLevel
+  if (paramExceeded || vramExceeded || topsExceeded || latencyExceeded || tdpExceeded) {
+    level = 'not_fit'
+  } else if (
+    vramRatio <= 0.7 &&
+    topsRatio <= 0.85 &&
+    latencyRatio <= comfortLatLimit &&
+    tdpRatio <= 1.0
+  ) {
+    level = 'fit'
+  } else {
+    level = 'barely_fit'
+    const tightParts: string[] = []
+    if (vramRatio > 0.7) tightParts.push(`VRAM ${Math.round(vramRatio * 100)}% (comfort ≤70%)`)
+    if (topsRatio > 0.85) tightParts.push(`TOPS ${topsRatio.toFixed(2)}× (comfort ≤0.85×)`)
+    if (latencyRatio > comfortLatLimit) {
+      tightParts.push(`latency ${latencyRatio.toFixed(2)}× period (comfort ≤${comfortLatLimit.toFixed(1)}×)`)
+    }
+    if (tdpRatio > 1.0) tightParts.push(`TDP ${tdpRatio.toFixed(2)}× budget (comfort ≤1.0×)`)
+    if (tightParts.length > 0) {
+      warnings.push(
+        `Barely Fit on ${edge.device_name}: tight resources — ${tightParts.join(', ')}. Training is allowed but may run slower or benefit from INT8 / lower Hz.`,
+      )
+    }
+  }
+
+  const label = FIT_LABELS[level]
+  const sizeLabel = formatParamSize(model?.param_count ?? 0, model?.size_label)
+  let reason: string
+  if (level === 'not_fit') {
+    if (paramExceeded) {
+      reason = `${model?.display_name ?? 'Model'} exceeds the 2B parameter cap.`
+    } else if (vramExceeded) {
+      reason = `${model?.display_name ?? 'Model'} (${sizeLabel}) needs ${reqs.vramMb} MB VRAM (${Math.round(vramRatio * 100)}% of ${edge.vram_mb} MB), exceeding ${edge.device_name}'s 105% hard limit.`
+    } else if (topsExceeded) {
+      reason = `${model?.display_name ?? 'Model'} (${sizeLabel}) requires ${reqs.minTops} TOPS (${topsRatio.toFixed(2)}× ${edge.device_name}'s ${effectiveTops.toFixed(1)} TOPS), exceeding 1.85× hard limit.`
+    } else if (latencyExceeded) {
+      reason = `Inference (${inferenceLatencyMs} ms) is ${latencyRatio.toFixed(2)}× the ${targetHz} Hz control period (${controlPeriodMs} ms), exceeding ${hardLatLimit.toFixed(1)}× hard limit.`
+    } else {
+      reason = `Onboard compute TDP (${tdpW} W) exceeds ${robot?.name ?? 'platform'}'s power budget (${powerBudgetW.toFixed(1)} W, ${tdpRatio.toFixed(2)}×).`
+    }
+  } else if (level === 'barely_fit') {
+    reason = `Barely Fit: ${model?.display_name ?? 'model'} (${sizeLabel}) can run on ${edge.device_name} at ${targetHz} Hz with tight headroom (~${inferenceLatencyMs} ms/step).`
+  } else {
+    reason = `Fits ${edge.device_name} (${edge.tops} TOPS · ${edge.vram_mb >= 1024 ? `${(edge.vram_mb / 1024).toFixed(0)} GB` : `${edge.vram_mb} MB`}) at ~${inferenceLatencyMs} ms/step.`
+  }
+
+  return {
+    level,
+    label,
+    reason,
+    vramRatio: Number(vramRatio.toFixed(4)),
+    topsRatio: Number(topsRatio.toFixed(4)),
+    latencyRatio: Number(latencyRatio.toFixed(4)),
+    tdpRatio: Number(tdpRatio.toFixed(4)),
+    warnings,
+    inferenceLatencyMs,
+    controlPeriodMs,
+    maxControlHz,
+    vramMb: reqs.vramMb,
+    minTops: reqs.minTops,
+    tdpW,
+    powerBudgetW: Number.isFinite(powerBudgetW) ? powerBudgetW : tdpW,
+    isLLM,
+  }
+}
+
+/**
  * Req #8 — Client-side Hardware / Model Realism Validator & Per-Task Onboard Compute Budget.
- * Mirrors backend physics/hardware rules for instant inline feedback before network roundtrip.
+ * Mirrors backend `backend/rl/compute_budget.py` 3-level Fit / Barely Fit / Not Fit rules.
  */
 export function evaluateHardwareRealismClient(params: {
   robot: RobotSpec
@@ -119,121 +351,154 @@ export function evaluateHardwareRealismClient(params: {
   selectedModelId: string
   executionTarget: ComputeExecutionTarget
   thermalThrottleFactor?: number
-}): HardwareRealismValidation {
+}): HardwareRealismValidationWithFit {
   const { robot, rlConfig, models, selectedModelId, executionTarget } = params
   const edge = robot.edge_target
-  const thermalThrottle = Math.max(0.25, Math.min(1, params.thermalThrottleFactor ?? 1.0))
+  const thermalThrottle = Math.max(0.15, Math.min(1, params.thermalThrottleFactor ?? 1.0))
 
   const model =
     models.find((m) => m.model_id === selectedModelId) ??
     models.find((m) => m.architecture === rlConfig.policy_type) ??
     models[models.length - 1]
 
-  const reqs = model
-    ? estimateModelRequirements(model, edge.precision)
-    : { vramMb: 4, minTops: 0.05, estLatencyMs: 1.0 }
-
+  const fit = evaluateModelFitLevel(model, edge, robot, edge.target_hz, thermalThrottle)
   const effectiveTops = Number((edge.tops * thermalThrottle).toFixed(2))
-  const controlPeriodMs = Number((1000 / Math.max(1, edge.target_hz)).toFixed(1))
-
-  // Compute realistic per-step inference latency on the drone's onboard chip
-  const baseLatencyMs =
-    model && model.param_count >= 300_000_000
-      ? (reqs.minTops / Math.max(0.05, effectiveTops)) * 38
-      : (reqs.minTops / Math.max(0.05, effectiveTops)) * 2.2 + 0.35
-  const inferenceLatencyMs = Number(Math.max(0.25, baseLatencyMs).toFixed(2))
-  const maxControlHz = Math.max(1, Math.min(400, Math.floor(1000 / Math.max(0.5, inferenceLatencyMs))))
-
-  const tdpW = edge.tdp_w ?? robot.thermal?.compute_tdp_w ?? robot.battery.compute_power_w ?? 12
   const maxBatteryPowerW =
-    (robot.battery.capacity_mah / 1000) * robot.battery.c_rating * robot.battery.nominal_voltage_v
+    Math.max(1, robot.battery.nominal_voltage_v) *
+    Math.max(0.05, robot.battery.capacity_mah / 1000) *
+    Math.max(1, robot.battery.c_rating)
+  const avionicsW = robot.battery.avionics_power_w ?? 8
 
   const issues: HardwareRealismIssue[] = []
+  const hardLatLimit = fit.isLLM ? 15.0 : 2.5
+  const comfortLatLimit = fit.isLLM ? 4.0 : 1.0
 
-  // 1. VRAM capacity check
-  if (reqs.vramMb > edge.vram_mb * 0.92) {
+  // Hard errors (only these produce `not_fit`)
+  if ((model?.param_count ?? 0) > MAX_MODEL_PARAMS) {
+    issues.push({
+      code: 'param_cap_exceeded',
+      severity: 'error',
+      metric: 'Parameters',
+      message: `${model?.display_name ?? selectedModelId} exceeds 2B parameter cap`,
+      required: formatParamSize(model?.param_count ?? 0, model?.size_label),
+      available: '2.00B max',
+    })
+  }
+  if (fit.vramRatio > 1.05) {
     issues.push({
       code: 'vram_exceeded',
       severity: 'error',
       metric: 'Onboard VRAM',
-      message: `${model?.display_name ?? selectedModelId} exceeds onboard memory`,
-      required: reqs.vramMb >= 1024 ? `${(reqs.vramMb / 1024).toFixed(1)} GB` : `${reqs.vramMb} MB`,
+      message: `${model?.display_name ?? selectedModelId} exceeds onboard memory (105% hard limit)`,
+      required: fit.vramMb >= 1024 ? `${(fit.vramMb / 1024).toFixed(1)} GB` : `${fit.vramMb} MB`,
       available: edge.vram_mb >= 1024 ? `${(edge.vram_mb / 1024).toFixed(1)} GB` : `${edge.vram_mb} MB`,
     })
   }
-
-  // 2. TOPS compute budget check
-  if (reqs.minTops > edge.tops * 1.05) {
+  if (fit.topsRatio > 1.85) {
     issues.push({
       code: 'tops_insufficient',
       severity: 'error',
       metric: 'Onboard TOPS',
-      message: `${edge.device_name} lacks TOPS for ${formatParamSize(model?.param_count ?? 0, model?.size_label)} policy`,
-      required: `${reqs.minTops} TOPS`,
-      available: `${edge.tops} TOPS`,
+      message: `${edge.device_name} lacks TOPS for ${formatParamSize(model?.param_count ?? 0, model?.size_label)} policy (1.85× limit)`,
+      required: `${fit.minTops} TOPS`,
+      available: `${effectiveTops} TOPS`,
     })
   }
-
-  // 3. Control loop real-time latency deadline check
-  if (inferenceLatencyMs > controlPeriodMs * 1.5) {
+  if (fit.latencyRatio > hardLatLimit) {
     issues.push({
       code: 'latency_exceeds_loop',
       severity: 'error',
       metric: 'Control Latency',
-      message: `Inference (${inferenceLatencyMs} ms) misses ${edge.target_hz} Hz control deadline (${controlPeriodMs} ms)`,
-      required: `≤ ${controlPeriodMs} ms`,
-      available: `${inferenceLatencyMs} ms`,
-    })
-  } else if (inferenceLatencyMs > controlPeriodMs * 0.85) {
-    issues.push({
-      code: 'latency_tight',
-      severity: 'warning',
-      metric: 'Control Headroom',
-      message: `Inference (${inferenceLatencyMs} ms) leaves tight margin for ${edge.target_hz} Hz loop; thermal throttling may drop Hz`,
-      required: `≤ ${controlPeriodMs} ms`,
-      available: `${inferenceLatencyMs} ms`,
+      message: `Inference (${fit.inferenceLatencyMs} ms) exceeds ${hardLatLimit.toFixed(1)}× ${edge.target_hz} Hz control period (${fit.controlPeriodMs} ms)`,
+      required: `≤ ${(fit.controlPeriodMs * hardLatLimit).toFixed(1)} ms`,
+      available: `${fit.inferenceLatencyMs} ms`,
     })
   }
-
-  // 4. Power/TDP realism check (onboard compute cannot drain >45% of pack continuous power)
-  if (tdpW > maxBatteryPowerW * 0.45) {
+  if (fit.tdpRatio > 1.35 || fit.tdpW + avionicsW > maxBatteryPowerW * 0.85) {
     issues.push({
       code: 'tdp_exceeds_power_budget',
       severity: 'error',
       metric: 'Power Budget',
-      message: `Compute TDP (${tdpW} W) exceeds realistic share of battery power (${Math.round(maxBatteryPowerW)} W max)`,
-      required: `${tdpW} W`,
-      available: `${Math.round(maxBatteryPowerW * 0.45)} W cap`,
+      message: `Compute TDP (${fit.tdpW} W) exceeds realistic power budget (${fit.powerBudgetW.toFixed(1)} W)`,
+      required: `${fit.tdpW} W`,
+      available: `${fit.powerBudgetW.toFixed(1)} W budget`,
     })
   }
 
-  const hasError = issues.some((i) => i.severity === 'error')
-  const hasWarn = issues.some((i) => i.severity === 'warning')
+  // Soft warnings (for `barely_fit` — do NOT block training)
+  if (fit.level === 'barely_fit') {
+    if (fit.vramRatio > 0.7) {
+      issues.push({
+        code: 'vram_tight',
+        severity: 'warning',
+        metric: 'VRAM Headroom',
+        message: `Uses ${Math.round(fit.vramRatio * 100)}% of onboard VRAM (comfort ≤70%)`,
+        required: fit.vramMb >= 1024 ? `${(fit.vramMb / 1024).toFixed(1)} GB` : `${fit.vramMb} MB`,
+        available: edge.vram_mb >= 1024 ? `${(edge.vram_mb / 1024).toFixed(1)} GB` : `${edge.vram_mb} MB`,
+      })
+    }
+    if (fit.topsRatio > 0.85) {
+      issues.push({
+        code: 'tops_tight',
+        severity: 'warning',
+        metric: 'TOPS Headroom',
+        message: `Uses ${fit.topsRatio.toFixed(2)}× rated TOPS (comfort ≤0.85×)`,
+        required: `${fit.minTops} TOPS`,
+        available: `${effectiveTops} TOPS`,
+      })
+    }
+    if (fit.latencyRatio > comfortLatLimit) {
+      issues.push({
+        code: 'latency_tight',
+        severity: 'warning',
+        metric: 'Control Headroom',
+        message: `Inference (${fit.inferenceLatencyMs} ms) is ${fit.latencyRatio.toFixed(2)}× period; consider strided inference or lower Hz`,
+        required: `≤ ${(fit.controlPeriodMs * comfortLatLimit).toFixed(1)} ms`,
+        available: `${fit.inferenceLatencyMs} ms`,
+      })
+    }
+    if (fit.tdpRatio > 1.0) {
+      issues.push({
+        code: 'tdp_tight',
+        severity: 'warning',
+        metric: 'Power Headroom',
+        message: `Compute TDP (${fit.tdpW} W) slightly exceeds ${fit.powerBudgetW.toFixed(1)} W comfort budget`,
+        required: `${fit.tdpW} W`,
+        available: `${fit.powerBudgetW.toFixed(1)} W`,
+      })
+    }
+  }
 
-  const recommended_model_ids = [...models]
-    .sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
-    .filter((m) => {
-      const r = estimateModelRequirements(m, edge.precision)
-      const lat =
-        m.param_count >= 300_000_000
-          ? (r.minTops / Math.max(0.05, effectiveTops)) * 38
-          : (r.minTops / Math.max(0.05, effectiveTops)) * 2.2 + 0.35
-      return r.vramMb <= edge.vram_mb * 0.85 && r.minTops <= edge.tops && lat <= controlPeriodMs
+  const isNotFit = fit.level === 'not_fit'
+  const isBarelyFit = fit.level === 'barely_fit'
+
+  const recommended_model_ids = models
+    .filter((m) => m.model_id !== (model?.model_id ?? selectedModelId))
+    .map((m) => ({
+      model: m,
+      eval: evaluateModelFitLevel(m, edge, robot, edge.target_hz, thermalThrottle),
+    }))
+    .filter((entry) => entry.eval.level !== 'not_fit')
+    .sort((a, b) => {
+      if (a.eval.level !== b.eval.level) {
+        return a.eval.level === 'fit' ? -1 : 1
+      }
+      return (b.model.param_count ?? 0) - (a.model.param_count ?? 0)
     })
-    .slice(0, 3)
-    .map((m) => m.model_id)
+    .slice(0, 4)
+    .map((entry) => entry.model.model_id)
 
   const budget: ComputeBudgetSummary = {
     device_name: edge.device_name,
     max_tops: edge.tops,
     effective_tops: effectiveTops,
     vram_mb: edge.vram_mb,
-    required_vram_mb: reqs.vramMb,
-    required_tops: reqs.minTops,
-    tdp_w: tdpW,
-    inference_latency_ms: inferenceLatencyMs,
-    control_period_ms: controlPeriodMs,
-    max_control_hz: maxControlHz,
+    required_vram_mb: fit.vramMb,
+    required_tops: fit.minTops,
+    tdp_w: fit.tdpW,
+    inference_latency_ms: fit.inferenceLatencyMs,
+    control_period_ms: fit.controlPeriodMs,
+    max_control_hz: fit.maxControlHz,
     target_hz: edge.target_hz,
     thermal_throttle_factor: thermalThrottle,
     num_parallel_envs: rlConfig.num_envs ?? 4,
@@ -245,14 +510,19 @@ export function evaluateHardwareRealismClient(params: {
   const firstWarn = issues.find((i) => i.severity === 'warning')
 
   return {
-    valid: !hasError,
-    rejected: hasError,
-    status: hasError ? 'rejected' : hasWarn ? 'warning' : 'compatible',
-    reason: hasError
-      ? firstError?.message || 'Selected model exceeds drone onboard hardware capabilities.'
-      : hasWarn
-        ? firstWarn?.message || 'Tight onboard compute margin.'
-        : `Fits ${edge.device_name} (${edge.tops} TOPS · ${edge.vram_mb >= 1024 ? `${(edge.vram_mb / 1024).toFixed(0)} GB` : `${edge.vram_mb} MB`}) at ~${inferenceLatencyMs} ms/step.`,
+    valid: !isNotFit,
+    rejected: isNotFit,
+    status: isNotFit ? 'rejected' : isBarelyFit ? 'warning' : 'compatible',
+    fit_level: fit.level,
+    fit_label: fit.label,
+    fit_ratios: {
+      vram_ratio: fit.vramRatio,
+      tops_ratio: fit.topsRatio,
+      latency_ratio: fit.latencyRatio,
+      tdp_ratio: fit.tdpRatio,
+    },
+    warnings: fit.warnings,
+    reason: fit.reason,
     bottleneck: firstError?.metric ?? firstWarn?.metric ?? null,
     issues,
     recommended_model_ids,
