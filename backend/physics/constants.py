@@ -14,6 +14,18 @@ MIN_MOTOR_TAU_S: float = 0.005      # Minimum BLDC time constant (s)
 MAX_LIN_VEL_MPS: float = 80.0       # Numerical safety velocity bound
 MAX_ANG_VEL_RADS: float = 25.0      # Numerical safety angular rate bound
 
+# Atmospheric, thermal, and electro-thermal physical constants
+T_KELVIN_OFFSET: float = 273.15
+ISA_SEA_LEVEL_TEMP_C: float = 15.0
+ISA_SEA_LEVEL_PRESSURE_HPA: float = 1013.25
+ISA_LAPSE_RATE_C_PER_M: float = 0.0065
+R_DRY_AIR: float = 287.058          # Specific gas constant for dry air (J/(kg*K))
+R_WATER_VAPOR: float = 461.495      # Specific gas constant for water vapor (J/(kg*K))
+STEFAN_BOLTZMANN: float = 5.670374419e-8  # W/(m^2*K^4)
+SOLAR_CONSTANT_WM2: float = 1361.0  # Top-of-atmosphere solar irradiance (W/m^2)
+COPPER_TEMP_COEFF_PER_C: float = 0.00393  # Copper winding resistance temp coeff (1/C at 20C)
+DEFAULT_AMBIENT_TEMP_C: float = 20.0
+
 __all__ = [
     "G0",
     "RHO_STD",
@@ -26,4 +38,14 @@ __all__ = [
     "MIN_MOTOR_TAU_S",
     "MAX_LIN_VEL_MPS",
     "MAX_ANG_VEL_RADS",
+    "T_KELVIN_OFFSET",
+    "ISA_SEA_LEVEL_TEMP_C",
+    "ISA_SEA_LEVEL_PRESSURE_HPA",
+    "ISA_LAPSE_RATE_C_PER_M",
+    "R_DRY_AIR",
+    "R_WATER_VAPOR",
+    "STEFAN_BOLTZMANN",
+    "SOLAR_CONSTANT_WM2",
+    "COPPER_TEMP_COEFF_PER_C",
+    "DEFAULT_AMBIENT_TEMP_C",
 ]

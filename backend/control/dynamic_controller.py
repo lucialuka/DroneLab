@@ -138,6 +138,10 @@ class ControlEngineeringConfig:
     prior_kp_pos: float = 0.25
     prior_max_speed_mps: float = 2.6
     k_wind: float = 0.35
+    voltage_comp_gain: float = 0.85
+    rtl_soc_threshold: float = 0.15
+    forced_land_soc_threshold: float = 0.08
+    rtl_cruise_speed_mps: float = 3.2
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -173,6 +177,13 @@ class StructuredDroneState:
     control_mode: str = "ctbr"
     lidar_fov_deg: float = 360.0
     max_lidar_range_m: float = 25.0
+    battery_voltage_v: Optional[float] = None
+    battery_nominal_voltage_v: float = 14.8
+    battery_failsafe: str = "nominal"
+    motor_derating_factor: float = 1.0
+    compute_throttle_factor: float = 1.0
+    compute_latency_ms: float = 0.0
+    home_position_m: Optional[np.ndarray] = None
 
     @classmethod
     def from_state_dict(
@@ -234,6 +245,18 @@ class StructuredDroneState:
             m = min(4, la_in.size)
             la[:m] = np.clip(np.nan_to_num(la_in[:m], nan=0.0), -1.0, 1.0)
 
+        batt_dict = state_dict.get("battery") if isinstance(state_dict.get("battery"), dict) else {}
+        therm_dict = state_dict.get("thermal") if isinstance(state_dict.get("thermal"), dict) else {}
+        batt_v_raw = batt_dict.get("terminal_voltage_v", state_dict.get("battery_voltage_v"))
+        batt_v = float(batt_v_raw) if batt_v_raw is not None else None
+        batt_nom_v = float(batt_dict.get("nominal_voltage_v", 14.8))
+        batt_fs = str(batt_dict.get("failsafe_state", state_dict.get("battery_failsafe", "nominal")) or "nominal")
+        m_derate = float(np.clip(therm_dict.get("motor_derating_factor", state_dict.get("motor_derating_factor", 1.0)), 0.0, 1.0))
+        c_throttle = float(np.clip(therm_dict.get("compute_throttle_factor", state_dict.get("compute_throttle_factor", 1.0)), 0.1, 1.0))
+        c_lat_ms = float(max(0.0, therm_dict.get("added_latency_ms", state_dict.get("compute_latency_ms", 0.0))))
+        home_raw = state_dict.get("home_position_m")
+        home_pos = np.asarray(home_raw[:3], dtype=np.float64) if isinstance(home_raw, (list, tuple, np.ndarray)) and len(home_raw) >= 3 else None
+
         return cls(
             position_m=pos,
             goal_position_m=goal,
@@ -253,6 +276,13 @@ class StructuredDroneState:
             control_mode=str(control_mode or "ctbr"),
             lidar_fov_deg=float(lidar_fov_deg),
             max_lidar_range_m=float(max_lidar_range_m),
+            battery_voltage_v=batt_v,
+            battery_nominal_voltage_v=batt_nom_v,
+            battery_failsafe=batt_fs,
+            motor_derating_factor=m_derate,
+            compute_throttle_factor=c_throttle,
+            compute_latency_ms=c_lat_ms,
+            home_position_m=home_pos,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -390,15 +420,47 @@ class CascadedDynamicController:
     def compute_reference_command(self, state: StructuredDroneState) -> StructuredControlCommand:
         """Generate expert dynamic-system velocity + feedforward acceleration command."""
         cfg = self.config
-        rel = state.rel_goal_m
+
+        # Battery failsafe: forced controlled descent on forced_land / cutoff
+        if state.battery_failsafe in ("forced_land", "cutoff") or state.battery_soc <= cfg.forced_land_soc_threshold:
+            vz_land = -0.75 if state.agl_m > 0.6 else -0.35
+            return StructuredControlCommand(
+                mode="hover",
+                vx=0.0,
+                vy=0.0,
+                vz=vz_land,
+                ax_ff=0.0,
+                ay_ff=0.0,
+                az_ff=0.0,
+                yaw_rate=0.0,
+            ).clamp(cfg)
+
+        # Battery failsafe: Return-to-Launch (RTL) on critical_rtl or low SoC threshold
+        in_rtl = state.battery_failsafe == "critical_rtl" or state.battery_soc <= cfg.rtl_soc_threshold
+        if in_rtl:
+            home = state.home_position_m if state.home_position_m is not None else np.array([0.0, 0.0, max(cfg.min_agl_m + 1.5, float(state.position_m[2]))], dtype=np.float64)
+            rel = home - state.position_m
+            max_sp = min(cfg.max_speed_mps, cfg.rtl_cruise_speed_mps)
+        else:
+            rel = state.rel_goal_m
+            max_sp = cfg.max_speed_mps
+
+        # Thermal & low-warning speed moderation (preserves margin & compensates for compute throttling latency)
+        if state.battery_failsafe == "low_warning":
+            max_sp *= 0.82
+        if state.motor_derating_factor < 0.98:
+            max_sp *= float(np.clip(state.motor_derating_factor, 0.45, 1.0))
+        if state.compute_throttle_factor < 0.90:
+            max_sp *= float(np.clip(0.55 + 0.45 * state.compute_throttle_factor, 0.55, 1.0))
+
         dist_xy = math.hypot(float(rel[0]), float(rel[1]))
         dist_3d = float(np.linalg.norm(rel))
 
         # Horizontal goal attraction with CBF obstacle-proximity speed braking
         v_xy_des = np.array([cfg.kp_pos * float(rel[0]), cfg.kp_pos * float(rel[1])], dtype=np.float64)
         v_xy_mag = float(np.linalg.norm(v_xy_des))
-        if v_xy_mag > cfg.max_speed_mps and v_xy_mag > 1e-6:
-            v_xy_des *= cfg.max_speed_mps / v_xy_mag
+        if v_xy_mag > max_sp and v_xy_mag > 1e-6:
+            v_xy_des *= max_sp / v_xy_mag
         if state.min_lidar_m < cfg.cbf_safety_dist_m:
             clr_scale = float(
                 np.clip((state.min_lidar_m - 0.8) / max(1.0, cfg.cbf_safety_dist_m - 0.8), 0.20, 1.0)
@@ -482,8 +544,12 @@ class CascadedDynamicController:
         v_des = np.array([cmd.vx, cmd.vy, cmd.vz], dtype=np.float64)
         a_ff = np.array([cmd.ax_ff, cmd.ay_ff, cmd.az_ff], dtype=np.float64)
 
-        # Safety layer: always enforce AGL floor and reactive near-obstacle pushback
-        if state.agl_m < cfg.min_agl_m:
+        # Safety layer: always enforce AGL floor (except during forced battery landing) and reactive obstacle pushback
+        is_forced_land = (
+            state.battery_failsafe in ("forced_land", "cutoff")
+            or state.battery_soc <= cfg.forced_land_soc_threshold
+        )
+        if not is_forced_land and state.agl_m < cfg.min_agl_m:
             floor_vz = max(0.35, cfg.agl_floor_gain * (cfg.min_agl_m - state.agl_m))
             v_des[2] = max(v_des[2], floor_vz)
             a_ff[2] = max(a_ff[2], 0.0)
@@ -492,22 +558,37 @@ class CascadedDynamicController:
         if state.min_lidar_m < cfg.cbf_safety_dist_m * 0.7:
             v_des = v_des + 0.65 * rep
 
+        # Latency-aware damping when onboard compute is thermally throttled
+        lat_damp = 1.0 + min(0.35, max(0.0, state.compute_latency_ms - 15.0) / 80.0)
+        eff_kp_vel = cfg.kp_vel / lat_damp
+        eff_kd_acc = cfg.kd_acc * lat_damp
+
         # Cascaded velocity + acceleration damping + wind feedforward in ENU world frame
         v_err = v_des - state.velocity_mps
         wind_ff_gain = 0.40 * float(cfg.k_wind)
         ax_w = float(
-            cfg.kp_vel * v_err[0]
+            eff_kp_vel * v_err[0]
             + a_ff[0]
-            - cfg.kd_acc * state.acceleration_mps2[0]
+            - eff_kd_acc * state.acceleration_mps2[0]
             - wind_ff_gain * float(state.wind_mps[0])
         )
         ay_w = float(
-            cfg.kp_vel * v_err[1]
+            eff_kp_vel * v_err[1]
             + a_ff[1]
-            - cfg.kd_acc * state.acceleration_mps2[1]
+            - eff_kd_acc * state.acceleration_mps2[1]
             - wind_ff_gain * float(state.wind_mps[1])
         )
-        az_w = float(cfg.kd_z * v_err[2] + a_ff[2] - cfg.kd_acc * state.acceleration_mps2[2])
+        az_w = float(cfg.kd_z * v_err[2] + a_ff[2] - eff_kd_acc * state.acceleration_mps2[2])
+
+        # Voltage-sag & motor-thermal-derating collective thrust feedforward compensation
+        v_sag_boost = 0.0
+        if state.battery_voltage_v is not None and state.battery_nominal_voltage_v > 1.0:
+            v_ratio = float(np.clip(state.battery_voltage_v / state.battery_nominal_voltage_v, 0.65, 1.0))
+        else:
+            v_ratio = 1.0
+        authority = max(0.45, v_ratio * v_ratio * float(np.clip(state.motor_derating_factor, 0.45, 1.0)))
+        if authority < 0.99 and cfg.voltage_comp_gain > 0.0 and not is_forced_land:
+            v_sag_boost = float(np.clip(cfg.voltage_comp_gain * (1.0 / authority - 1.0) * 0.45, 0.0, 0.35))
 
         ax_w = float(np.clip(ax_w, -cfg.max_accel_mps2, cfg.max_accel_mps2))
         ay_w = float(np.clip(ay_w, -cfg.max_accel_mps2, cfg.max_accel_mps2))
@@ -529,7 +610,7 @@ class CascadedDynamicController:
 
         mode = str(state.control_mode or self.control_mode).lower()
         if mode == "attitude":
-            throttle = float(np.clip(az_w / (G0 * 0.65), -1.0, 1.0))
+            throttle = float(np.clip(az_w / (G0 * 0.65) + v_sag_boost, -1.0, 1.0))
             roll_cmd = float(np.clip(des_roll / 0.55, -1.0, 1.0))
             pitch_cmd = float(np.clip(des_pitch / 0.55, -1.0, 1.0))
             yaw_cmd = float(np.clip(cmd.yaw_rate / 2.2, -1.0, 1.0))
@@ -540,7 +621,7 @@ class CascadedDynamicController:
             omega_y = float(state.angular_velocity_radps[1])
             roll_rate = cfg.kp_att * _wrap_angle(des_roll - roll) - cfg.kd_att * omega_x
             pitch_rate = cfg.kp_att * _wrap_angle(des_pitch - pitch) - cfg.kd_att * omega_y
-            throttle = float(np.clip(az_w / (G0 * 0.85), -1.0, 1.0))
+            throttle = float(np.clip(az_w / (G0 * 0.85) + v_sag_boost, -1.0, 1.0))
             roll_cmd = float(np.clip(roll_rate / 3.5, -1.0, 1.0))
             pitch_cmd = float(np.clip(pitch_rate / 3.5, -1.0, 1.0))
             yaw_cmd = float(np.clip(cmd.yaw_rate / 2.5, -1.0, 1.0))

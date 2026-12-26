@@ -10,6 +10,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
+from backend.gis.earth_thermal import resolve_earth_thermal, resolve_earth_thermal_offline
 from backend.gis.realworld.builder import (
     BuildRealWorldRequest,
     get_job,
@@ -69,6 +70,24 @@ async def geo_reverse(
         raise HTTPException(status_code=504, detail="Reverse geocoder (Nominatim) request timed out after 8s.")
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"Reverse geocoder (Nominatim) request failed: {exc}")
+
+
+@realworld_router.get("/api/geo/earth-thermal")
+async def geo_earth_thermal(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    elevation_m: float | None = Query(default=None, ge=-500.0, le=9000.0),
+    location_name: str = Query(default=""),
+    live: bool = Query(default=True),
+) -> Dict[str, Any]:
+    cond = await resolve_earth_thermal(
+        lat=lat,
+        lon=lon,
+        elevation_m=elevation_m,
+        location_name=location_name,
+        live=live,
+    )
+    return cond.model_dump()
 
 
 # --- Cached Tile Proxy ---
@@ -177,8 +196,18 @@ async def get_scene_imagery(scene_id: str) -> FileResponse:
 @realworld_router.get("/api/environments/realworld/{scene_id}")
 async def get_scene_json(scene_id: str) -> Dict[str, Any]:
     try:
-        return load_realworld_scene(scene_id)
+        scene = load_realworld_scene(scene_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    if "earth_thermal" not in scene and isinstance(scene.get("origin"), dict):
+        orig = scene["origin"]
+        scene = dict(scene)
+        scene["earth_thermal"] = resolve_earth_thermal_offline(
+            lat=float(orig.get("lat", 0.0)),
+            lon=float(orig.get("lon", 0.0)),
+            elevation_m=float(orig.get("alt_m", 0.0)),
+            location_name=str(scene.get("name", "")),
+        ).model_dump()
+    return scene

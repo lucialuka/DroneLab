@@ -7,9 +7,11 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from backend.gis.earth_thermal import resolve_earth_thermal_offline
 from backend.schemas.models import (
     BuildingSpec,
     EnvironmentSpec,
+    GeoBBox,
     IncidentSpec,
     PhysicsParams,
     TerrainData,
@@ -334,13 +336,68 @@ def _mojave_range() -> EnvironmentSpec:
     )
 
 
+_PRESET_GEO: Dict[str, Dict[str, object]] = {
+    "alpine_canyon": {"lat": 46.5935, "lon": 7.9091, "elev_m": 1520.0, "name": "Lauterbrunnen Valley, Swiss Alps", "hour": 13.0, "doy": 165},
+    "urban_corridor": {"lat": 40.7549, "lon": -73.9840, "elev_m": 25.0, "name": "Midtown Manhattan, New York", "hour": 11.0, "doy": 140},
+    "pine_forest": {"lat": 47.8021, "lon": -123.6044, "elev_m": 420.0, "name": "Olympic National Forest, WA", "hour": 10.0, "doy": 285},
+    "industrial_warehouse": {"lat": 51.9054, "lon": 4.4666, "elev_m": 5.0, "name": "Rotterdam Logistics Bay, NL", "hour": 22.0, "doy": 110},
+    "coastal_harbor": {"lat": 37.8080, "lon": -122.4177, "elev_m": 2.0, "name": "San Francisco Bay Harbor, CA", "hour": 15.0, "doy": 240},
+    "mojave_test_range": {"lat": 35.0594, "lon": -117.8837, "elev_m": 710.0, "name": "Mojave Desert Test Range, CA", "hour": 14.0, "doy": 200},
+}
+
+
+def _attach_preset_earth_thermal(env: EnvironmentSpec) -> EnvironmentSpec:
+    geo = _PRESET_GEO.get(env.id)
+    if not geo:
+        return env
+    lat = float(geo["lat"])  # type: ignore[arg-type]
+    lon = float(geo["lon"])  # type: ignore[arg-type]
+    elev = float(geo["elev_m"])  # type: ignore[arg-type]
+    loc_name = str(geo["name"])
+    cond = resolve_earth_thermal_offline(
+        lat=lat,
+        lon=lon,
+        elevation_m=elev,
+        location_name=loc_name,
+        local_solar_hour=float(geo["hour"]),  # type: ignore[arg-type]
+        day_of_year=int(geo["doy"]),  # type: ignore[arg-type]
+    )
+    # Harmonize Earth thermal snapshot with the preset's tuned physics params
+    cond = cond.model_copy(
+        update={
+            "ambient_temp_c": round(float(env.physics.temperature_c), 2),
+            "pressure_hpa": round(float(env.physics.pressure_hpa), 2),
+            "humidity_pct": round(float(env.physics.humidity_pct), 1),
+            "air_density_kgm3": round(float(env.physics.air_density_kgm3), 4),
+            "wind_mps": list(env.physics.wind_mps),
+            "solar_irradiance_wm2": 0.0 if env.weather == "night" else cond.solar_irradiance_wm2,
+        }
+    )
+    meta = dict(env.source_metadata or {})
+    meta["earth_thermal"] = cond.model_dump()
+    bbox = env.geo_bbox or GeoBBox(
+        south=round(lat - 0.002, 5),
+        west=round(lon - 0.002, 5),
+        north=round(lat + 0.002, 5),
+        east=round(lon + 0.002, 5),
+        center_lat=lat,
+        center_lon=lon,
+        zoom=15,
+        location_name=loc_name,
+    )
+    return env.model_copy(update={"geo_bbox": bbox, "source_metadata": meta})
+
+
 _PRESETS: List[EnvironmentSpec] = [
-    _alpine_canyon(),
-    _urban_skyscrapers(),
-    _pine_forest(),
-    _industrial_warehouse(),
-    _coastal_harbor(),
-    _mojave_range(),
+    _attach_preset_earth_thermal(p)
+    for p in (
+        _alpine_canyon(),
+        _urban_skyscrapers(),
+        _pine_forest(),
+        _industrial_warehouse(),
+        _coastal_harbor(),
+        _mojave_range(),
+    )
 ]
 _PRESET_MAP: Dict[str, EnvironmentSpec] = {p.id: p for p in _PRESETS}
 

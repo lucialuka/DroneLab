@@ -38,8 +38,16 @@ from backend.physics.control_mixer import (
 from backend.gis.realworld.builder import load_realworld_sampler_and_collision
 from backend.gis.realworld.collision import RealWorldCollisionWorld
 from backend.gis.realworld.terrain import TerrainSampler
+from backend.physics.battery import BatteryManagementSystem
 from backend.physics.incidents import IncidentManager
 from backend.physics.sensors import SensorSuite
+from backend.physics.thermal import ThermalModel
+from backend.schemas.battery_thermal import (
+    BatteryConfig,
+    EarthThermalConditions,
+    OnboardComputeThermalInput,
+    ThermalConfig,
+)
 from backend.schemas.models import EnvironmentSpec, RobotSpec, SimFrame, SimStateSnapshot
 
 logger = logging.getLogger("dronelab.physics.engine")
@@ -162,10 +170,21 @@ class PhysicsEngine:
         self.last_action_delay_ms: float = 0.0
         self.last_obs_delay_ms: float = 0.0
 
-        # Power / battery
-        self.battery_soc: float = 1.0
-        self.battery_voltage_v: float = robot.battery.max_voltage_v
-        self.power_w: float = robot.battery.avionics_power_w + robot.battery.compute_power_w
+        # Power / Battery Management System & Multi-Node Thermal Model
+        self.bms: BatteryManagementSystem = BatteryManagementSystem.from_robot(
+            robot, ambient_temp_c=float(env.physics.temperature_c)
+        )
+        self.thermal: ThermalModel = ThermalModel.from_robot_and_env(robot, env)
+        self._earth_thermal: Optional[EarthThermalConditions] = None
+        self._include_thermo_obs: bool = False
+        self._last_battery_failsafe: str = "nominal"
+        self._last_thermal_state: str = "nominal"
+        n_act_init = max(1, len(robot.actuators))
+        self._motor_copper_losses: np.ndarray = np.zeros(n_act_init, dtype=np.float64)
+        self._motor_core_losses: np.ndarray = np.zeros(n_act_init, dtype=np.float64)
+        self._motor_propwash_mps: np.ndarray = np.zeros(n_act_init, dtype=np.float64)
+        self._last_propulsion_power_w: float = 0.0
+        self.power_w: float = float(self.bms.power_w)
 
         # Wind turbulence (Dryden 1st-order colored noise state)
         self._turb_state = np.zeros(3, dtype=np.float64)
@@ -208,8 +227,30 @@ class PhysicsEngine:
         return float(max(2.0, self.robot.sensors.lidar_max_range_m))
 
     @property
+    def battery_soc(self) -> float:
+        return float(self.bms.soc)
+
+    @battery_soc.setter
+    def battery_soc(self, value: float) -> None:
+        self.bms.soc = float(np.clip(value, 0.0, 1.0))
+        self.bms.ocv_v = self.bms.compute_ocv_v(self.bms.soc)
+        self.bms._evaluate_failsafe()
+        self.bms._last_telemetry = self.bms._build_telemetry()
+
+    @property
+    def battery_voltage_v(self) -> float:
+        return float(self.bms.terminal_voltage_v)
+
+    @battery_voltage_v.setter
+    def battery_voltage_v(self, value: float) -> None:
+        self.bms.terminal_voltage_v = float(max(0.5, value))
+        self.bms._evaluate_failsafe()
+        self.bms._last_telemetry = self.bms._build_telemetry()
+
+    @property
     def total_mass(self) -> float:
-        return max(0.05, float(self.robot.mass_kg) + float(self.robot.payload_kg))
+        delta = self.bms.mass_delta_kg if hasattr(self, "bms") else 0.0
+        return max(0.05, float(self.robot.mass_kg) + float(self.robot.payload_kg) + float(delta))
 
     @property
     def body_radius(self) -> float:
@@ -227,7 +268,9 @@ class PhysicsEngine:
     @property
     def obs_dim(self) -> int:
         # 3 (rel goal) + 3 (vel) + 3 (rot rpy) + 3 (omega) + 3 (wind) + 1 (batt) + 1 (alt_agl) + 1 (in_water) + lidar_rays
-        return 18 + self._lidar_ray_count()
+        # (+ 8 normalized battery/thermal features when include_thermo_obs is enabled)
+        extra = 8 if getattr(self, "_include_thermo_obs", False) else 0
+        return 18 + self._lidar_ray_count() + extra
 
     def _rebuild_robot_cache(self) -> None:
         if self.robot.derived_metrics is None:
@@ -248,6 +291,13 @@ class PhysicsEngine:
         self.prev_action = np.zeros(self.action_dim, dtype=np.float64)
         self.prev_prev_action = np.zeros(self.action_dim, dtype=np.float64)
         self.incidents.num_motors = n_act
+        self.bms = BatteryManagementSystem.from_robot(
+            self.robot, ambient_temp_c=float(self.env.physics.temperature_c)
+        )
+        self.thermal = ThermalModel.from_robot_and_env(self.robot, self.env)
+        self._motor_copper_losses = np.zeros(n_act, dtype=np.float64)
+        self._motor_core_losses = np.zeros(n_act, dtype=np.float64)
+        self._motor_propwash_mps = np.zeros(n_act, dtype=np.float64)
         self._build_lidar_directions()
         self._latest_obs = np.zeros(self.obs_dim, dtype=np.float32)
         self._delayed_obs = np.zeros(self.obs_dim, dtype=np.float32)
@@ -288,6 +338,18 @@ class PhysicsEngine:
             if abs(p.air_density_kgm3 - RHO_STD) > 0.02
             else compute_air_density(p.temperature_c, p.pressure_hpa, p.humidity_pct)
         )
+        self._earth_thermal = None
+        meta = self.env.source_metadata if isinstance(self.env.source_metadata, dict) else {}
+        if isinstance(meta.get("earth_thermal"), dict):
+            try:
+                self._earth_thermal = EarthThermalConditions(**meta["earth_thermal"])
+                self.thermal.apply_earth_thermal(self._earth_thermal)
+            except Exception:
+                self._earth_thermal = None
+        else:
+            self.thermal.config.ambient_temp_c = float(p.temperature_c)
+            if self.env.weather == "night":
+                self.thermal.config.solar_irradiance_wm2 = 0.0
         self.incidents.set_incidents(
             self.env.incidents, num_motors=max(1, len(self.robot.actuators))
         )
@@ -333,6 +395,70 @@ class PhysicsEngine:
         self.env = env
         self._rebuild_env_cache()
         self.reset()
+
+    def set_battery_config(self, cfg: BatteryConfig) -> None:
+        self.bms.set_config(cfg, ambient_temp_c=float(self.thermal.config.ambient_temp_c))
+        self._I = _ensure_pd_inertia(
+            self.robot.inertia_matrix,
+            self.total_mass,
+            self.robot.dimensions_m,
+        )
+        self._I_inv = np.linalg.inv(self._I)
+
+    def set_thermal_config(self, cfg: ThermalConfig) -> None:
+        self.thermal.set_config(cfg)
+
+    def set_compute_thermal_input(self, compute_input: OnboardComputeThermalInput) -> None:
+        self.thermal.set_compute_input(compute_input)
+
+    def set_earth_thermal(self, cond: EarthThermalConditions) -> None:
+        self._earth_thermal = cond
+        self.thermal.apply_earth_thermal(cond)
+        self._effective_rho = float(cond.air_density_kgm3)
+        self.env.physics.temperature_c = float(cond.ambient_temp_c)
+        self.env.physics.pressure_hpa = float(cond.pressure_hpa)
+        self.env.physics.humidity_pct = float(cond.humidity_pct)
+        self.env.physics.air_density_kgm3 = float(cond.air_density_kgm3)
+        self.env.physics.wind_mps = list(cond.wind_mps)
+
+    def set_include_thermo_obs(self, enabled: bool) -> None:
+        self._include_thermo_obs = bool(enabled)
+        self._latest_obs = np.zeros(self.obs_dim, dtype=np.float32)
+        self._delayed_obs = np.zeros(self.obs_dim, dtype=np.float32)
+        self._obs_queue.clear()
+
+    def get_battery_telemetry(self) -> Dict[str, Any]:
+        return self.bms.to_dict()
+
+    def get_thermal_telemetry(self) -> Dict[str, Any]:
+        return self.thermal.to_dict()
+
+    def get_earth_thermal(self) -> Optional[Dict[str, Any]]:
+        return self._earth_thermal.model_dump() if self._earth_thermal is not None else None
+
+    def get_battery_thermal_obs(self) -> np.ndarray:
+        """Return 8 normalized battery + multi-node thermal features for RL/control."""
+        bt = self.bms.get_telemetry()
+        tt = self.thermal.get_telemetry()
+        fs_map = {"nominal": 0.0, "low_warning": 0.25, "critical_rtl": 0.5, "forced_land": 0.75, "cutoff": 1.0}
+        v_norm = float(np.clip(bt.terminal_voltage_v / max(1.0, bt.nominal_voltage_v), 0.0, 1.5))
+        c_norm = float(np.clip(bt.c_rate / max(1.0, self.bms.config.c_rating), 0.0, 2.0))
+        tb_norm = float(np.clip((tt.battery_temp_c - 20.0) / 60.0, -1.5, 2.0))
+        tm_norm = float(np.clip((tt.motor_temp_c - 20.0) / 140.0, -1.0, 2.0))
+        tc_norm = float(np.clip((tt.compute_junction_temp_c - 20.0) / 90.0, -1.0, 2.0))
+        return np.array(
+            [
+                v_norm,
+                c_norm,
+                tb_norm,
+                tm_norm,
+                tc_norm,
+                float(tt.compute_throttle_factor),
+                float(tt.motor_derating_factor),
+                float(fs_map.get(bt.failsafe_state, 0.0)),
+            ],
+            dtype=np.float32,
+        )
 
     def terrain_height(self, x: float, y: float) -> float:
         """Bilinear heightfield interpolation H(x, y), or TerrainSampler for real-world scenes."""
@@ -451,9 +577,20 @@ class PhysicsEngine:
         self._last_acc_world = np.zeros(3, dtype=np.float64)
         self.contact_count = 0
         self.contact_impulse_n_s = 0.0
-        self.battery_soc = 1.0
-        self.battery_voltage_v = float(self.robot.battery.max_voltage_v)
-        self.power_w = float(self.robot.battery.avionics_power_w + self.robot.battery.compute_power_w)
+        amb_temp = float(self.thermal.config.ambient_temp_c)
+        self.bms.reset(ambient_temp_c=amb_temp)
+        self.thermal.reset(
+            ambient_temp_c=amb_temp,
+            num_motors=n_act,
+            battery_init_temp_c=self.bms.temp_c,
+        )
+        self._motor_copper_losses = np.zeros(n_act, dtype=np.float64)
+        self._motor_core_losses = np.zeros(n_act, dtype=np.float64)
+        self._motor_propwash_mps = np.zeros(n_act, dtype=np.float64)
+        self._last_propulsion_power_w = 0.0
+        self._last_battery_failsafe = self.bms.failsafe_state
+        self._last_thermal_state = self.thermal.get_telemetry().thermal_state
+        self.power_w = float(self.bms.power_w)
         self._turb_state[:] = 0.0
         self.current_wind = np.array(self.env.physics.wind_mps[:3], dtype=np.float64)
 
@@ -497,9 +634,14 @@ class PhysicsEngine:
         return self.get_obs()
 
     def _effective_action_delay_ms(self) -> float:
-        if self._action_delay_ms_override is not None:
-            return max(0.0, float(self._action_delay_ms_override))
-        return max(0.0, float(getattr(self.env.physics, "action_delay_ms", 0.0)))
+        base_ms = (
+            max(0.0, float(self._action_delay_ms_override))
+            if self._action_delay_ms_override is not None
+            else max(0.0, float(getattr(self.env.physics, "action_delay_ms", 0.0)))
+        )
+        # Inject extra control-loop latency when onboard compute (NPU/GPU) is thermally throttling
+        thermal_added_ms = float(getattr(self.thermal, "added_latency_ms", 0.0))
+        return base_ms + max(0.0, thermal_added_ms)
 
     def _effective_obs_delay_ms(self) -> float:
         if self._obs_delay_ms_override is not None:
@@ -563,7 +705,16 @@ class PhysicsEngine:
         # Gravity
         F_world = np.array([0.0, 0.0, -mass * p.gravity_mps2], dtype=np.float64)
         tau_body = np.zeros(3, dtype=np.float64)
-        elec_power_w = float(self.robot.battery.avionics_power_w + self.robot.battery.compute_power_w)
+        prop_power_w = 0.0
+        n_act = max(1, len(self.robot.actuators))
+        if self._motor_copper_losses.size != n_act:
+            self._motor_copper_losses = np.zeros(n_act, dtype=np.float64)
+            self._motor_core_losses = np.zeros(n_act, dtype=np.float64)
+            self._motor_propwash_mps = np.zeros(n_act, dtype=np.float64)
+        else:
+            self._motor_copper_losses[:] = 0.0
+            self._motor_core_losses[:] = 0.0
+            self._motor_propwash_mps[:] = 0.0
 
         th = self.terrain_height(float(pos[0]), float(pos[1]))
         agl = max(0.05, float(pos[2]) - th)
@@ -572,7 +723,7 @@ class PhysicsEngine:
 
         # Actuator forces / torques
         for i, act in enumerate(self.robot.actuators):
-            if i in self.failed_motors:
+            if i in self.failed_motors or i in self.thermal.burned_out_motors:
                 continue
             w_m = float(motor_omegas[i]) if i < len(motor_omegas) else 0.0
             axis = np.array(act.axis[:3], dtype=np.float64)
@@ -654,12 +805,21 @@ class PhysicsEngine:
                                 tau_body += tau_gyro
                 tau_body += np.cross(r_arm, f_b) + float(act.spin_direction) * drag_q * axis
 
-                # Electrical motor power: mechanical + copper loss
+                # Electrical motor power: mechanical + temperature-dependent copper loss + core loss
                 mech_p = abs(drag_q * w_m)
                 rpm = abs(w_m) * (60.0 / (2.0 * math.pi))
                 bemf = rpm / max(50.0, float(act.kv_rpm_per_v))
                 cur = min(float(act.max_current_a), abs(thrust) * 0.45 + float(act.no_load_current_a))
-                elec_power_w += mech_p * 1.15 + cur * cur * float(act.winding_resistance_ohm) + 0.08 * bemf * cur
+                r_w_eff = float(act.winding_resistance_ohm) * self.thermal.winding_resistance_factor(i)
+                cu_loss = cur * cur * r_w_eff
+                core_loss = 0.15 * mech_p + 0.08 * bemf * cur
+                prop_power_w += mech_p + cu_loss + core_loss
+                if i < self._motor_copper_losses.size:
+                    self._motor_copper_losses[i] = cu_loss
+                    self._motor_core_losses[i] = core_loss
+                    if act.type == "rotor":
+                        disk_a = max(1e-3, math.pi * (0.5 * max(0.04, float(act.prop_diameter_m))) ** 2)
+                        self._motor_propwash_mps[i] = math.sqrt(max(0.0, abs(thrust)) / max(1e-3, 2.0 * rho * disk_a))
 
             elif act.type == "wheel" and self.grounded:
                 f_max = max(10.0, float(act.max_current_a) * 1.8)
@@ -667,7 +827,11 @@ class PhysicsEngine:
                 f_b = cmd_norm * f_max * axis
                 F_world += R @ f_b
                 tau_body += np.cross(r_arm, f_b) * 0.35
-                elec_power_w += abs(cmd_norm) * float(act.max_current_a) * 2.5
+                w_pwr = abs(cmd_norm) * float(act.max_current_a) * 2.5
+                prop_power_w += w_pwr
+                if i < self._motor_copper_losses.size:
+                    self._motor_copper_losses[i] = 0.25 * w_pwr
+                    self._motor_core_losses[i] = 0.10 * w_pwr
 
             elif act.type == "steering" and self.grounded:
                 cmd_norm = float(self.actuator_outputs[i]) if i < len(self.actuator_outputs) else 0.0
@@ -694,7 +858,10 @@ class PhysicsEngine:
                     f_b = cmd_norm * min(60.0, mass * 1.4) * droop * slope_factor * axis
                     F_world += R @ f_b
                     tau_body += np.cross(r_arm, f_b) * 0.15
-                elec_power_w += abs(cmd_norm) * 8.0
+                j_pwr = abs(cmd_norm) * 8.0
+                prop_power_w += j_pwr
+                if i < self._motor_copper_losses.size:
+                    self._motor_copper_losses[i] = 0.30 * j_pwr
 
         # Aerodynamic drag (anisotropic in body frame)
         v_air_world = vel - wind_world
@@ -826,10 +993,12 @@ class PhysicsEngine:
                 r_des = (v_fwd_r * math.tan(delta)) / L_wb
                 tau_body[2] += float(self._I[2, 2]) * 8.0 * (r_des - float(omega[2]))
 
-        # Battery voltage sag & SoC clamp
-        if self.battery_soc <= 0.01 and self.robot.category not in ("ugv_rover", "auv_underwater"):
-            elec_power_w = float(self.robot.battery.avionics_power_w)
+        # Battery voltage sag & cutoff clamp
+        if (self.battery_soc <= 0.01 or self.bms.failsafe_state == "cutoff") and self.robot.category not in ("ugv_rover", "auv_underwater"):
+            prop_power_w = 0.0
 
+        self._last_propulsion_power_w = prop_power_w
+        elec_power_w = prop_power_w + float(self.bms.config.avionics_power_w) + float(self.thermal.compute_power_w)
         return F_world, tau_body, elec_power_w
 
     def mass_scale(self) -> float:
@@ -843,20 +1012,26 @@ class PhysicsEngine:
 
         # Update BLDC motors first-order lag tau_m * dw/dt = w_cmd - w
         # Peak-RPM voltage sag ceiling (strictly <= 1.0 so SoC=1.0 hover calibration is unchanged)
+        # coupled with per-motor thermal winding derating & battery hot current limit
         sag_ratio = float(
             np.clip(
-                self.battery_voltage_v / max(1.0, float(self.robot.battery.nominal_voltage_v)),
+                self.battery_voltage_v / max(1.0, float(self.bms.nominal_voltage_v)),
                 0.65,
                 1.0,
             )
         )
+        batt_cutoff = self.battery_soc <= 0.005 or self.bms.failsafe_state == "cutoff"
+        batt_hot_lim = self.bms.hot_current_limit_factor(self.thermal.battery_temp_c)
         for i, act in enumerate(self.robot.actuators):
-            if i in self.failed_motors or self.battery_soc <= 0.005:
+            if i in self.failed_motors or i in self.thermal.burned_out_motors or batt_cutoff:
                 target_w = 0.0
             else:
                 omega_max = act.max_rpm * (2.0 * math.pi / 60.0)
                 raw_w = float(motor_cmds[i]) * omega_max
-                cap_w = omega_max * sag_ratio
+                m_derate = float(self.thermal.motor_derating_factors[i]) if i < self.thermal.motor_derating_factors.size else 1.0
+                # Thrust ~ omega^2, so torque/thrust derating scales peak omega by sqrt(derate)
+                thermal_omega_cap = math.sqrt(max(0.0, min(1.0, m_derate * batt_hot_lim)))
+                cap_w = omega_max * sag_ratio * thermal_omega_cap
                 target_w = math.copysign(min(abs(raw_w), cap_w), raw_w)
             tau_up = max(MIN_MOTOR_TAU_S, float(act.motor_time_constant_s))
             if bool(getattr(self.env.physics, "asymmetric_motor_lag", True)) and abs(target_w) < abs(self.motor_omegas[i]):
@@ -1500,6 +1675,8 @@ class PhysicsEngine:
             motor_rpms=motor_rpms,
             noise_scale=self._sensor_noise_scale,
             latency_ms=self._effective_obs_delay_ms(),
+            temp_c=float(self.thermal.config.ambient_temp_c),
+            compute_latency_ms=float(self.thermal.added_latency_ms),
         )
 
     def get_sensor_dict(self) -> Dict[str, Any]:
@@ -1610,15 +1787,18 @@ class PhysicsEngine:
 
         pos_before = self.pos.copy()
         prev_vel_step = self.vel.copy()
-        total_power = 0.0
+        total_prop_power = 0.0
         for _ in range(substeps):
             cmds = self.mixer.mix(applied_act, self.quat, self.omega, sub_dt)
             for idx in self.failed_motors:
                 if 0 <= idx < len(cmds):
                     cmds[idx] = 0.0
+            for idx in self.thermal.burned_out_motors:
+                if 0 <= idx < len(cmds):
+                    cmds[idx] = 0.0
             self.actuator_outputs = cmds
-            pwr = self._rk4_substep(sub_dt, self.current_wind, cmds)
-            total_power += pwr
+            self._rk4_substep(sub_dt, self.current_wind, cmds)
+            total_prop_power += self._last_propulsion_power_w
             self._resolve_contacts(sub_dt)
 
         # Phase 2: physical hazards using continuous swept relative motion [pos_before, self.pos]
@@ -1647,16 +1827,58 @@ class PhysicsEngine:
 
         self._last_acc_world = (self.vel - prev_vel_step) / max(1e-6, step_dt)
         self.t += step_dt
-        self.power_w = total_power / float(substeps)
+        avg_prop_power_w = total_prop_power / float(substeps)
 
-        # Drain battery SoC & compute voltage sag
-        batt = self.robot.battery
-        cap_wh = max(0.5, batt.nominal_voltage_v * (batt.capacity_mah / 1000.0))
-        d_soc = (self.power_w * (step_dt / 3600.0)) / cap_wh
-        self.battery_soc = float(max(0.0, self.battery_soc - d_soc))
-        ocv = batt.cutoff_voltage_v + (batt.max_voltage_v - batt.cutoff_voltage_v) * self.battery_soc
-        current_a = self.power_w / max(1.0, batt.nominal_voltage_v)
-        self.battery_voltage_v = float(max(batt.cutoff_voltage_v * 0.85, ocv - current_a * batt.internal_resistance_ohm))
+        # Advance high-fidelity BMS & 3-node lumped RC Thermal Model
+        b_tel = self.bms.step(
+            dt=step_dt,
+            propulsion_power_w=avg_prop_power_w,
+            compute_power_w=self.thermal.compute_power_w,
+            battery_temp_c=self.thermal.battery_temp_c,
+        )
+        self.power_w = float(b_tel.power_w)
+
+        airspeed_mps = float(np.linalg.norm(self.vel - self.current_wind))
+        t_tel = self.thermal.step(
+            dt=step_dt,
+            motor_copper_losses_w=self._motor_copper_losses,
+            motor_core_losses_w=self._motor_core_losses,
+            esc_loss_w=b_tel.esc_loss_w,
+            motor_propwash_mps=self._motor_propwash_mps,
+            battery_current_a=b_tel.current_a,
+            battery_r_int_ohm=b_tel.internal_resistance_ohm,
+            battery_chemistry=b_tel.chemistry,
+            airspeed_mps=airspeed_mps,
+            air_density_kgm3=self._effective_rho,
+            ambient_temp_c=float(self.env.physics.temperature_c),
+        )
+        # Emit battery / thermal state-transition events cleanly
+        if b_tel.failsafe_state != self._last_battery_failsafe:
+            self._last_battery_failsafe = b_tel.failsafe_state
+            if b_tel.failsafe_state != "nominal":
+                self._last_events.append(
+                    {
+                        "kind": f"battery_{b_tel.failsafe_state}",
+                        "failsafe_state": b_tel.failsafe_state,
+                        "reason": b_tel.failsafe_reason,
+                        "soc_pct": b_tel.soc_pct,
+                        "voltage_v": b_tel.terminal_voltage_v,
+                    }
+                )
+        if t_tel.thermal_state != self._last_thermal_state:
+            self._last_thermal_state = t_tel.thermal_state
+            if t_tel.thermal_state in ("throttling", "derating", "critical_shutdown"):
+                self._last_events.append(
+                    {
+                        "kind": f"thermal_{t_tel.thermal_state}",
+                        "thermal_state": t_tel.thermal_state,
+                        "motor_temp_c": t_tel.motor_temp_c,
+                        "battery_temp_c": t_tel.battery_temp_c,
+                        "compute_junction_temp_c": t_tel.compute_junction_temp_c,
+                        "compute_throttle_factor": t_tel.compute_throttle_factor,
+                        "warnings": list(t_tel.thermal_warnings),
+                    }
+                )
 
         # Advance mission sequentially and complete cleanly without wrapping to origin
         if not self.crashed and not self.task_completed and self._mission_targets:
@@ -1762,17 +1984,18 @@ class PhysicsEngine:
             lidar_norm = self.lidar_ranges / max(1.0, self._lidar_max_range())
 
         wind_obs = np.zeros(3, dtype=np.float64) if self._hide_wind_in_obs else (self.current_wind / 15.0)
-        obs = np.concatenate(
-            [
-                np.clip(rel_goal, -4.0, 4.0),
-                np.clip(vel_obs / 15.0, -4.0, 4.0),
-                np.array([roll_obs / math.pi, pitch_obs / math.pi, yaw_obs / math.pi]),
-                np.clip(omega_obs / 6.0, -4.0, 4.0),
-                np.clip(wind_obs, -4.0, 4.0),
-                np.array([self.battery_soc, float(np.clip(agl, -1.0, 4.0)), 1.0 if self.in_water else 0.0]),
-                np.clip(lidar_norm, 0.0, 1.0),
-            ]
-        ).astype(np.float32)
+        parts = [
+            np.clip(rel_goal, -4.0, 4.0),
+            np.clip(vel_obs / 15.0, -4.0, 4.0),
+            np.array([roll_obs / math.pi, pitch_obs / math.pi, yaw_obs / math.pi]),
+            np.clip(omega_obs / 6.0, -4.0, 4.0),
+            np.clip(wind_obs, -4.0, 4.0),
+            np.array([self.battery_soc, float(np.clip(agl, -1.0, 4.0)), 1.0 if self.in_water else 0.0]),
+            np.clip(lidar_norm, 0.0, 1.0),
+        ]
+        if getattr(self, "_include_thermo_obs", False):
+            parts.append(self.get_battery_thermal_obs().astype(np.float64))
+        obs = np.concatenate(parts).astype(np.float32)
         return np.nan_to_num(obs, nan=0.0, posinf=1.0, neginf=-1.0)
 
     def get_obs(self) -> np.ndarray:
@@ -1799,6 +2022,14 @@ class PhysicsEngine:
             "battery_voltage_v": round(self.battery_voltage_v, 3),
             "battery_soc": round(self.battery_soc, 4),
             "power_w": round(self.power_w, 2),
+            "battery": self.bms.to_dict(),
+            "thermal": self.thermal.to_dict(),
+            "earth_thermal": self.get_earth_thermal(),
+            "battery_failsafe": self.bms.failsafe_state,
+            "compute_throttle_factor": round(float(self.thermal.compute_throttle_factor), 4),
+            "compute_latency_ms": round(float(self.thermal.added_latency_ms), 3),
+            "motor_derating_factor": round(float(self.thermal.get_telemetry().motor_derating_factor), 4),
+            "battery_thermal_obs": [round(float(x), 4) for x in self.get_battery_thermal_obs().tolist()],
             "wind_mps": [round(float(x), 3) for x in self.current_wind],
             "lidar_ranges": [round(float(x), 3) for x in self.lidar_ranges],
             "min_lidar_m": round(float(np.min(self.lidar_ranges)) if len(self.lidar_ranges) else 25.0, 3),
@@ -1864,4 +2095,14 @@ class PhysicsEngine:
             trajectory=self.trajectory[-120:],
             fps=round(float(fps), 1),
         )
-        return frame.model_dump()
+        frame_dict = frame.model_dump()
+        frame_dict["battery"] = sd["battery"]
+        frame_dict["thermal"] = sd["thermal"]
+        frame_dict["earth_thermal"] = sd["earth_thermal"]
+        frame_dict["state"]["battery"] = sd["battery"]
+        frame_dict["state"]["thermal"] = sd["thermal"]
+        frame_dict["state"]["battery_failsafe"] = sd["battery_failsafe"]
+        frame_dict["state"]["compute_throttle_factor"] = sd["compute_throttle_factor"]
+        frame_dict["state"]["compute_latency_ms"] = sd["compute_latency_ms"]
+        frame_dict["state"]["motor_derating_factor"] = sd["motor_derating_factor"]
+        return frame_dict
