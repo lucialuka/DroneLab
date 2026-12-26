@@ -1,5 +1,6 @@
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
+import { DeviceStageCustomizer } from './DeviceStageCustomizer'
 import { HudOverlay } from './HudOverlay'
 import { SceneEngine } from './SceneEngine'
 
@@ -41,6 +42,8 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<SceneEngine | null>(null)
   const [initError, setInitError] = useState<string | null>(null)
+  const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null)
+  const [forceParametric, setForceParametric] = useState(false)
 
   const activeStage = useDroneLabStore((s) => s.activeStage)
   const robot = useDroneLabStore((s) => s.robot)
@@ -96,6 +99,9 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
             .getState()
             .addWaypoint(enu)
             .catch(() => {})
+        },
+        onSelectComponent: (componentId) => {
+          setSelectedComponentId(componentId)
         },
         onGoogleAttribution: (attributions) => {
           useDroneLabStore.getState().setGoogleAttributions(attributions)
@@ -194,6 +200,26 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
     engineRef.current?.setPlannedRoadRoute(plannedRoadRoute)
   }, [plannedRoadRoute])
 
+  // Clear selection whenever switching active robot or leaving the Device stage
+  useEffect(() => {
+    setSelectedComponentId(null)
+    setForceParametric(false)
+  }, [robot.id])
+
+  useEffect(() => {
+    if (activeStage !== 'device') {
+      setSelectedComponentId(null)
+    }
+  }, [activeStage])
+
+  useEffect(() => {
+    engineRef.current?.setSelectedComponent(selectedComponentId)
+  }, [selectedComponentId])
+
+  useEffect(() => {
+    engineRef.current?.setForceParametric(forceParametric)
+  }, [forceParametric])
+
   const handleResetCamera = useCallback(() => {
     engineRef.current?.resetCamera()
   }, [])
@@ -208,6 +234,14 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
         </div>
       )}
       <HudOverlay onResetCamera={handleResetCamera} />
+      {activeStage === 'device' && (
+        <DeviceStageCustomizer
+          selectedComponentId={selectedComponentId}
+          onSelectComponent={setSelectedComponentId}
+          forceParametric={forceParametric}
+          onToggleForceParametric={setForceParametric}
+        />
+      )}
     </div>
   )
 }

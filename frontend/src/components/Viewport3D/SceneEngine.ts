@@ -49,6 +49,7 @@ export interface SceneEngineOptions {
   plannedRoadRoute?: [number, number, number][]
   isManualDroneLocked?: () => boolean
   onNavClickWaypoint?: (enu: [number, number, number]) => void
+  onSelectComponent?: (componentId: string | null) => void
   onGoogleAttribution?: (attributions: string[]) => void
 }
 
@@ -118,8 +119,12 @@ export class SceneEngine {
   private rwShowLabels = false
   private navToolActive = false
   private navWaypointAglM = 25
+  private selectedComponentId: string | null = null
+  private forceParametric = false
+  private robotBaseDims: [number, number, number] | null = null
   private isManualDroneLocked: () => boolean
   private onNavClickWaypoint?: (enu: [number, number, number]) => void
+  private onSelectComponent?: (componentId: string | null) => void
   private onGoogleAttribution?: (attributions: string[]) => void
 
   // Free-Fly camera state
@@ -172,6 +177,7 @@ export class SceneEngine {
     this.navWaypointAglM = opts.navWaypointAglM ?? 25
     this.isManualDroneLocked = opts.isManualDroneLocked ?? (() => false)
     this.onNavClickWaypoint = opts.onNavClickWaypoint
+    this.onSelectComponent = opts.onSelectComponent
     this.onGoogleAttribution = opts.onGoogleAttribution
 
     this.renderer = new THREE.WebGLRenderer({
@@ -383,7 +389,7 @@ export class SceneEngine {
 
   private handlePointerUp = (e: PointerEvent) => {
     this.freeflyLooking = false
-    if (!this.navToolActive || this.stage === 'device' || e.button !== 0) return
+    if (e.button !== 0) return
     if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 5) return
 
     const rect = this.canvas.getBoundingClientRect()
@@ -399,6 +405,45 @@ export class SceneEngine {
     this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
     this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
     this.raycaster.setFromCamera(this.pointerNdc, this.camera)
+
+    // Device stage click-to-select 3D component raycasting
+    if (this.stage === 'device') {
+      if (!this.robotRig) {
+        this.onSelectComponent?.(null)
+        return
+      }
+      const hits = this.raycaster.intersectObject(this.robotRig.modelRoot, true)
+      let foundId: string | null = null
+      for (const hit of hits) {
+        const obj = hit.object
+        if (!obj.visible || obj.userData.skipHighlight) continue
+        if (obj.parent instanceof THREE.ArrowHelper) continue
+        // Ensure every ancestor up to modelRoot is visible
+        let hidden = false
+        let visCur: THREE.Object3D | null = obj
+        while (visCur && visCur !== this.robotRig.modelRoot) {
+          if (!visCur.visible) {
+            hidden = true
+            break
+          }
+          visCur = visCur.parent
+        }
+        if (hidden) continue
+        let cur: THREE.Object3D | null = obj
+        while (cur && cur !== this.robotRig.modelRoot) {
+          if (typeof cur.userData.componentId === 'string' && cur.userData.componentId.length > 0) {
+            foundId = cur.userData.componentId
+            break
+          }
+          cur = cur.parent
+        }
+        if (foundId) break
+      }
+      this.onSelectComponent?.(foundId)
+      return
+    }
+
+    if (!this.navToolActive) return
 
     let targets: THREE.Object3D[] = []
     if (this.realWorldRenderer) {
@@ -435,15 +480,30 @@ export class SceneEngine {
   }
 
   private rebuildRobot(spec: RobotSpec, resetCam = true): void {
+    const prevRotY = !resetCam && this.robotRig ? this.robotRig.root.rotation.y : 0
+    if (resetCam || !this.robotBaseDims) {
+      this.robotBaseDims = [
+        spec.dimensions_m?.[0] ?? 0.5,
+        spec.dimensions_m?.[1] ?? 0.5,
+        spec.dimensions_m?.[2] ?? 0.2,
+      ]
+    }
     if (this.robotRig) {
       this.scene.remove(this.robotRig.root)
       this.robotRig.dispose()
     }
     this.robotSpec = spec
-    this.robotRig = buildRobotRig(spec, this.debugGizmos)
+    this.robotRig = buildRobotRig(spec, this.debugGizmos, {
+      selectedComponentId: this.selectedComponentId,
+      forceParametric: this.forceParametric,
+      baseDims: this.robotBaseDims,
+    })
     this.robotRig.applyShaderMode(this.shaderMode)
     this.scene.add(this.robotRig.root)
     this.updateRobotPlacement()
+    if (!resetCam && this.stage === 'device') {
+      this.robotRig.root.rotation.y = prevRotY
+    }
     if (this.stage === 'device' && resetCam) {
       this.resetCameraForStage('device')
     }
@@ -762,6 +822,16 @@ export class SceneEngine {
     this.rebuildRobot(robot, !sameId)
   }
 
+  public setSelectedComponent(componentId: string | null): void {
+    this.selectedComponentId = componentId
+    this.robotRig?.setSelectedComponent(componentId)
+  }
+
+  public setForceParametric(force: boolean): void {
+    this.forceParametric = force
+    this.robotRig?.setForceParametric(force)
+  }
+
   public setEnv(env: EnvironmentSpec): void {
     this.rebuildWorld(env)
   }
@@ -917,10 +987,11 @@ export class SceneEngine {
     if (this.stage === 'device') {
       this.studioFloorMat.uniforms.uTime.value = this.elapsed
       if (this.robotRig) {
-        if (animateIdle && !this.isUserDragging) {
+        if (animateIdle && !this.isUserDragging && this.selectedComponentId === null) {
           this.robotRig.root.rotation.y += dt * 0.28
         }
-        this.robotRig.root.position.y = 0.08 + (animateIdle ? Math.sin(this.elapsed * 1.9) * 0.018 : 0)
+        const bob = animateIdle && this.selectedComponentId === null ? Math.sin(this.elapsed * 1.9) * 0.018 : 0
+        this.robotRig.root.position.y = 0.08 + bob
         this.robotRig.update(dt, this.elapsed, { previewSpin: animateIdle })
       }
       this.updateCamera(dt)

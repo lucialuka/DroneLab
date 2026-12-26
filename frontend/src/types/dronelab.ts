@@ -108,6 +108,51 @@ export type CoolingProfile = 'passive' | 'propwash' | 'heatsink' | 'active_fan'
 export type EarthSeason = 'spring' | 'summer' | 'autumn' | 'winter'
 export type ComputeExecutionTarget = 'local' | 'remote_ssh'
 
+export type FitLevel = 'fit' | 'barely_fit' | 'not_fit'
+
+export type ComponentOverrideMap = Record<string, Record<string, unknown>>
+
+export interface RobotComponentParamSpec {
+  key: string
+  label: string
+  value: number | boolean | string
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
+  kind: 'number' | 'boolean' | 'choice'
+  choices?: { value: string; label: string }[]
+}
+
+export interface RobotComponentDescriptor {
+  id: string
+  label: string
+  icon?: string
+  summary: string
+  supports_per_actuator?: boolean
+  params: RobotComponentParamSpec[]
+}
+
+export interface TrainingReadinessCheck {
+  id: string
+  group: 'robot' | 'environment' | 'model' | 'parameters'
+  label: string
+  ok: boolean
+  severity: 'error' | 'warning'
+  message: string
+  code?: string
+  fixStage?: StageId
+}
+
+export interface TrainingReadinessReport {
+  ready: boolean
+  checks: TrainingReadinessCheck[]
+  blocking_issues: TrainingReadinessCheck[]
+  warnings: TrainingReadinessCheck[]
+  fit_level: FitLevel
+  summary: string
+}
+
 export type TrainingCaseId =
   | 'hover_stabilize'
   | 'racing_slalom'
@@ -117,6 +162,9 @@ export type TrainingCaseId =
   | 'obstacle_avoidance'
   | 'fault_wind_recovery'
   | 'endurance_energy'
+  | 'marine_bathymetry_nav'
+  | 'humanoid_urban_locomotion'
+  | 'av_urban_driving'
 
 export type RewardComponentCategory = 'task' | 'safety' | 'energy' | 'thermal' | 'smoothness'
 
@@ -316,6 +364,8 @@ export interface RobotSpec {
   model_format?: string | null
   model_asset_source?: { id: string; url: string; license: string; has_baked_rotors: boolean } | null
   procedural_style?: string | null
+  base_robot_id?: string | null
+  component_overrides?: ComponentOverrideMap
   structure_profile?: RobotStructureProfile
   control_profile?: RobotControlProfile
   derived_metrics?: DerivedMetrics | null
@@ -585,6 +635,10 @@ export interface HardwareRealismValidation {
   valid: boolean
   rejected: boolean
   status: 'compatible' | 'warning' | 'rejected'
+  fit_level?: FitLevel
+  fit_label?: string
+  fit_ratios?: Record<string, number>
+  warnings?: string[]
   reason: string
   bottleneck?: string | null
   issues: HardwareRealismIssue[]
@@ -701,6 +755,7 @@ export interface SimStateSnapshot {
   thermal?: ThermalTelemetry
   compute_budget?: ComputeBudgetSummary
   reward_components?: Record<string, number>
+  domain_context?: Record<string, unknown>
 }
 
 export interface SimFrame {
@@ -1167,6 +1222,10 @@ export interface ModelCatalogEntry {
   local_available?: boolean
   description: string
   one_line_summary?: string
+  fit_level?: FitLevel
+  fit_label?: string
+  fit_ratios?: Record<string, number>
+  warnings?: string[]
 }
 
 export interface ModelSelectionDecision {

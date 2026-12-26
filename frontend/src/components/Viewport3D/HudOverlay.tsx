@@ -502,6 +502,26 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const isEvalPolicyActive =
     evalPolicy.active || (simFrame?.control_source === 'ai_policy' && simFrame?.mode === 'preview')
 
+  const domainCtx = asRec(state?.domain_context)
+  const robotDomain = firstStr(domainCtx?.robot_domain) ?? ''
+  const marineDepthM = firstFiniteNum(domainCtx?.depth_m) ?? 0
+  const hydrostaticBar = firstFiniteNum(domainCtx?.hydrostatic_pressure_bar) ?? 1.013
+  const showMarineBadge = marineDepthM > 0
+  const onRoad = domainCtx?.on_road === true
+  const onSidewalk = domainCtx?.on_sidewalk === true
+  const onBridge = domainCtx?.on_bridge === true
+  const surfaceSlopeDeg = firstFiniteNum(domainCtx?.surface_slope_deg) ?? 0
+  const isGroundDomain =
+    robotDomain === 'av_ground' ||
+    robotDomain === 'humanoid' ||
+    robotDomain === 'quadruped' ||
+    robot.category === 'ugv_rover' ||
+    robot.category === 'humanoid' ||
+    robot.category === 'quadruped'
+  const showRoadSlopeBadge =
+    isGroundDomain && (onRoad || onSidewalk || onBridge || surfaceSlopeDeg > 0.5)
+  const roadLabel = onBridge ? 'Bridge' : onRoad ? 'Road' : onSidewalk ? 'Sidewalk' : 'Slope'
+
   useEffect(() => {
     const events = [
       ...(Array.isArray(simFrame?.events) ? simFrame.events : []),
@@ -1113,7 +1133,8 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         )}
       </div>
 
-      {/* Bottom Row: Telemetry Card & Keycaps (left) | Attribution + FPV PiP (right) */}
+      {/* Bottom Row: Telemetry Card & Keycaps (hidden in serene Device studio stage) | Attribution + FPV PiP (right) */}
+      {activeStage !== 'device' && (
       <div className="flex w-full items-end justify-between gap-3">
         <div className="flex max-w-[78%] shrink-0 flex-col items-start gap-1.5">
           {isOverride && (
@@ -1139,6 +1160,29 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                 'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 12px 30px -14px rgba(0, 0, 0, 0.65)',
             }}
           >
+            {(showMarineBadge || showRoadSlopeBadge) && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-1.5 font-mono text-[10px]">
+                {showMarineBadge && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 text-[9.5px] font-semibold text-cyan-200">
+                    Depth {marineDepthM.toFixed(1)}m · {hydrostaticBar.toFixed(2)} bar
+                  </span>
+                )}
+                {showRoadSlopeBadge && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold ${
+                      onBridge
+                        ? 'border-amber-400/35 bg-amber-500/12 text-amber-200'
+                        : onRoad
+                          ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200'
+                          : 'border-sky-400/35 bg-sky-500/12 text-sky-200'
+                    }`}
+                  >
+                    {roadLabel} · {surfaceSlopeDeg.toFixed(1)}°
+                  </span>
+                )}
+              </div>
+            )}
+
             {/* Row 1: Flight Kinematics */}
             <div className="grid grid-cols-4 gap-x-4 gap-y-1 font-mono text-[11px] whitespace-nowrap">
               <div>
@@ -1384,7 +1428,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
 
         <div className="flex min-w-0 flex-col items-end gap-2">
           {/* FPV PiP Framing Border synced with SceneEngine scissor rect (bottom: 14px, right: 14px) */}
-          {showFpvPip && activeStage !== 'device' && (
+          {showFpvPip && (
             <div
               className="pointer-events-none mr-[2px] mb-[2px] flex shrink-0 flex-col justify-between overflow-hidden rounded-xl border border-cyan-400/50"
               style={{ width: 'clamp(168px, 27%, 260px)', aspectRatio: '1 / 0.62' }}
@@ -1413,6 +1457,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
           )}
         </div>
       </div>
+      )}
     </div>
   )
 }
