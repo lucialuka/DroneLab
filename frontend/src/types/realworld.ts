@@ -8,6 +8,8 @@ export interface GeoCapabilities {
   vector: string
   geocoder: string
   max_area_km2: number
+  bathymetry?: string
+  ocean_imagery?: string
 }
 
 export interface GeoSearchResult {
@@ -157,6 +159,9 @@ export interface RealWorldRoad {
   bridge?: boolean
   tunnel?: boolean
   layer?: number
+  walkable?: boolean
+  drivable?: boolean
+  deck_thickness_m?: number
   points: [number, number, number][]
   speed_kph?: number
 }
@@ -228,6 +233,32 @@ export interface RealWorldStats {
   build_seconds: number
 }
 
+export interface RealWorldBathymetry {
+  has_marine: boolean
+  sea_level_z: number
+  min_depth_m: number
+  max_depth_m: number
+  mean_depth_m: number
+  ocean_fraction: number
+  domain: 'marine' | 'coastal' | 'land' | string
+  source: string
+  seabed_slope_max_deg: number
+  water_temp_c: number
+  salinity_psu: number
+  current_mps: [number, number, number]
+}
+
+export interface RealWorldUrbanProfile {
+  building_count: number
+  max_building_height_m: number
+  density_per_km2: number
+  has_bridges: boolean
+  bridge_count: number
+  drivable_road_km: number
+  walkable_path_km: number
+  complexity_tier: 'sparse' | 'suburban' | 'dense_urban' | 'megacity' | string
+}
+
 export interface RealWorldScene {
   version: number
   id: string
@@ -247,15 +278,18 @@ export interface RealWorldScene {
   attribution: string[]
   stats: RealWorldStats
   source_status?: Record<string, string>
+  bathymetry?: RealWorldBathymetry | null
+  urban_profile?: RealWorldUrbanProfile | null
 }
 
 export interface FeaturedPlace {
   id: string
   name: string
-  region: 'Asia' | 'Europe' | 'Americas' | 'Middle East' | 'Oceania' | 'Africa'
+  region: 'Asia' | 'Europe' | 'Americas' | 'Middle East' | 'Oceania' | 'Africa' | 'Marine'
   country: string
   lat: number
   lon: number
   defaultSpanM?: number
   tag: string
+  tags?: string[]
 }

@@ -8,12 +8,13 @@ export const FEATURED_REGIONS = [
   'Middle East',
   'Oceania',
   'Africa',
+  'Marine',
 ] as const
 
 export type FeaturedRegionFilter = (typeof FEATURED_REGIONS)[number]
 
 /**
- * 66 curated real-world flight & inspection destinations worldwide.
+ * 76 curated real-world flight & marine inspection destinations worldwide.
  */
 export const FEATURED_PLACES: FeaturedPlace[] = [
   // Asia (18)
@@ -93,4 +94,16 @@ export const FEATURED_PLACES: FeaturedPlace[] = [
   { id: 'marrakech', name: 'Marrakech Medina', region: 'Africa', country: 'Morocco', lat: 31.6258, lon: -7.9891, defaultSpanM: 1200, tag: 'Historic' },
   { id: 'nairobi-cbd', name: 'Nairobi Upper Hill', region: 'Africa', country: 'Kenya', lat: -1.2921, lon: 36.8219, defaultSpanM: 1500, tag: 'Urban' },
   { id: 'victoria-falls', name: 'Victoria Falls Gorge', region: 'Africa', country: 'Zambia/Zimbabwe', lat: -17.9243, lon: 25.8572, defaultSpanM: 2500, tag: 'Canyon' },
+
+  // Marine & Underwater (10)
+  { id: 'monterey-canyon', name: 'Monterey Submarine Canyon', region: 'Marine', country: 'Pacific / USA', lat: 36.7980, lon: -121.8420, defaultSpanM: 4000, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench', 'Canyon'] },
+  { id: 'mariana-challenger', name: 'Mariana Trench Challenger Deep', region: 'Marine', country: 'Western Pacific', lat: 11.3493, lon: 142.1996, defaultSpanM: 4000, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench'] },
+  { id: 'great-barrier-reef', name: 'Great Barrier Reef Outer Shelf', region: 'Marine', country: 'Coral Sea / Australia', lat: -16.8200, lon: 146.2200, defaultSpanM: 3000, tag: 'Reef', tags: ['Marine', 'Ocean', 'Reef'] },
+  { id: 'mid-atlantic-azores', name: 'Mid-Atlantic Ridge Azores', region: 'Marine', country: 'North Atlantic', lat: 38.5200, lon: -28.6300, defaultSpanM: 4000, tag: 'Ridge', tags: ['Marine', 'Ocean', 'Ridge'] },
+  { id: 'great-blue-hole', name: 'Great Blue Hole Belize', region: 'Marine', country: 'Caribbean / Belize', lat: 17.3160, lon: -87.5351, defaultSpanM: 2000, tag: 'Reef', tags: ['Marine', 'Ocean', 'Reef'] },
+  { id: 'sognefjord-basin', name: 'Sognefjord Deep Basin', region: 'Marine', country: 'Norway', lat: 61.1200, lon: 6.2800, defaultSpanM: 3500, tag: 'Fjord', tags: ['Marine', 'Ocean', 'Fjord'] },
+  { id: 'santorini-caldera-subsea', name: 'Santorini Underwater Caldera', region: 'Marine', country: 'Aegean / Greece', lat: 36.4050, lon: 25.3960, defaultSpanM: 3000, tag: 'Caldera', tags: ['Marine', 'Ocean', 'Caldera'] },
+  { id: 'tokyo-bay-channel', name: 'Tokyo Bay Subsea Channel', region: 'Marine', country: 'Japan', lat: 35.2200, lon: 139.7700, defaultSpanM: 3000, tag: 'Channel', tags: ['Marine', 'Ocean', 'Channel'] },
+  { id: 'strait-of-gibraltar', name: 'Strait of Gibraltar', region: 'Marine', country: 'Atlantic / Mediterranean', lat: 35.9800, lon: -5.5800, defaultSpanM: 4000, tag: 'Channel', tags: ['Marine', 'Ocean', 'Channel'] },
+  { id: 'florida-straits', name: 'Gulf Stream Florida Straits', region: 'Marine', country: 'Atlantic / USA', lat: 24.6500, lon: -80.4500, defaultSpanM: 4000, tag: 'Ocean', tags: ['Marine', 'Ocean'] },
 ]

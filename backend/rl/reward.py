@@ -192,6 +192,16 @@ def _tailored_reward(
     battery = state.get("battery") or {}
     thermal = state.get("thermal") or {}
     compute = state.get("compute_budget") or {}
+    domain_ctx = state.get("domain_context") if isinstance(state.get("domain_context"), dict) else {}
+    depth_m = float(domain_ctx.get("depth_m", 0.0) or 0.0)
+    seabed_alt_m = float(domain_ctx.get("altitude_above_seabed_m", state.get("agl_m", 0.0)) or 0.0)
+    on_road = bool(domain_ctx.get("on_road", False))
+    on_sidewalk = bool(domain_ctx.get("on_sidewalk", False))
+    road_offset_m = abs(float(domain_ctx.get("road_offset_m", 0.0) or 0.0))
+    min_depth_m = shaping.get("min_depth_m", 2.0)
+    max_depth_m = shaping.get("max_depth_m", 40.0)
+    min_seabed_clearance_m = shaping.get("min_seabed_clearance_m", 2.5)
+    max_lane_offset_m = shaping.get("max_lane_offset_m", 1.75)
     dist = values["dist_goal"]
     progress = values["progress"]
     tilt = values["tilt_rad"]
@@ -266,6 +276,21 @@ def _tailored_reward(
             (motor_temp, thermal_limit), (battery_temp, min(55.0, thermal_limit)), (compute_temp, thermal_limit),
         )),
         "cruise_smoothness": -(jerk**2 + 0.2 * abs(float(state.get("action_accel", 0.0)))),
+        # Multi-domain profiles: marine, humanoid, autonomous vehicle
+        "subsea_progress": progress,
+        "depth_envelope": -(max(0.0, min_depth_m - depth_m) + max(0.0, depth_m - max_depth_m)),
+        "seabed_clearance": min(seabed_alt_m / max(0.2, min_seabed_clearance_m), 1.0) - max(0.0, min_seabed_clearance_m - seabed_alt_m) ** 2,
+        "current_stability": -(tilt**2 + 0.25 * omega**2),
+        "energy_efficiency": -power / max(20.0, float(state.get("hover_power_w", 120.0))) - reserve_penalty,
+        "walk_progress": progress,
+        "upright_balance": math.cos(tilt) - 0.5 * (tilt**2 + 0.2 * omega**2) - max(0.0, tilt - math.radians(shaping.get("max_tilt_deg", 18.0))) ** 2,
+        "pedestrian_clearance": min(clearance / safe_distance, 1.0) - (0.35 if (on_road and not on_sidewalk) else 0.0) - 0.5 * (shortfall**2),
+        "gait_smoothness": -(jerk**2 + 0.2 * omega**2),
+        "route_progress": progress,
+        "lane_adherence": math.exp(-road_offset_m / max(0.25, max_lane_offset_m)) if on_road else -0.5 * min(4.0, road_offset_m + 1.0),
+        "urban_clearance": min(clearance / safe_distance, 1.0) - (shortfall**2) - (0.6 if on_sidewalk else 0.0),
+        "speed_compliance": -max(0.0, speed - target_speed) - 0.25 * abs(speed - target_speed),
+        "steering_smoothness": -(jerk**2 + 0.2 * abs(float(state.get("action_accel", 0.0))) + 0.1 * omega**2),
     }
     components = {c.id: weights[c.id] * raw[c.id] if enabled[c.id] else 0.0 for c in profile.components}
     # Each profile retains an environment boundary penalty. Profiles with a crash

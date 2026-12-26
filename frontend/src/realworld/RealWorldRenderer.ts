@@ -54,6 +54,9 @@ export class RealWorldRenderer {
   private waterRig: RealWorldWaterRig
   private vegRig: RealWorldVegetationRig
   private tilesRig: PhotorealisticTilesRig | null = null
+  private marineSnow: THREE.Points | null = null
+  private marineSnowPositions: Float32Array | null = null
+  private marineSnowHalfSpan = 36
 
   private camera: THREE.PerspectiveCamera
   private webglRenderer: THREE.WebGLRenderer
@@ -67,6 +70,14 @@ export class RealWorldRenderer {
   private nightFactor = 0
   private fogColor = new THREE.Color('#8db4d8')
   private fogDensity = 0.00035
+  private underwaterFogColor = new THREE.Color('#062538')
+  private underwaterFogDensity = 0.0085
+  private activeFogColor = new THREE.Color('#8db4d8')
+  private activeFogDensity = 0.00035
+  private underwaterBlend = 0
+  private hasMarine = false
+  private seaLevelZ = 0
+  private currentVelThree = new THREE.Vector3(0.18, 0.0, -0.06)
 
   constructor(opts: RealWorldRendererOptions) {
     this.sceneData = opts.sceneData
@@ -111,8 +122,16 @@ export class RealWorldRenderer {
     this.reconstructedGroup.name = 'RealWorldReconstructed'
     this.root.add(this.reconstructedGroup)
 
+    const bathy = opts.sceneData.bathymetry ?? null
+    this.hasMarine = Boolean(bathy?.has_marine)
+    this.seaLevelZ = bathy?.sea_level_z ?? 0.0
+    if (bathy?.current_mps) {
+      const [cx, cy, cz] = bathy.current_mps
+      this.currentVelThree.set(cx || 0.15, cz || 0, -(cy || 0))
+    }
+
     const maxAniso = opts.renderer.capabilities.getMaxAnisotropy()
-    this.terrainRig = buildRealWorldTerrain(opts.sceneData, opts.heights, opts.quality, maxAniso)
+    this.terrainRig = buildRealWorldTerrain(opts.sceneData, opts.heights, opts.quality, maxAniso, bathy)
     this.reconstructedGroup.add(this.terrainRig.group)
 
     this.buildingsRig = buildRealWorldBuildings(opts.sceneData.buildings, opts.quality)
@@ -125,8 +144,37 @@ export class RealWorldRenderer {
     this.roadsRig.setLabelsVisible(opts.showLabels)
     this.reconstructedGroup.add(this.roadsRig.group)
 
-    this.waterRig = buildRealWorldWater(opts.sceneData.water)
+    this.waterRig = buildRealWorldWater(opts.sceneData.water, this.seaLevelZ, this.hasMarine)
     this.reconstructedGroup.add(this.waterRig.group)
+
+    if (this.hasMarine) {
+      const count = opts.quality === 'low' ? 180 : 420
+      const half = this.marineSnowHalfSpan
+      const posArr = new Float32Array(count * 3)
+      for (let i = 0; i < count; i++) {
+        posArr[i * 3 + 0] = (Math.random() * 2 - 1) * half
+        posArr[i * 3 + 1] = (Math.random() * 2 - 1) * half * 0.65
+        posArr[i * 3 + 2] = (Math.random() * 2 - 1) * half
+      }
+      const snowGeo = new THREE.BufferGeometry()
+      snowGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
+      const snowMat = new THREE.PointsMaterial({
+        color: 0xa5e4f5,
+        size: 0.24,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+      })
+      const snow = new THREE.Points(snowGeo, snowMat)
+      snow.name = 'RealWorldMarineSnow'
+      snow.visible = false
+      snow.frustumCulled = false
+      this.marineSnow = snow
+      this.marineSnowPositions = posArr
+      this.root.add(snow)
+    }
 
     this.vegRig = buildRealWorldVegetation(
       opts.sceneData.trees,
@@ -156,7 +204,7 @@ export class RealWorldRenderer {
   }
 
   public getFogState(): { color: THREE.Color; density: number } {
-    return { color: this.fogColor, density: this.fogDensity }
+    return { color: this.activeFogColor, density: this.activeFogDensity }
   }
 
   public applySolarLighting(localHour: number): void {
@@ -196,14 +244,21 @@ export class RealWorldRenderer {
     this.hemiLight.color.set('#9ec5f8').lerp(new THREE.Color('#1d2c4a'), this.nightFactor)
     this.hemiLight.groundColor.set('#3d4248').lerp(new THREE.Color('#080b12'), this.nightFactor)
 
-    // Propagate to all custom shaders
+    // Propagate to all custom shaders (respecting current underwater blend)
+    this.activeFogColor.copy(this.fogColor).lerp(this.underwaterFogColor, this.underwaterBlend)
+    this.activeFogDensity = THREE.MathUtils.lerp(
+      this.fogDensity,
+      this.underwaterFogDensity,
+      this.underwaterBlend,
+    )
+
     this.terrainRig.setSunDir(this.sunDir)
     this.terrainRig.setNightFactor(this.nightFactor)
-    this.terrainRig.setFog(this.fogColor, this.fogDensity)
+    this.terrainRig.setFog(this.activeFogColor, this.activeFogDensity)
 
     this.buildingsRig.setSunDir(this.sunDir)
     this.buildingsRig.setNightFactor(this.nightFactor)
-    this.buildingsRig.setFog(this.fogColor, this.fogDensity)
+    this.buildingsRig.setFog(this.activeFogColor, this.activeFogDensity)
 
     this.roadsRig.setSunDir(this.sunDir)
     this.roadsRig.setNightFactor(this.nightFactor)
@@ -279,9 +334,61 @@ export class RealWorldRenderer {
     this.sunLight.target.updateMatrixWorld()
 
     this.terrainRig.setCameraPos(camPos)
+    this.terrainRig.setTime(elapsed)
     this.buildingsRig.setCameraPos(camPos)
     this.waterRig.update(elapsed, camPos)
     this.vegRig.update(dt, elapsed, this.nightFactor)
+
+    // Smooth underwater transition (deep teal-navy fog + lightweight marine snow particles)
+    const underwaterTarget = this.hasMarine && camPos.y < this.seaLevelZ ? 1.0 : 0.0
+    const blendStep = 1.0 - Math.exp(-Math.max(0.001, dt) * 7.5)
+    this.underwaterBlend = THREE.MathUtils.lerp(this.underwaterBlend, underwaterTarget, blendStep)
+    this.activeFogColor.copy(this.fogColor).lerp(this.underwaterFogColor, this.underwaterBlend)
+    this.activeFogDensity = THREE.MathUtils.lerp(
+      this.fogDensity,
+      this.underwaterFogDensity,
+      this.underwaterBlend,
+    )
+    this.terrainRig.setFog(this.activeFogColor, this.activeFogDensity)
+    this.buildingsRig.setFog(this.activeFogColor, this.activeFogDensity)
+
+    if (this.hasMarine) {
+      this.sky.visible = camPos.y >= this.seaLevelZ - 2.0
+    }
+
+    if (this.marineSnow && this.marineSnowPositions) {
+      const showSnow = underwaterTarget > 0.5
+      this.marineSnow.visible = showSnow
+      if (showSnow) {
+        this.marineSnow.position.set(
+          camPos.x,
+          Math.min(camPos.y, this.seaLevelZ - 1.5),
+          camPos.z,
+        )
+        const posArr = this.marineSnowPositions
+        const half = this.marineSnowHalfSpan
+        const halfY = half * 0.65
+        const vx = this.currentVelThree.x * 1.4
+        const vy = -0.14 + this.currentVelThree.y
+        const vz = this.currentVelThree.z * 1.4
+        for (let i = 0; i < posArr.length; i += 3) {
+          let x = posArr[i] + (vx + Math.sin(elapsed * 0.7 + i) * 0.08) * dt
+          let y = posArr[i + 1] + vy * dt
+          let z = posArr[i + 2] + (vz + Math.cos(elapsed * 0.6 + i) * 0.08) * dt
+          if (x > half) x -= half * 2
+          else if (x < -half) x += half * 2
+          if (y > halfY) y -= halfY * 2
+          else if (y < -halfY) y += halfY * 2
+          if (z > half) z -= half * 2
+          else if (z < -half) z += half * 2
+          posArr[i] = x
+          posArr[i + 1] = y
+          posArr[i + 2] = z
+        }
+        const attr = this.marineSnow.geometry.getAttribute('position') as THREE.BufferAttribute
+        attr.needsUpdate = true
+      }
+    }
 
     if (this.renderMode === 'photorealistic' && this.tilesRig) {
       this.tilesRig.update()
@@ -295,6 +402,12 @@ export class RealWorldRenderer {
     this.waterRig.dispose()
     this.vegRig.dispose()
     this.tilesRig?.dispose()
+    if (this.marineSnow) {
+      this.marineSnow.geometry.dispose()
+      ;(this.marineSnow.material as THREE.Material).dispose()
+      this.marineSnow = null
+      this.marineSnowPositions = null
+    }
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
   }

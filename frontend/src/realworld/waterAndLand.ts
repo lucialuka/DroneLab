@@ -15,7 +15,11 @@ export interface RealWorldWaterRig {
   dispose: () => void
 }
 
-export function buildRealWorldWater(waterList: RealWorldWater[]): RealWorldWaterRig {
+export function buildRealWorldWater(
+  waterList: RealWorldWater[],
+  seaLevelZ?: number,
+  hasMarine?: boolean,
+): RealWorldWaterRig {
   const group = new THREE.Group()
   group.name = 'RealWorldWater'
 
@@ -83,6 +87,8 @@ export function buildRealWorldWater(waterList: RealWorldWater[]): RealWorldWater
     uSunDir: { value: new THREE.Vector3(0.5, 0.75, 0.4).normalize() },
     uCamPos: { value: new THREE.Vector3() },
     uNightFactor: { value: 0.0 },
+    uSeaLevelZ: { value: seaLevelZ ?? 0.0 },
+    uHasMarine: { value: hasMarine ? 1.0 : 0.0 },
   }
 
   const waterMat = new THREE.ShaderMaterial({
@@ -109,38 +115,81 @@ export function buildRealWorldWater(waterList: RealWorldWater[]): RealWorldWater
       uniform vec3 uSunDir;
       uniform vec3 uCamPos;
       uniform float uNightFactor;
+      uniform float uSeaLevelZ;
+      uniform float uHasMarine;
       varying vec3 vWorldPos;
       varying vec2 vUv;
 
       void main() {
         vec2 p = vWorldPos.xz;
-        float nx = cos(p.x * 0.25 + uTime * 1.4) * 0.09 + cos(p.y * 0.48 - uTime * 1.9) * 0.05;
-        float nz = sin(p.y * 0.31 - uTime * 1.3) * 0.09 + sin(p.x * 0.55 + uTime * 2.1) * 0.05;
+        float nx = cos(p.x * 0.25 + uTime * 1.4) * 0.09 + cos(p.y * 0.48 - uTime * 1.9) * 0.05 + cos((p.x + p.y) * 0.85 + uTime * 2.6) * 0.025;
+        float nz = sin(p.y * 0.31 - uTime * 1.3) * 0.09 + sin(p.x * 0.55 + uTime * 2.1) * 0.05 + sin((p.x - p.y) * 0.78 - uTime * 2.4) * 0.025;
         vec3 N = normalize(vec3(nx, 1.0, nz));
-        vec3 V = normalize(uCamPos - vWorldPos);
         vec3 L = normalize(uSunDir);
+
+        bool isUnderWater = (!gl_FrontFacing) || (uCamPos.y < vWorldPos.y);
+        if (isUnderWater) {
+          // Snell's window looking up through the ocean surface (critical angle ~48.6 deg, cos ≈ 0.661)
+          vec3 rayUp = normalize(vWorldPos - uCamPos);
+          vec3 nUnder = normalize(vec3(-nx * 0.65, 1.0, -nz * 0.65));
+          float cosTheta = dot(rayUp, nUnder);
+          float snellMask = smoothstep(0.60, 0.70, cosTheta);
+          float coreMask = smoothstep(0.68, 0.90, cosTheta);
+
+          float camDepth = max(0.0, max(uSeaLevelZ, vWorldPos.y) - uCamPos.y);
+          float depthAtten = exp(-camDepth * 0.012);
+
+          vec3 skyZenith = mix(vec3(0.42, 0.79, 0.98), vec3(0.09, 0.19, 0.36), uNightFactor);
+          vec3 skyEdge = mix(vec3(0.16, 0.58, 0.76), vec3(0.04, 0.11, 0.22), uNightFactor);
+          vec3 aperture = mix(skyEdge, skyZenith, coreMask) * (0.42 + 0.58 * depthAtten);
+
+          // Refracted solar glare inside Snell's window
+          float sunRefract = pow(max(dot(rayUp, normalize(vec3(L.x * 0.75, max(L.y, 0.28), L.z * 0.75))), 0.0), 42.0);
+          aperture += mix(vec3(1.0, 0.97, 0.88), vec3(0.55, 0.72, 0.96), uNightFactor) * sunRefract * snellMask * depthAtten * 1.15;
+
+          // Total internal reflection outside Snell's window fades to deep ocean teal-navy
+          vec3 tirColor = mix(vec3(0.025, 0.165, 0.245), vec3(0.010, 0.068, 0.125), 1.0 - max(rayUp.y, 0.0));
+          tirColor = mix(tirColor, vec3(0.008, 0.050, 0.100), clamp(uNightFactor * 0.75 + camDepth / 220.0, 0.0, 1.0));
+
+          // Shimmering wave caustic ring right along the Snell boundary
+          float rimD = (cosTheta - 0.65) / 0.055;
+          float rimBand = exp(-(rimD * rimD));
+          vec3 rimGlow = vec3(0.28, 0.82, 0.95) * rimBand * 0.28 * depthAtten * mix(1.0, 0.25, uNightFactor);
+
+          vec3 uwCol = mix(tirColor, aperture, snellMask) + rimGlow;
+          float uwAlpha = mix(0.94, 0.82, snellMask);
+          gl_FragColor = vec4(uwCol, uwAlpha);
+          return;
+        }
+
+        // Above-water: Schlick Fresnel sky reflection + sun specular + depth tint
+        vec3 V = normalize(uCamPos - vWorldPos);
         vec3 H = normalize(L + V);
 
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
-        float spec = pow(max(dot(N, H), 0.0), 120.0);
+        float ndotv = max(dot(N, V), 0.0);
+        float fresnel = 0.02 + 0.98 * pow(max(1.0 - ndotv, 0.0001), 4.2);
+        float spec = pow(max(dot(N, H), 0.0001), 140.0);
+        float scatter = pow(max(dot(-L, V), 0.0001), 4.0) * (1.0 - ndotv) * 0.35;
 
-        vec3 deepDay = vec3(0.05, 0.19, 0.29);
-        vec3 shallowDay = vec3(0.11, 0.34, 0.44);
-        vec3 skyDay = vec3(0.52, 0.72, 0.94);
+        vec3 deepDay = uHasMarine > 0.5 ? vec3(0.025, 0.135, 0.245) : vec3(0.045, 0.185, 0.285);
+        vec3 shallowDay = uHasMarine > 0.5 ? vec3(0.06, 0.36, 0.44) : vec3(0.11, 0.34, 0.44);
+        vec3 skyDay = vec3(0.54, 0.74, 0.96);
 
-        vec3 deepNight = vec3(0.02, 0.05, 0.10);
-        vec3 shallowNight = vec3(0.04, 0.10, 0.18);
-        vec3 skyNight = vec3(0.12, 0.20, 0.36);
+        vec3 deepNight = vec3(0.015, 0.045, 0.095);
+        vec3 shallowNight = vec3(0.035, 0.095, 0.175);
+        vec3 skyNight = vec3(0.11, 0.19, 0.35);
 
         vec3 deep = mix(deepDay, deepNight, uNightFactor);
         vec3 shallow = mix(shallowDay, shallowNight, uNightFactor);
         vec3 sky = mix(skyDay, skyNight, uNightFactor);
 
-        vec3 col = mix(deep, shallow, 0.35 + 0.3 * sin(p.x * 0.03 + p.y * 0.04));
-        col = mix(col, sky, fresnel * 0.76);
-        col += mix(vec3(1.0, 0.96, 0.88), vec3(0.55, 0.7, 0.95), uNightFactor) * spec * mix(1.3, 0.4, uNightFactor);
+        float depthMix = 0.35 + 0.3 * sin(p.x * 0.03 + p.y * 0.04);
+        vec3 col = mix(deep, shallow, depthMix);
+        col += vec3(0.06, 0.32, 0.38) * scatter * (1.0 - uNightFactor);
+        col = mix(col, sky, clamp(fresnel * 0.82, 0.0, 0.92));
+        col += mix(vec3(1.0, 0.96, 0.88), vec3(0.55, 0.7, 0.95), uNightFactor) * spec * mix(1.45, 0.4, uNightFactor);
 
-        float alpha = mix(0.74, 0.94, fresnel);
+        float alpha = mix(uHasMarine > 0.5 ? 0.58 : 0.72, 0.94, fresnel);
         gl_FragColor = vec4(col, alpha);
       }
     `,

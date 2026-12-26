@@ -19,6 +19,13 @@ from pydantic import ValidationError
 from backend.ai.lucia.attachments import MESH_EXTS, Attachment, get_attachment, mesh_stats
 from backend.ai.providers import build_fallback_patch
 from backend.catalog import export_urdf, get_robot_by_id, import_robot_file, parse_manual_bytes, search_robots
+from backend.catalog.customizer import (
+    apply_component_customization,
+    get_base_robot_id,
+    get_component_overrides,
+    is_robot_customized,
+    reset_robot_customization as restore_stock_robot,
+)
 from backend.config import DRONELAB_HOME, is_public_mode
 from backend.gis import fetch_real_world_environment, get_preset_by_id, list_presets
 from backend.schemas.models import (
@@ -154,6 +161,9 @@ def robot_summary(r: RobotSpec, max_actuators: int = 12) -> Dict[str, Any]:
     d = r.derived_metrics
     return {
         "id": r.id,
+        "base_robot_id": get_base_robot_id(r),
+        "customized": is_robot_customized(r),
+        "component_overrides": get_component_overrides(r),
         "name": r.name,
         "category": r.category,
         "control_mode": r.control_mode,
@@ -556,6 +566,57 @@ async def read_manual(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
         "summary": f"Found {len(patch)} values, applied {len(applied)}",
         "data": {"extracted": patch, "applied": applied, "text_preview": str(parsed.get("text_preview", ""))[:1200]},
     }
+
+
+@tool(
+    "customize_robot_component",
+    "Customize component",
+    "(component: str, params: dict, actuator_ids?: [str], variant_name?: str)",
+    "Customize a physical component on the active robot (frame/hull/chassis/fuselage/torso, arms/wings, motors/thrusters, propellers, battery, payload_gimbal, sensors, landing_gear, wheels, legs). Recomputes geometry, inertia, CoM, thrust/torque coefficients, and derived metrics.",
+    "write",
+)
+async def customize_robot_component(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
+    component = str(args.get("component") or args.get("component_id") or "").strip()
+    params = args.get("params")
+    if not component:
+        raise ToolError("component is required.")
+    if not isinstance(params, dict) or not params:
+        raise ToolError("params must be a non-empty object.")
+    raw_ids = args.get("actuator_ids")
+    actuator_ids = [str(i) for i in raw_ids] if isinstance(raw_ids, list) and raw_ids else None
+    variant_name = str(args["variant_name"]).strip() if args.get("variant_name") else None
+    try:
+        updated, diff = apply_component_customization(
+            ctx.robot,
+            component,
+            params,
+            actuator_ids=actuator_ids,
+            variant_name=variant_name,
+        )
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    robot = ctx.set_robot(updated)
+    return {
+        "summary": diff["summary"],
+        "data": {"diff": diff, "robot": robot_summary(robot)},
+    }
+
+
+@tool(
+    "reset_robot_customization",
+    "Reset robot to stock",
+    "()",
+    "Restore the active robot to its stock catalog specification and clear all component overrides.",
+    "write",
+)
+async def reset_robot_customization(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
+    del args
+    try:
+        stock = restore_stock_robot(ctx.robot)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    robot = ctx.set_robot(stock)
+    return {"summary": f"Reset {robot.name} to stock configuration", "data": robot_summary(robot)}
 
 
 @tool("export_urdf", "Export URDF", "()", "Write the active robot as URDF into the workspace.", "write")

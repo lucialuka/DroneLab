@@ -339,6 +339,387 @@ function createIncidentVisual(inc: ActiveIncidentRuntime, frameIdx: number): Inc
   }
 }
 
+function createSubseaSeafloorMaterial(
+  minHeight: number,
+  maxHeight: number,
+  waterLevel: number,
+  sunDir: THREE.Vector3,
+  mode: ShaderMode = 'pbr',
+): THREE.ShaderMaterial {
+  const modeIdx = mode === 'wireframe' ? 1 : mode === 'contour' ? 2 : mode === 'thermal' ? 3 : 0
+  return new THREE.ShaderMaterial({
+    name: 'DroneLabSubseaSeafloor',
+    uniforms: {
+      uMinH: { value: minHeight },
+      uMaxH: { value: Math.max(maxHeight, minHeight + 0.5) },
+      uWaterLevel: { value: waterLevel },
+      uSunDir: { value: sunDir.clone().normalize() },
+      uTime: { value: 0 },
+      uMode: { value: modeIdx },
+      uDay: { value: 0 },
+      uFogColor: { value: new THREE.Color('#062538') },
+      uFogDensity: { value: 0.0085 },
+      uCamPos: { value: new THREE.Vector3() },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uMinH;
+      uniform float uMaxH;
+      uniform float uWaterLevel;
+      uniform vec3 uSunDir;
+      uniform float uTime;
+      uniform int uMode;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uCamPos;
+
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      vec2 hash22(vec2 p) {
+        p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+        return fract(sin(p) * 43758.5453);
+      }
+
+      float valueNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      float voronoiCaustic(vec2 p, float t) {
+        vec2 n = floor(p);
+        vec2 f = fract(p);
+        float md1 = 8.0;
+        float md2 = 8.0;
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 o = hash22(n + g);
+            o = 0.5 + 0.42 * sin(t * 0.9 + 6.28318 * o);
+            vec2 r = g + o - f;
+            float d = dot(r, r);
+            if (d < md1) {
+              md2 = md1;
+              md1 = d;
+            } else if (d < md2) {
+              md2 = d;
+            }
+          }
+        }
+        return exp(-max(sqrt(md2) - sqrt(md1), 0.0) * 6.0);
+      }
+
+      void main() {
+        vec3 N = normalize(vNormalW);
+        float h = vWorldPos.y;
+        float depth = max(0.0, uWaterLevel - h);
+        float t = clamp((h - uMinH) / max(uMaxH - uMinH, 0.5), 0.0, 1.0);
+        float slope = 1.0 - clamp(N.y, 0.0, 1.0);
+        float ndotl = max(dot(N, normalize(vec3(uSunDir.x, max(uSunDir.y, 0.55), uSunDir.z))), 0.0);
+
+        float nPatch = valueNoise(vWorldPos.xz * 0.06);
+        float nFine = valueNoise(vWorldPos.xz * 0.28 + vec2(5.1, 8.7));
+
+        // Shallow reef shelf -> mid canyon rock strata -> deep abyssal trench basalt
+        vec3 shelfSand = mix(vec3(0.66, 0.62, 0.46), vec3(0.24, 0.54, 0.52), smoothstep(0.32, 0.72, nPatch * 0.7 + nFine * 0.3));
+        float strata = 0.5 + 0.5 * sin(h * 0.8 + nPatch * 3.0);
+        vec3 midRock = mix(vec3(0.06, 0.16, 0.25), vec3(0.11, 0.32, 0.40), 0.35 + 0.45 * strata + 0.2 * nFine);
+        vec3 abyssBasalt = mix(vec3(0.032, 0.052, 0.125), vec3(0.09, 0.145, 0.26), smoothstep(0.16, 0.62, slope));
+
+        vec3 albedo = mix(shelfSand, midRock, smoothstep(10.0, 22.0, depth));
+        albedo = mix(albedo, abyssBasalt, smoothstep(28.0, 44.0, depth));
+
+        vec3 col = albedo * (0.36 + 0.92 * ndotl);
+
+        // Animated underwater Voronoi + sine caustics on reef shelf & upper walls
+        float cFade = 1.0 - smoothstep(12.0, 38.0, depth);
+        if (cFade > 0.01) {
+          float vC = voronoiCaustic(vWorldPos.xz * 0.16 + vec2(uTime * 0.14, -uTime * 0.10), uTime * 1.15);
+          float sVal = max(0.0, sin(vWorldPos.x * 0.38 + uTime * 1.3) * cos(vWorldPos.z * 0.32 - uTime * 1.1));
+          float sC = sVal * sVal;
+          float caustic = clamp(vC * 0.82 + sC * 0.42, 0.0, 1.35) * cFade;
+          col += vec3(0.34, 0.88, 0.96) * caustic * 0.55;
+        }
+
+        // Crisp bathymetric contour lines (2m minor, 10m major)
+        float minorLine = 1.0 - smoothstep(0.018, 0.055, abs(fract(depth * 0.5 + 0.5) - 0.5));
+        float majorLine = 1.0 - smoothstep(0.012, 0.038, abs(fract(depth * 0.1 + 0.5) - 0.5));
+        col += vec3(0.16, 0.68, 0.88) * (minorLine * 0.14 + majorLine * 0.32);
+
+        if (uMode == 2) {
+          col = mix(vec3(0.02, 0.05, 0.11), vec3(0.05, 0.22, 0.36), t);
+          col += vec3(0.18, 0.82, 1.0) * (minorLine * 0.26 + majorLine * 0.82);
+        } else if (uMode == 3) {
+          col = mix(vec3(0.05, 0.04, 0.22), vec3(0.12, 0.65, 0.86), t * 0.7 + slope * 0.3);
+        } else if (uMode == 1) {
+          col *= 0.45;
+        }
+
+        // Subsea spectral absorption fog
+        float dist = length(vWorldPos - uCamPos);
+        if (uCamPos.y < uWaterLevel) {
+          vec3 uwFog = vec3(0.024, 0.145, 0.220);
+          vec3 transmittance = exp(-dist * vec3(0.036, 0.013, 0.008));
+          col = mix(uwFog, col * clamp(transmittance, 0.15, 1.0), clamp(exp(-dist * uFogDensity), 0.05, 1.0));
+        } else {
+          float fogAmt = 1.0 - exp(-pow(dist * 0.0028, 2.0));
+          col = mix(col, uFogColor, clamp(fogAmt, 0.0, 0.85));
+        }
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    wireframe: mode === 'wireframe',
+  })
+}
+
+function createSnellWaterMaterial(sunDir: THREE.Vector3, waterLevel: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    name: 'DroneLabSnellWater',
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uSunDir: { value: sunDir.clone().normalize() },
+      uCamPos: { value: new THREE.Vector3() },
+      uFlowDir: { value: new THREE.Vector2(1.0, 0.25) },
+      uWaterLevel: { value: waterLevel },
+      uMode: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec2 uFlowDir;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        vec4 wp0 = modelMatrix * vec4(pos, 1.0);
+        float w1 = sin(dot(wp0.xz, vec2(0.24, 0.13)) + uTime * 1.45) * 0.10;
+        float w2 = sin(dot(wp0.xz, vec2(-0.18, 0.31)) - uTime * 1.9) * 0.07;
+        float w3 = sin(dot(wp0.xz, normalize(uFlowDir) * 0.58) - uTime * 2.4) * 0.04;
+        pos.z += w1 + w2 + w3;
+        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uCamPos;
+      uniform float uWaterLevel;
+      uniform int uMode;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vWorldPos.xz;
+        float nx = cos(p.x * 0.42 + uTime * 1.6) * 0.11 + cos(p.y * 0.72 - uTime * 2.0) * 0.06;
+        float nz = sin(p.y * 0.48 - uTime * 1.5) * 0.11 + sin(p.x * 0.78 + uTime * 2.2) * 0.06;
+        vec3 N = normalize(vec3(nx, 1.0, nz));
+        vec3 L = normalize(uSunDir);
+
+        bool isUnderWater = (!gl_FrontFacing) || (uCamPos.y < vWorldPos.y);
+        if (isUnderWater) {
+          vec3 rayUp = normalize(vWorldPos - uCamPos);
+          vec3 nUnder = normalize(vec3(-nx * 0.65, 1.0, -nz * 0.65));
+          float cosTheta = dot(rayUp, nUnder);
+          float snellMask = smoothstep(0.60, 0.70, cosTheta);
+          float coreMask = smoothstep(0.68, 0.90, cosTheta);
+          float camDepth = max(0.0, max(uWaterLevel, vWorldPos.y) - uCamPos.y);
+          float depthAtten = exp(-camDepth * 0.015);
+
+          vec3 aperture = mix(vec3(0.16, 0.58, 0.78), vec3(0.45, 0.84, 1.0), coreMask) * (0.45 + 0.55 * depthAtten);
+          float sunRefract = pow(max(dot(rayUp, normalize(vec3(L.x * 0.7, max(L.y, 0.3), L.z * 0.7))), 0.0), 36.0);
+          aperture += vec3(1.0, 0.97, 0.88) * sunRefract * snellMask * depthAtten;
+
+          vec3 tirCol = mix(vec3(0.024, 0.16, 0.24), vec3(0.010, 0.068, 0.125), 1.0 - max(rayUp.y, 0.0));
+          float rimD = (cosTheta - 0.65) / 0.055;
+          float rimGlow = exp(-(rimD * rimD)) * 0.32 * depthAtten;
+          vec3 col = mix(tirCol, aperture, snellMask) + vec3(0.32, 0.86, 0.98) * rimGlow;
+          gl_FragColor = vec4(col, mix(0.92, 0.80, snellMask));
+          return;
+        }
+
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 H = normalize(L + V);
+        float fresnel = 0.02 + 0.98 * pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 4.0);
+        float spec = pow(max(dot(N, H), 0.0001), 120.0);
+        vec3 col = mix(vec3(0.024, 0.14, 0.25), vec3(0.07, 0.38, 0.48), 0.4 + 0.3 * sin(p.x * 0.04 + p.y * 0.04));
+        col = mix(col, vec3(0.48, 0.72, 0.95), clamp(fresnel * 0.8, 0.0, 0.9));
+        col += vec3(0.96, 0.98, 1.0) * spec * 1.3;
+        if (uMode == 2) col = vec3(0.04, 0.16, 0.30) + vec3(0.22, 0.80, 1.0) * fresnel;
+        else if (uMode == 3) col = vec3(0.06, 0.10, 0.28) + vec3(0.10, 0.32, 0.68) * fresnel;
+        gl_FragColor = vec4(col, mix(0.56, 0.92, fresnel));
+      }
+    `,
+    wireframe: false,
+  })
+}
+
+function buildUrbanDistrictOverlay(env: EnvironmentSpec): THREE.Group {
+  const overlay = new THREE.Group()
+  overlay.name = 'MetropolisDistrictOverlay'
+  const size = Math.max(80, env.terrain?.size_m ?? 220)
+  const half = size * 0.5
+  const roadW = 14.0
+  const curbW = 19.0
+
+  // Check if a point falls inside any building footprint (expanded margin) so markings stay cleanly on open avenues
+  const isBlocked = (x: number, y: number, pad = 1.5): boolean => {
+    for (const b of env.buildings ?? []) {
+      const bx = b.position[0] ?? 0
+      const by = b.position[1] ?? 0
+      const hx = (b.size[0] ?? 6) * 0.5 + pad
+      const hy = (b.size[1] ?? 6) * 0.5 + pad
+      if (Math.abs(x - bx) < hx && Math.abs(y - by) < hy) return true
+    }
+    return false
+  }
+
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: 0x1b1f26,
+    roughness: 0.9,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  })
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    color: 0x525a66,
+    roughness: 0.92,
+    metalness: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  })
+  const plazaMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4452,
+    roughness: 0.85,
+    metalness: 0.08,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  })
+  const whitePaintMat = new THREE.MeshBasicMaterial({
+    color: 0xdbe4ee,
+    transparent: true,
+    opacity: 0.82,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  })
+  const yellowPaintMat = new THREE.MeshBasicMaterial({
+    color: 0xf4c430,
+    transparent: true,
+    opacity: 0.88,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  })
+
+  const addFlat = (
+    x: number,
+    yEnu: number,
+    w: number,
+    h: number,
+    yLevel: number,
+    mat: THREE.Material,
+  ) => {
+    const geo = new THREE.PlaneGeometry(w, h)
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.set(x, yLevel, -yEnu)
+    mesh.receiveShadow = true
+    overlay.add(mesh)
+  }
+
+  // Central urban plaza apron (only where clear of buildings)
+  if (!isBlocked(0, 0, 12)) {
+    addFlat(0, 0, 28, 28, 0.045, plazaMat)
+    const ringGeo = new THREE.RingGeometry(8.5, 9.2, 48)
+    const ring = new THREE.Mesh(ringGeo, whitePaintMat)
+    ring.rotation.x = -Math.PI / 2
+    ring.position.set(0, 0.072, 0)
+    overlay.add(ring)
+  }
+
+  // Main orthogonal avenues + dashed centerlines + edge lines + zebra crosswalks
+  const segCount = Math.floor(size / 16)
+  const step = size / segCount
+  const addAvenueSeg = (horizontal: boolean, cx: number, cy: number) => {
+    if (isBlocked(cx, cy, 4.5)) return
+    const len = step + 0.05
+    const sw = horizontal ? len : curbW
+    const sh = horizontal ? curbW : len
+    const aw = horizontal ? len : roadW
+    const ah = horizontal ? roadW : len
+    addFlat(cx, cy, sw, sh, 0.04, sidewalkMat)
+    addFlat(cx, cy, aw, ah, 0.055, asphaltMat)
+    // Solid white shoulder markings
+    const edgeOff = roadW * 0.44
+    if (horizontal) {
+      addFlat(cx, cy + edgeOff, len, 0.22, 0.07, whitePaintMat)
+      addFlat(cx, cy - edgeOff, len, 0.22, 0.07, whitePaintMat)
+      if (Math.abs(cx) > 12) addFlat(cx, cy, len * 0.52, 0.24, 0.072, yellowPaintMat)
+    } else {
+      addFlat(cx + edgeOff, cy, 0.22, len, 0.07, whitePaintMat)
+      addFlat(cx - edgeOff, cy, 0.22, len, 0.07, whitePaintMat)
+      if (Math.abs(cy) > 12) addFlat(cx, cy, 0.24, len * 0.52, 0.072, yellowPaintMat)
+    }
+  }
+
+  for (let i = 0; i < segCount; i++) {
+    const pos = -half + (i + 0.5) * step
+    addAvenueSeg(true, pos, 0)
+    addAvenueSeg(false, 0, pos)
+  }
+
+  // Crisp zebra crosswalks around central intersection (placed at ±10.5 m)
+  const addCrosswalk = (horizontalRoad: boolean, cx: number, cy: number) => {
+    if (isBlocked(cx, cy, 2.0)) return
+    const stripes = 6
+    const spacing = roadW / (stripes + 0.8)
+    for (let s = 0; s < stripes; s++) {
+      const off = -roadW * 0.5 + spacing * (s + 0.9)
+      if (horizontalRoad) {
+        addFlat(cx, cy + off, 3.0, 0.72, 0.076, whitePaintMat)
+      } else {
+        addFlat(cx + off, cy, 0.72, 3.0, 0.076, whitePaintMat)
+      }
+    }
+  }
+  addCrosswalk(true, 10.5, 0)
+  addCrosswalk(true, -10.5, 0)
+  addCrosswalk(false, 0, 10.5)
+  addCrosswalk(false, 0, -10.5)
+
+  return overlay
+}
+
 export function buildWorldRig(
   env: EnvironmentSpec,
   initialShaderMode: ShaderMode,
@@ -348,32 +729,66 @@ export function buildWorldRig(
   root.name = `WorldRig_${env.id}`
 
   const palette = getWeatherPalette(env.weather ?? 'clear')
+  const meta = env.source_metadata as Record<string, unknown> | undefined
+  const bathyMeta = meta?.bathymetry as Record<string, unknown> | undefined
+  const urbanMeta = meta?.urban_profile as Record<string, unknown> | undefined
+  const isDeepSeaTrench =
+    env.id === 'deep_sea_trench' || String(bathyMeta?.domain ?? '').toLowerCase() === 'marine'
+  const isMetropolisDistrict =
+    env.id === 'metropolis_av_district' ||
+    (String(urbanMeta?.complexity_tier ?? '') === 'dense_urban' && env.source === 'preset')
 
-  // 1. Atmospheric Sky Dome
+  // 1. Atmospheric Sky Dome (subsea ambient mood for deep_sea_trench)
   const skyMat = createSkyDomeMaterial(env.weather ?? 'clear')
+  if (isDeepSeaTrench) {
+    skyMat.uniforms.uZenith.value.set('#020c18')
+    skyMat.uniforms.uHorizon.value.set('#072a3e')
+    skyMat.uniforms.uGround.value.set('#010812')
+    skyMat.uniforms.uSunColor.value.set('#7fd8f0')
+    skyMat.uniforms.uStars.value = 0.0
+    skyMat.uniforms.uClouds.value = 0.08
+  }
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(620, 32, 20), skyMat)
   skyDome.name = 'SkyDome'
   root.add(skyDome)
 
-  // 2. Metric Terrain Heightfield with Hypsometric Contour Shader
+  // 2. Metric Terrain Heightfield (subsea caustics shader for deep_sea_trench)
   let terrainMesh: THREE.Mesh | null = null
   let terrainMat: THREE.ShaderMaterial | null = null
   if (env.terrain) {
     const tGeo = buildTerrainGeometry(env)
-    terrainMat = createTerrainContourMaterial(
-      env.terrain.min_height_m ?? 0,
-      env.terrain.max_height_m ?? 10,
-      env.physics?.water_level_m ?? 0,
-      Boolean(env.physics?.water_enabled),
-      palette.sunDir,
-      initialShaderMode,
-    )
-    terrainMat.uniforms.uFogColor.value.copy(palette.fogColor)
-    terrainMat.uniforms.uFogDensity.value = palette.fogDensity
+    terrainMat = isDeepSeaTrench
+      ? createSubseaSeafloorMaterial(
+          env.terrain.min_height_m ?? -48,
+          env.terrain.max_height_m ?? 0,
+          env.physics?.water_level_m ?? 0,
+          palette.sunDir,
+          initialShaderMode,
+        )
+      : createTerrainContourMaterial(
+          env.terrain.min_height_m ?? 0,
+          env.terrain.max_height_m ?? 10,
+          env.physics?.water_level_m ?? 0,
+          Boolean(env.physics?.water_enabled),
+          palette.sunDir,
+          initialShaderMode,
+        )
+    if (isDeepSeaTrench) {
+      terrainMat.uniforms.uFogColor.value.set('#062538')
+      terrainMat.uniforms.uFogDensity.value = 0.0085
+    } else {
+      terrainMat.uniforms.uFogColor.value.copy(palette.fogColor)
+      terrainMat.uniforms.uFogDensity.value = palette.fogDensity
+    }
     terrainMesh = new THREE.Mesh(tGeo, terrainMat)
     terrainMesh.receiveShadow = true
     terrainMesh.name = 'TerrainMesh'
     root.add(terrainMesh)
+  }
+
+  // 2b. Clean urban road markings & plaza overlay for metropolis_av_district
+  if (isMetropolisDistrict) {
+    root.add(buildUrbanDistrictOverlay(env))
   }
 
   // 3. Buildings with architectural glowing edge highlights
@@ -582,13 +997,19 @@ export function buildWorldRig(
   }
   root.add(collisionOverlayGroup)
 
-  // 5. Animated Fresnel Water Zones / Basin
+  // 5. Animated Fresnel Water Zones / Basin (Snell's window shader for deep_sea_trench)
   const waterMeshes: THREE.Mesh[] = []
   const waterMats: THREE.ShaderMaterial[] = []
   const zones = env.water_zones ?? []
+  const makeWaterMat = (levelM: number) =>
+    isDeepSeaTrench
+      ? createSnellWaterMaterial(palette.sunDir, levelM)
+      : createWaterMaterial(palette.sunDir)
+
   if (zones.length > 0) {
     for (const wz of zones) {
-      const mat = createWaterMaterial(palette.sunDir)
+      const levelM = wz.level_m ?? env.physics.water_level_m ?? 0
+      const mat = makeWaterMat(levelM)
       const flowX = wz.flow_mps?.[0] ?? 0.8
       const flowZ = -(wz.flow_mps?.[1] ?? 0.2)
       mat.uniforms.uFlowDir.value.set(flowX || 1, flowZ)
@@ -596,20 +1017,49 @@ export function buildWorldRig(
       const sy = Math.max(8, wz.size[1] ?? 20)
       const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(sx, sy, 28, 28), mat)
       wMesh.rotation.x = -Math.PI / 2
-      wMesh.position.set(wz.center[0] ?? 0, wz.level_m ?? env.physics.water_level_m ?? 0, -(wz.center[1] ?? 0))
+      wMesh.position.set(wz.center[0] ?? 0, levelM, -(wz.center[1] ?? 0))
       root.add(wMesh)
       waterMeshes.push(wMesh)
       waterMats.push(mat)
     }
   } else if (env.physics?.water_enabled) {
     const size = Math.max(60, env.terrain?.size_m ?? 200)
-    const mat = createWaterMaterial(palette.sunDir)
+    const levelM = env.physics.water_level_m ?? 0
+    const mat = makeWaterMat(levelM)
     const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size, 32, 32), mat)
     wMesh.rotation.x = -Math.PI / 2
-    wMesh.position.set(0, env.physics.water_level_m ?? 0, 0)
+    wMesh.position.set(0, levelM, 0)
     root.add(wMesh)
     waterMeshes.push(wMesh)
     waterMats.push(mat)
+  }
+
+  // 5b. Lightweight subsea marine snow particles for deep_sea_trench
+  let marineSnow: THREE.Points | null = null
+  let marineSnowArr: Float32Array | null = null
+  const snowHalf = 34
+  if (isDeepSeaTrench) {
+    const snowCount = 320
+    marineSnowArr = new Float32Array(snowCount * 3)
+    for (let i = 0; i < snowCount; i++) {
+      marineSnowArr[i * 3 + 0] = (Math.random() * 2 - 1) * snowHalf
+      marineSnowArr[i * 3 + 1] = (Math.random() * 2 - 1) * snowHalf * 0.6
+      marineSnowArr[i * 3 + 2] = (Math.random() * 2 - 1) * snowHalf
+    }
+    const sGeo = new THREE.BufferGeometry()
+    sGeo.setAttribute('position', new THREE.BufferAttribute(marineSnowArr, 3))
+    const sMat = new THREE.PointsMaterial({
+      color: 0x99e2f5,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+    marineSnow = new THREE.Points(sGeo, sMat)
+    marineSnow.name = 'SubseaMarineSnow'
+    marineSnow.frustumCulled = false
+    root.add(marineSnow)
   }
 
   // 6. Glowing Numbered Waypoint Gates + connecting route path
@@ -792,6 +1242,36 @@ export function buildWorldRig(
       m.uniforms.uTime.value = elapsed
       m.uniforms.uCamPos.value.copy(camPos)
     })
+
+    // Subsea marine snow particles drift when camera is submerged in deep_sea_trench
+    if (marineSnow && marineSnowArr) {
+      const waterLevel = env.physics?.water_level_m ?? 0
+      const submerged = camPos.y < waterLevel
+      marineSnow.visible = submerged
+      if (submerged) {
+        marineSnow.position.set(camPos.x, Math.min(camPos.y, waterLevel - 1.2), camPos.z)
+        const cur = env.physics?.water_current_mps ?? [0.2, 0.05, 0]
+        const vx = (cur[0] ?? 0.2) * 1.2
+        const vy = -0.12 + (cur[2] ?? 0)
+        const vz = -(cur[1] ?? 0) * 1.2
+        const halfY = snowHalf * 0.6
+        for (let i = 0; i < marineSnowArr.length; i += 3) {
+          let x = marineSnowArr[i] + (vx + Math.sin(elapsed * 0.8 + i) * 0.06) * dt
+          let y = marineSnowArr[i + 1] + vy * dt
+          let z = marineSnowArr[i + 2] + (vz + Math.cos(elapsed * 0.7 + i) * 0.06) * dt
+          if (x > snowHalf) x -= snowHalf * 2
+          else if (x < -snowHalf) x += snowHalf * 2
+          if (y > halfY) y -= halfY * 2
+          else if (y < -halfY) y += halfY * 2
+          if (z > snowHalf) z -= snowHalf * 2
+          else if (z < -snowHalf) z += snowHalf * 2
+          marineSnowArr[i] = x
+          marineSnowArr[i + 1] = y
+          marineSnowArr[i + 2] = z
+        }
+        ;(marineSnow.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true
+      }
+    }
 
     // Wind streamlines
     const windEnu = opts.windOverrideEnu ?? env.physics?.wind_mps ?? [0, 0, 0]

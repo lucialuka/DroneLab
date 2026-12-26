@@ -875,7 +875,7 @@ export interface RealWorldBuildingsRig {
 
 export function buildRealWorldBuildings(
   buildings: RealWorldBuilding[],
-  _quality: RealWorldQuality,
+  quality: RealWorldQuality,
 ): RealWorldBuildingsRig {
   const group = new THREE.Group()
   group.name = 'RealWorldBuildings'
@@ -899,22 +899,32 @@ export function buildRealWorldBuildings(
   const contourMat = createCadShaderMaterial('contour')
   const thermalMat = createCadShaderMaterial('thermal')
 
-  // Spatial chunking (400m x 400m cells) for frustum culling + low draw calls
-  const CHUNK_SIZE = 400
-  type ChunkBuckets = Record<'glass' | 'brick' | 'concrete' | 'plaster' | 'roof', GeometryAccumulator>
+  // Partition dense cities (>400 buildings) into 250 m x 250 m spatial chunks for frustum culling
+  const CHUNK_SIZE = buildings.length > 400 ? 250 : 400
+  // For megacities (>1500) or low/medium quality, skip shadow-casting on low structures (<8 m)
+  // while preserving full geometry, facades, roofs, parapets, glass reflection, and night windows.
+  const skipLowShadows = buildings.length > 1500 || quality === 'low' || quality === 'medium'
+  type MatKey = 'glass' | 'brick' | 'concrete' | 'plaster' | 'roof'
+  type TierBuckets = Record<MatKey, GeometryAccumulator>
+  type ChunkBuckets = { cast: TierBuckets; nocast: TierBuckets }
   const chunks = new Map<string, ChunkBuckets>()
   const collisionEdges: number[] = []
+
+  const createTierBuckets = (): TierBuckets => ({
+    glass: createAcc(),
+    brick: createAcc(),
+    concrete: createAcc(),
+    plaster: createAcc(),
+    roof: createAcc(),
+  })
 
   const getChunk = (x: number, y: number): ChunkBuckets => {
     const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(y / CHUNK_SIZE)}`
     let c = chunks.get(key)
     if (!c) {
       c = {
-        glass: createAcc(),
-        brick: createAcc(),
-        concrete: createAcc(),
-        plaster: createAcc(),
-        roof: createAcc(),
+        cast: createTierBuckets(),
+        nocast: createTierBuckets(),
       }
       chunks.set(key, c)
     }
@@ -924,7 +934,9 @@ export function buildRealWorldBuildings(
   for (const b of buildings) {
     if (!b.footprint || b.footprint.length < 3) continue
     const [x0, y0] = b.footprint[0]
-    const bucket = getChunk(x0, y0)
+    const chunk = getChunk(x0, y0)
+    const isLowStructure = skipLowShadows && (b.height ?? 10) < 8.0
+    const bucket = isLowStructure ? chunk.nocast : chunk.cast
     const seed = hashStr(b.id)
     const matClass = classifyMaterial(b.material)
     appendBuildingPart(b, seed, bucket[matClass], bucket.roof, collisionEdges)
@@ -932,8 +944,10 @@ export function buildRealWorldBuildings(
     if (b.parts && b.parts.length > 0) {
       for (let i = 0; i < b.parts.length; i++) {
         const part = b.parts[i]
+        const partLow = skipLowShadows && (part.height ?? 10) < 8.0 && (part.min_height ?? 0) < 8.0
+        const partBucket = partLow ? chunk.nocast : chunk.cast
         const pMatClass = classifyMaterial(part.material ?? b.material)
-        appendBuildingPart(part, (seed + (i + 1) * 0.17) % 1, bucket[pMatClass], bucket.roof, collisionEdges)
+        appendBuildingPart(part, (seed + (i + 1) * 0.17) % 1, partBucket[pMatClass], partBucket.roof, collisionEdges)
       }
     }
   }
@@ -941,17 +955,25 @@ export function buildRealWorldBuildings(
   const raycastMeshes: THREE.Mesh[] = []
   const meshEntries: { mesh: THREE.Mesh; origMat: THREE.ShaderMaterial }[] = []
 
-  for (const [chunkKey, bucket] of chunks.entries()) {
-    for (const matKey of ['glass', 'brick', 'concrete', 'plaster', 'roof'] as const) {
-      const geo = finalizeGeometry(bucket[matKey])
-      if (!geo) continue
-      const mesh = new THREE.Mesh(geo, materials[matKey])
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      mesh.name = `RWBuildings_${chunkKey}_${matKey}`
-      group.add(mesh)
-      raycastMeshes.push(mesh)
-      meshEntries.push({ mesh, origMat: materials[matKey] })
+  for (const [chunkKey, chunk] of chunks.entries()) {
+    for (const [tierKey, bucket] of [
+      ['cast', chunk.cast],
+      ['nocast', chunk.nocast],
+    ] as const) {
+      const castShadow = tierKey === 'cast'
+      for (const matKey of ['glass', 'brick', 'concrete', 'plaster', 'roof'] as const) {
+        const geo = finalizeGeometry(bucket[matKey])
+        if (!geo) continue
+        geo.computeBoundingSphere()
+        const mesh = new THREE.Mesh(geo, materials[matKey])
+        mesh.castShadow = castShadow
+        mesh.receiveShadow = true
+        mesh.frustumCulled = true
+        mesh.name = `RWBuildings_${chunkKey}_${matKey}${castShadow ? '' : '_nocast'}`
+        group.add(mesh)
+        raycastMeshes.push(mesh)
+        meshEntries.push({ mesh, origMat: materials[matKey] })
+      }
     }
   }
 

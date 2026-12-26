@@ -32,6 +32,7 @@ from backend.rl.compute_budget import (
     extract_thermal_throttle_multiplier,
     validate_hardware_model_realism,
 )
+from backend.rl.readiness import TrainingReadinessError, validate_training_readiness
 from backend.rl.eval_suite import run_multi_model_eval_suite
 from backend.rl.hardware_selector import (
     probe_hardware_capabilities,
@@ -231,6 +232,13 @@ class ValidateConfigPayload(BaseModel):
     tdp_w: Optional[float] = None
 
 
+class ReadinessCheckPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    rl_config: Optional[RLConfig] = None
+    execution_mode: Optional[str] = None
+
+
 # --- RL Control ---
 
 @rl_router.get("/api/rl/models")
@@ -252,7 +260,11 @@ async def list_rl_models(
                 model_id=entry.model_id,
                 include_suggestions=False,
             )
-            item["compatible"] = bool(check.valid)
+            item["compatible"] = bool(check.fit_level != "not_fit")
+            item["fit_level"] = check.fit_level
+            item["fit_label"] = check.fit_label
+            item["fit_ratios"] = dict(check.fit_ratios)
+            item["warnings"] = list(check.warnings)
             item["compatibility_reason"] = check.reason
             item["bottleneck"] = check.bottleneck
             if check.budget is not None:
@@ -292,9 +304,30 @@ async def validate_rl_config(payload: Optional[ValidateConfigPayload] = None) ->
         execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
     )
     body = res.to_dict()
-    if not res.valid:
+    if res.fit_level == "not_fit":
         return JSONResponse(status_code=422, content=body)
     return body
+
+
+@rl_router.post("/api/rl/readiness")
+async def check_rl_readiness(payload: Optional[ReadinessCheckPayload] = None) -> Dict[str, Any]:
+    """Fix #1: Run pre-flight training readiness checks across robot, env, model, and parameters."""
+    mgr = get_rl_manager()
+    robot, env = _active_robot_and_env()
+    req = payload or ReadinessCheckPayload()
+    cfg = req.rl_config or mgr.config
+    ssh_connected = mgr.is_remote_ssh_active()
+    exec_mode = req.execution_mode or ("remote_ssh" if ssh_connected else "local")
+    res = validate_training_readiness(
+        robot=robot,
+        env=env,
+        rl_config=cfg,
+        ssh_connected=ssh_connected,
+        ssh_config=get_ssh_runner().get_active_config(),
+        real_world_scene=getattr(mgr.engine, "_rw_scene", None),
+        execution_mode=exec_mode,
+    )
+    return res.to_dict()
 
 
 @rl_router.get("/api/rl/compute-budget")
@@ -352,6 +385,8 @@ async def start_rl(payload: Optional[Dict[str, Any]] = None) -> Any:
     try:
         return mgr.start(override_cfg=payload or None)
     except UnrealisticHardwareConfigError as exc:
+        return JSONResponse(status_code=422, content=exc.to_response_dict())
+    except TrainingReadinessError as exc:
         return JSONResponse(status_code=422, content=exc.to_response_dict())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
