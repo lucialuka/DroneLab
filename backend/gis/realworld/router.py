@@ -10,7 +10,6 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from backend.gis.earth_thermal import resolve_earth_thermal, resolve_earth_thermal_offline
 from backend.gis.realworld.builder import (
     BuildRealWorldRequest,
     get_job,
@@ -80,6 +79,8 @@ async def geo_earth_thermal(
     location_name: str = Query(default=""),
     live: bool = Query(default=True),
 ) -> Dict[str, Any]:
+    from backend.gis.earth_thermal import resolve_earth_thermal
+
     cond = await resolve_earth_thermal(
         lat=lat,
         lon=lon,
@@ -202,6 +203,8 @@ async def get_scene_json(scene_id: str) -> Dict[str, Any]:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     if "earth_thermal" not in scene and isinstance(scene.get("origin"), dict):
+        from backend.gis.earth_thermal import resolve_earth_thermal_offline
+
         orig = scene["origin"]
         scene = dict(scene)
         scene["earth_thermal"] = resolve_earth_thermal_offline(
