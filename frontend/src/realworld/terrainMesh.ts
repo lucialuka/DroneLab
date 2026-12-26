@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { resolveAssetUrl } from '@/lib/runtimeConfig'
 import type { ShaderMode } from '@/types/dronelab'
-import type { RealWorldQuality, RealWorldScene } from '@/types/realworld'
+import type { RealWorldBathymetry, RealWorldQuality, RealWorldScene } from '@/types/realworld'
 import { generateFixtureImageryDataUrl } from './fixtures/demoScene'
 
 export interface RealWorldTerrainRig {
@@ -14,6 +14,7 @@ export interface RealWorldTerrainRig {
   setNightFactor: (night: number) => void
   setCameraPos: (pos: THREE.Vector3) => void
   setFog: (color: THREE.Color, density: number) => void
+  setTime: (elapsed: number) => void
   dispose: () => void
 }
 
@@ -62,7 +63,9 @@ export function buildRealWorldTerrain(
   heights: Float32Array,
   quality: RealWorldQuality,
   maxAnisotropy: number,
+  bathymetry?: RealWorldBathymetry | null,
 ): RealWorldTerrainRig {
+  const effectiveBathy = bathymetry !== undefined ? bathymetry : (sceneData.bathymetry ?? null)
   const group = new THREE.Group()
   group.name = 'RealWorldTerrain'
 
@@ -143,6 +146,9 @@ export function buildRealWorldTerrain(
     uCamPos: { value: new THREE.Vector3() },
     uFogColor: { value: new THREE.Color('#8db4d8') },
     uFogDensity: { value: 0.00035 },
+    uSeaLevelZ: { value: effectiveBathy?.sea_level_z ?? 0.0 },
+    uHasMarine: { value: effectiveBathy?.has_marine ? 1.0 : 0.0 },
+    uTime: { value: 0.0 },
   }
 
   if (imgUrl) {
@@ -193,6 +199,9 @@ export function buildRealWorldTerrain(
       uniform vec3 uCamPos;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
+      uniform float uSeaLevelZ;
+      uniform float uHasMarine;
+      uniform float uTime;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
@@ -204,6 +213,11 @@ export function buildRealWorldTerrain(
         return fract(p.x * p.y);
       }
 
+      vec2 hash22(vec2 p) {
+        p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+        return fract(sin(p) * 43758.5453);
+      }
+
       float valueNoise(vec2 p) {
         vec2 i = floor(p);
         vec2 f = fract(p);
@@ -213,6 +227,29 @@ export function buildRealWorldTerrain(
         float c = hash21(i + vec2(0.0, 1.0));
         float d = hash21(i + vec2(1.0, 1.0));
         return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      float voronoiCaustic(vec2 p, float t) {
+        vec2 n = floor(p);
+        vec2 f = fract(p);
+        float md1 = 8.0;
+        float md2 = 8.0;
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 o = hash22(n + g);
+            o = 0.5 + 0.42 * sin(t * 0.85 + 6.28318 * o);
+            vec2 r = g + o - f;
+            float d = dot(r, r);
+            if (d < md1) {
+              md2 = md1;
+              md1 = d;
+            } else if (d < md2) {
+              md2 = d;
+            }
+          }
+        }
+        return exp(-max(sqrt(md2) - sqrt(md1), 0.0) * 6.5);
       }
 
       vec3 thermalPalette(float t) {
@@ -232,6 +269,7 @@ export function buildRealWorldTerrain(
         float dist = length(vWorldPos - uCamPos);
         float h = vWorldPos.y;
         float t = clamp((h - uMinZ) / max(uMaxZ - uMinZ, 1.0), 0.0, 1.0);
+        float slope = 1.0 - clamp(N.y, 0.0, 1.0);
 
         // Close-range micro-detail perturbation (fades out beyond 180m)
         float detailWeight = 1.0 - smoothstep(35.0, 180.0, dist);
@@ -268,6 +306,74 @@ export function buildRealWorldTerrain(
 
         vec3 col = albedo * light * hemiTint;
 
+        // Bathymetric seafloor shading below uSeaLevelZ (1.5 m smooth shoreline band)
+        if (uHasMarine > 0.5 && h < uSeaLevelZ + 0.75) {
+          float depth = uSeaLevelZ - h;
+          float shoreBlend = smoothstep(-0.75, 0.75, depth);
+          float d = max(depth, 0.0);
+
+          float nPatch = valueNoise(vWorldPos.xz * 0.045);
+          float nFine = valueNoise(vWorldPos.xz * 0.22 + vec2(4.2, 9.1));
+
+          // 1) Shallow shelf (0-25 m): sunlit warm sand & reef limestone + animated caustics
+          vec3 warmSand = vec3(0.76, 0.69, 0.52);
+          vec3 reefLimestone = vec3(0.34, 0.58, 0.55);
+          vec3 shelfAlbedo = mix(warmSand, reefLimestone, smoothstep(0.32, 0.72, nPatch * 0.7 + nFine * 0.3));
+          shelfAlbedo = mix(shelfAlbedo, vec3(0.46, 0.44, 0.38), smoothstep(0.28, 0.68, slope));
+          float shelfLight = mix(mix(0.42, 1.18, ndotl), 0.20, uNightFactor);
+          vec3 shelfCol = shelfAlbedo * shelfLight * vec3(0.84, 0.99, 1.02);
+
+          if (d < 50.0) {
+            float cFade = (1.0 - smoothstep(14.0, 48.0, d)) * mix(1.0, 0.2, uNightFactor);
+            float vCaustic = voronoiCaustic(vWorldPos.xz * 0.14 + vec2(uTime * 0.12, -uTime * 0.09), uTime * 1.1);
+            float sVal = max(0.0, sin(vWorldPos.x * 0.35 + uTime * 1.25) * cos(vWorldPos.z * 0.29 - uTime * 1.05));
+            float sCaustic = sVal * sVal;
+            float caustic = clamp(vCaustic * 0.75 + sCaustic * 0.45, 0.0, 1.35) * cFade * (0.38 + 0.62 * max(L.y, 0.25));
+            shelfCol += vec3(0.36, 0.88, 0.95) * caustic * 0.52;
+          }
+
+          // 2) Mid continental slope (25-300 m): teal-slate rock strata & subtle bathymetric contours
+          float strataBand = 0.5 + 0.5 * sin(h * 0.42 + nPatch * 3.2);
+          vec3 midTeal = vec3(0.09, 0.28, 0.36);
+          vec3 midSlate = vec3(0.06, 0.15, 0.24);
+          vec3 midAlbedo = mix(midSlate, midTeal, 0.35 + 0.45 * strataBand + 0.2 * nFine);
+          float midLight = mix(0.36, 1.08, pow(max(ndotl, 0.0001), 0.9)) * mix(1.0, 0.35, uNightFactor);
+          vec3 midCol = midAlbedo * midLight + vec3(0.04, 0.14, 0.20) * (1.0 - slope) * 0.35;
+
+          float minor25 = 1.0 - smoothstep(0.018, 0.055, abs(fract(d / 25.0 + 0.5) - 0.5));
+          float major100 = 1.0 - smoothstep(0.012, 0.04, abs(fract(d / 100.0 + 0.5) - 0.5));
+          float midContourFade = smoothstep(8.0, 28.0, d) * (1.0 - smoothstep(260.0, 380.0, d));
+          midCol += vec3(0.18, 0.68, 0.82) * (minor25 * 0.18 + major100 * 0.34) * midContourFade;
+
+          // 3) Deep ocean / abyssal trench (>300 m): deep indigo-slate basaltic ridges with crisp slope shading
+          float ridgeSignal = smoothstep(0.12, 0.62, slope);
+          vec3 abyssBase = vec3(0.032, 0.052, 0.125);
+          vec3 abyssRidge = vec3(0.088, 0.135, 0.245);
+          vec3 deepAlbedo = mix(abyssBase, abyssRidge, ridgeSignal * 0.78 + nPatch * 0.22);
+          float deepRelief = 0.28 + 0.95 * pow(max(dot(N, normalize(vec3(L.x, max(L.y, 0.45), L.z))), 0.0001), 0.85);
+          vec3 deepCol = deepAlbedo * deepRelief;
+          // Subtle rim/crease highlight so submarine canyons & trenches stay vivid
+          deepCol += vec3(0.07, 0.20, 0.38) * smoothstep(0.28, 0.78, slope) * (0.4 + 0.6 * ndotl);
+          float minor100 = 1.0 - smoothstep(0.016, 0.05, abs(fract(d / 100.0 + 0.5) - 0.5));
+          float major500 = 1.0 - smoothstep(0.012, 0.038, abs(fract(d / 500.0 + 0.5) - 0.5));
+          deepCol += vec3(0.22, 0.54, 0.90) * (minor100 * 0.14 + major500 * 0.32) * smoothstep(220.0, 360.0, d);
+
+          // Blend depth bands cleanly
+          vec3 bathyCol = mix(shelfCol, midCol, smoothstep(18.0, 34.0, d));
+          bathyCol = mix(bathyCol, deepCol, smoothstep(240.0, 380.0, d));
+
+          // Retain subtle hint of ocean_base imagery when present so real reefs/shoals add variation
+          if (uHasImagery > 0.5) {
+            float imgInfluence = mix(0.20, 0.08, smoothstep(20.0, 260.0, d));
+            bathyCol = mix(bathyCol, bathyCol * (0.78 + 0.48 * albedo), imgInfluence);
+          }
+
+          // Subtle wet shoreline darkening at 0m transition
+          float wetD = depth / 0.85;
+          float wetBand = exp(-(wetD * wetD)) * 0.22;
+          col = mix(col * (1.0 - wetBand), bathyCol, shoreBlend);
+        }
+
         if (uMode == 2) {
           // Contour mode (ONLY when explicitly toggled)
           float minorDist = abs(fract(h * 0.5 + 0.5) - 0.5);
@@ -281,9 +387,17 @@ export function buildRealWorldTerrain(
           col = thermalPalette(thermal);
         }
 
-        // Atmospheric distance fog
-        float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-        col = mix(col, uFogColor, clamp(fogAmt, 0.0, 0.92));
+        // Underwater spectral blue-teal absorption when camera is submerged, else atmospheric sky fog
+        if (uHasMarine > 0.5 && uCamPos.y < uSeaLevelZ) {
+          float camDepth = max(0.0, uSeaLevelZ - uCamPos.y);
+          float depthTint = clamp(camDepth / 180.0, 0.0, 1.0);
+          vec3 uwFog = mix(vec3(0.024, 0.145, 0.220), vec3(0.010, 0.055, 0.115), depthTint);
+          vec3 transmittance = exp(-dist * vec3(0.042, 0.013, 0.0078));
+          col = mix(uwFog, col * clamp(transmittance, 0.12, 1.0), clamp(exp(-dist * 0.0085), 0.04, 1.0));
+        } else {
+          float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+          col = mix(col, uFogColor, clamp(fogAmt, 0.0, 0.92));
+        }
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -331,6 +445,9 @@ export function buildRealWorldTerrain(
     setFog: (color: THREE.Color, density: number) => {
       uniforms.uFogColor.value.copy(color)
       uniforms.uFogDensity.value = density
+    },
+    setTime: (elapsed: number) => {
+      uniforms.uTime.value = elapsed
     },
     dispose: () => {
       geo.dispose()

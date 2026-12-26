@@ -35,10 +35,24 @@ const PRESET_SPANS_M = [
   { label: '4km', meters: 4000 },
 ] as const
 
-const FILTER_CHIPS = ['All', 'Asia', 'Europe', 'Americas', 'Nature', 'Landmarks'] as const
+const FILTER_CHIPS = ['All', 'Asia', 'Europe', 'Americas', 'Marine', 'Nature', 'Landmarks'] as const
 type FilterChip = (typeof FILTER_CHIPS)[number]
 
-const NATURE_TAGS = new Set(['Mountain', 'Alpine', 'Canyon', 'Fjord', 'Coastal', 'River', 'Island', 'Waterfront'])
+const NATURE_TAGS = new Set([
+  'Mountain',
+  'Alpine',
+  'Canyon',
+  'Fjord',
+  'Coastal',
+  'River',
+  'Island',
+  'Waterfront',
+  'Reef',
+  'Trench',
+  'Ridge',
+  'Caldera',
+  'Ocean',
+])
 const LANDMARK_TAGS = new Set(['Landmark', 'Historic', 'Skyline', 'Bridge', 'Harbour', 'Canals'])
 
 const BUILD_STAGES: { id: RealWorldJobStage; label: string }[] = [
@@ -125,6 +139,7 @@ interface GlobePointItem {
   name: string
   country: string
   tag: string
+  region?: string
   lat: number
   lng: number
   defaultSpanM: number
@@ -156,6 +171,7 @@ function InteractiveGlobeView({
       name: p.name,
       country: p.country,
       tag: p.tag,
+      region: p.region,
       lat: p.lat,
       lng: p.lon,
       defaultSpanM: p.defaultSpanM ?? 1200,
@@ -191,7 +207,11 @@ function InteractiveGlobeView({
       .atmosphereAltitude(0.18)
       .pointLat('lat')
       .pointLng('lng')
-      .pointColor((d: object) => ((d as GlobePointItem).isCustom ? '#10b981' : '#38bdf8'))
+      .pointColor((d: object) => {
+        const p = d as GlobePointItem
+        if (p.isCustom) return '#10b981'
+        return p.region === 'Marine' ? '#2dd4bf' : '#38bdf8'
+      })
       .pointAltitude((d: object) => ((d as GlobePointItem).isCustom ? 0.045 : 0.018))
       .pointRadius((d: object) => ((d as GlobePointItem).isCustom ? 0.55 : 0.34))
       .pointLabel((d: object) => {
@@ -268,7 +288,7 @@ function InteractiveGlobeView({
       <div ref={hostRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
       <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-full border border-white/12 bg-black/65 px-3 py-1 text-[11px] font-medium text-cyan-200 backdrop-blur-md">
         <span className="h-2 w-2 rounded-full bg-cyan-400" />
-        3D Earth · Click anywhere to drop a pin or click a blue beacon
+        3D Earth · Click land or any ocean to drop a pin · Teal beacons = Marine bathymetry
       </div>
     </div>
   )
@@ -279,6 +299,7 @@ function SatelliteMapView({
   centerLon,
   bbox,
   showOsmLabels,
+  showOceanBathymetry,
   drawTool,
   onBBoxChange,
   onCursorMove,
@@ -288,6 +309,7 @@ function SatelliteMapView({
   centerLon: number
   bbox: RealWorldBBox
   showOsmLabels: boolean
+  showOceanBathymetry: boolean
   drawTool: 'select' | 'rectangle'
   onBBoxChange: (next: RealWorldBBox) => void
   onCursorMove: (lat: number, lon: number) => void
@@ -320,6 +342,13 @@ function SatelliteMapView({
             maxzoom: 19,
             attribution: 'Imagery © Esri',
           },
+          ocean_base: {
+            type: 'raster',
+            tiles: [apiUrl('/api/geo/tiles/ocean_base/{z}/{x}/{y}')],
+            tileSize: 256,
+            maxzoom: 13,
+            attribution: 'Ocean Bathymetry © Esri',
+          },
           osm: {
             type: 'raster',
             tiles: [apiUrl('/api/geo/tiles/osm/{z}/{x}/{y}')],
@@ -335,6 +364,16 @@ function SatelliteMapView({
             source: 'imagery',
             minzoom: 0,
             maxzoom: 22,
+          },
+          {
+            id: 'ocean-bathymetry-layer',
+            type: 'raster',
+            source: 'ocean_base',
+            minzoom: 0,
+            maxzoom: 22,
+            paint: {
+              'raster-opacity': showOceanBathymetry ? 0.92 : 0,
+            },
           },
           {
             id: 'osm-labels-overlay',
@@ -501,6 +540,15 @@ function SatelliteMapView({
     }
   }, [showOsmLabels])
 
+  // Toggle ocean bathymetry overlay opacity
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !map.isStyleLoaded()) return
+    if (map.getLayer('ocean-bathymetry-layer')) {
+      map.setPaintProperty('ocean-bathymetry-layer', 'raster-opacity', showOceanBathymetry ? 0.92 : 0)
+    }
+  }, [showOceanBathymetry])
+
   // Switch TerraDraw mode between select (drag/resize) and rectangle (draw new)
   useEffect(() => {
     const draw = drawRef.current
@@ -614,6 +662,7 @@ export function GlobeMapPicker({
     loading: boolean
   } | null>(null)
   const [showOsmLabels, setShowOsmLabels] = useState(true)
+  const [showOceanBathymetry, setShowOceanBathymetry] = useState(false)
   const [drawTool, setDrawTool] = useState<'select' | 'rectangle'>('select')
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null)
   const [loadingCachedId, setLoadingCachedId] = useState<string | null>(null)
@@ -682,6 +731,8 @@ export function GlobeMapPicker({
     return FEATURED_PLACES.filter((p) => {
       if (regionFilter === 'Asia' || regionFilter === 'Europe' || regionFilter === 'Americas') {
         if (p.region !== regionFilter) return false
+      } else if (regionFilter === 'Marine') {
+        if (p.region !== 'Marine' && !p.tags?.includes('Marine')) return false
       } else if (regionFilter === 'Nature') {
         if (!NATURE_TAGS.has(p.tag)) return false
       } else if (regionFilter === 'Landmarks') {
@@ -692,17 +743,28 @@ export function GlobeMapPicker({
         p.name.toLowerCase().includes(q) ||
         p.country.toLowerCase().includes(q) ||
         p.tag.toLowerCase().includes(q) ||
-        p.region.toLowerCase().includes(q)
+        p.region.toLowerCase().includes(q) ||
+        Boolean(p.tags?.some((t) => t.toLowerCase().includes(q)))
       )
     })
   }, [regionFilter, sidebarFilter])
 
   const openAreaOnMap = useCallback(
-    (lat: number, lon: number, name: string, spanM = 1000, explicitBbox?: RealWorldBBox) => {
+    (
+      lat: number,
+      lon: number,
+      name: string,
+      spanM = 1000,
+      explicitBbox?: RealWorldBBox,
+      enableBathymetry?: boolean,
+    ) => {
       setPlaceName(name)
       setCenterLat(lat)
       setCenterLon(lon)
       setBbox(explicitBbox ?? bboxFromCenterAndMeters(lat, lon, spanM))
+      if (enableBathymetry !== undefined) {
+        setShowOceanBathymetry(enableBathymetry)
+      }
       setViewMode('map')
       setDropdownOpen(false)
     },
@@ -753,9 +815,11 @@ export function GlobeMapPicker({
     try {
       const rev = await realworldApi.reverseGeo(lat, lon, ac.signal)
       if (!ac.signal.aborted) {
-        const label =
-          rev.display_name?.split(',').slice(0, 2).join(', ').trim() ||
-          `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`
+        const raw = rev.display_name?.trim() ?? ''
+        const isOceanFallback = !raw || /unable to geocode|unknown/i.test(raw)
+        const label = isOceanFallback
+          ? `Ocean Point · ${lat.toFixed(4)}°, ${lon.toFixed(4)}°`
+          : raw.split(',').slice(0, 2).join(', ').trim()
         setDroppedPin({ lat, lon, label, loading: false })
       }
     } catch {
@@ -865,7 +929,7 @@ export function GlobeMapPicker({
             className="cursor-pointer rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-neutral-300 transition hover:bg-white/10 hover:text-white"
             title="Toggle curated places sidebar"
           >
-            {sidebarOpen ? 'Hide Places' : 'Places (66)'}
+            {sidebarOpen ? 'Hide Places' : `Places (${FEATURED_PLACES.length})`}
           </button>
 
           <div className="hidden items-center gap-0.5 rounded-full border border-white/12 bg-black/60 p-0.5 sm:flex">
@@ -1000,7 +1064,7 @@ export function GlobeMapPicker({
               </div>
             )}
 
-            {/* Curated 66 Featured Places */}
+            {/* Curated Featured Places */}
             <div className="flex min-h-0 flex-1 flex-col p-2.5">
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-[10px] font-semibold tracking-wider text-neutral-400 uppercase">
@@ -1037,7 +1101,16 @@ export function GlobeMapPicker({
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => openAreaOnMap(p.lat, p.lon, p.name, p.defaultSpanM ?? 1200)}
+                      onClick={() =>
+                        openAreaOnMap(
+                          p.lat,
+                          p.lon,
+                          p.name,
+                          p.defaultSpanM ?? 1200,
+                          undefined,
+                          p.region === 'Marine' ? true : undefined,
+                        )
+                      }
                       className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
                         active
                           ? 'border-cyan-400/65 bg-cyan-500/15'
@@ -1050,7 +1123,11 @@ export function GlobeMapPicker({
                           {p.country} · {p.region}
                         </div>
                       </div>
-                      <span className="shrink-0 rounded-full border border-white/10 bg-black/40 px-1.5 py-0.5 text-[9px] text-cyan-300">
+                      <span
+                        className={`shrink-0 rounded-full border border-white/10 bg-black/40 px-1.5 py-0.5 text-[9px] ${
+                          p.region === 'Marine' ? 'text-teal-300' : 'text-cyan-300'
+                        }`}
+                      >
                         {p.tag}
                       </span>
                     </button>
@@ -1068,7 +1145,17 @@ export function GlobeMapPicker({
               <InteractiveGlobeView
                 places={filteredPlaces}
                 droppedPin={droppedPin}
-                onSelectPlace={(lat, lon, name, spanM) => openAreaOnMap(lat, lon, name, spanM)}
+                onSelectPlace={(lat, lon, name, spanM) => {
+                  const matched = FEATURED_PLACES.find((p) => p.name === name)
+                  openAreaOnMap(
+                    lat,
+                    lon,
+                    name,
+                    spanM,
+                    undefined,
+                    matched?.region === 'Marine' ? true : undefined,
+                  )
+                }}
                 onDropPin={handleGlobeDropPin}
               />
 
@@ -1090,7 +1177,16 @@ export function GlobeMapPicker({
                     size="sm"
                     material="tinted"
                     className="bg-go text-go-ink"
-                    onClick={() => openAreaOnMap(droppedPin.lat, droppedPin.lon, droppedPin.label, 1000)}
+                    onClick={() =>
+                      openAreaOnMap(
+                        droppedPin.lat,
+                        droppedPin.lon,
+                        droppedPin.label,
+                        droppedPin.label.startsWith('Ocean Point') ? 3000 : 1000,
+                        undefined,
+                        droppedPin.label.startsWith('Ocean Point') ? true : undefined,
+                      )
+                    }
                   >
                     Select Area Here →
                   </GlassButton>
@@ -1156,6 +1252,19 @@ export function GlobeMapPicker({
                 >
                   Labels {showOsmLabels ? 'ON' : 'OFF'}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOceanBathymetry((v) => !v)}
+                  className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md transition ${
+                    showOceanBathymetry
+                      ? 'border-teal-400/55 bg-teal-500/20 text-teal-200'
+                      : 'border-white/15 bg-black/75 text-neutral-400 hover:text-white'
+                  }`}
+                  title="Toggle Esri World Ocean Base bathymetry tiles"
+                >
+                  Ocean Bathymetry {showOceanBathymetry ? 'ON' : 'OFF'}
+                </button>
               </div>
 
               {/* Live Cursor Lat/Lon Readout */}
@@ -1172,6 +1281,7 @@ export function GlobeMapPicker({
                   centerLon={centerLon}
                   bbox={bbox}
                   showOsmLabels={showOsmLabels}
+                  showOceanBathymetry={showOceanBathymetry}
                   drawTool={drawTool}
                   onBBoxChange={setBbox}
                   onCursorMove={(lat, lon) => setCursorCoords({ lat, lon })}
