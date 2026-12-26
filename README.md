@@ -14,7 +14,7 @@
 <p>
   <a href="https://dronelab-web.lucaf.me"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: dronelab-web.lucaf.me" /></a>
   <a href="https://github.com/lucialuka/DroneLab/releases"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
-  <img src="docs/assets/badges/robots-en.svg" alt="Robots: 25+ Ready to Fly" />
+  <img src="docs/assets/badges/robots-en.svg" alt="Robots: 92 designs" />
   <img src="docs/assets/badges/earth-en.svg" alt="Worlds: 3D Real Earth" />
   <img src="docs/assets/badges/lucia-en.svg" alt="AI Co-Pilot: Lucia" />
 </p>
@@ -39,11 +39,11 @@
 
 ## 🔥 Why You'll Love DroneLab
 
-- **25+ Ready-to-Fly Robots** — Start instantly with the **Holybro X500 V2**, or switch to racing quads, VTOLs, fixed-wing aircraft, rovers, quadrupeds, humanoids, and underwater ROVs.
-- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas like *Alpine Canyon & River*, or generate real terrain and city skylines straight from the interactive 3D Earth picker.
+- **92 Simulation-Ready Designs** — Start with the **Holybro X500 V2** or browse 63 designs in **Device → Fleet → Warehouse**. The full catalog includes 36 sourced 3D meshes.
+- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas or use the interactive 3D Earth picker to load real terrain and local atmospheric conditions.
 - **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
 - **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
-- **Zero-Friction Training & Export** — Train autonomous flight policies live in the studio, take over mid-flight to teach by example, and export clean datasets (JSONL, CSV, Parquet, NPZ, LeRobot) or ONNX models.
+- **Local and SSH Training & Export** — Train autonomous flight policies on your Mac or an SSH host. Tune eight reward profiles, take over mid-flight, and export datasets or ONNX models.
 
 ---
 
@@ -55,7 +55,7 @@
       <img src="docs/assets/studio-device.png" alt="Device Studio and Lucia AI" width="100%" />
       <br />
       <strong>1. Customize Your Machine</strong><br />
-      <sub>Swap between 25+ robots, tune batteries and 3D LiDAR sensors, or ask Lucia to redesign your craft on the spot.</sub>
+      <sub>Choose from 92 designs, tune battery and thermal settings, or ask Lucia to edit your airframe.</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D Interactive Earth Globe" width="100%" />
@@ -94,6 +94,8 @@ Head straight to **[dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)** and 
 
 Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
 
+Source version **v1.2.1** · [Release notes](docs/releases/v1.2.1.md)
+
 | Mac Architecture | Direct Download |
 | :--- | :--- |
 | **Apple Silicon** (`M1 / M2 / M3 / M4`) | [![Download arm64](docs/assets/badges/dmg-arm64.svg)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
@@ -110,6 +112,15 @@ xattr -dr com.apple.quarantine /Applications/DroneLab.app
 
 See [`docs/DESKTOP.md`](docs/DESKTOP.md) for full Mac app details and release checksums.
 </details>
+
+```mermaid
+flowchart LR
+  Web[Open Web Studio] --> Device[Choose a design]
+  Mac[Open the Mac app] --> Device
+  Device --> World[Set up the world]
+  World --> Train[Fly or train]
+  Train --> Export[Export datasets or policies]
+```
 
 ---
 
@@ -128,7 +139,7 @@ Open the studio, hit **Start Preview** (or press `M`), and take the sticks:
 
 ## 🤖 Ask Lucia Anything
 
-Lucia lives in the right-hand panel and works out of the box via the free DroneLab relay (or connect your own API key anytime). Try asking her:
+Lucia lives in the right-hand panel. She handles common workspace commands locally and can use the DroneLab relay or your own API key for open-ended help. Try asking her:
 
 > *"Design a light 5-inch racing quad with a 4S pack."*  
 > *"Make it foggy with 8 m/s crosswind."*  
@@ -148,6 +159,7 @@ Want to run DroneLab from source, run the test suite, or contribute features and
 - **Contributor Guide & Local Source Setup:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)
 - **Mac Desktop Guide:** [`docs/DESKTOP.md`](docs/DESKTOP.md)
 - **Deployment Guide:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **MCP Setup:** [`docs/MCP.md`](docs/MCP.md)
 - **Architecture Overview:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
 <div align="center">

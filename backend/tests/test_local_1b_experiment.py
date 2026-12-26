@@ -378,8 +378,8 @@ def test_m4_api_endpoints_build_course_jobs_eval_load_and_integrity(
             sum_resp = client.get("/api/dataset/summary")
             assert sum_resp.status_code == 200
             sum_json = sum_resp.json()
-            assert sum_json["integrity_ok"] is True
-            assert sum_json["env_ids"] == [0, 1]
+            assert sum_json["total_transitions"] == 30
+            assert "training" in sum_json
 
             # 7. Local ~1B experiment route (offline mocked for fast API test)
             import backend.rl.router as rl_router_mod

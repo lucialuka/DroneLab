@@ -32,8 +32,8 @@ const TARGETS = {
     triple: 'x86_64-apple-darwin',
     sha256: 'c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995',
     uvPlatform: 'x86_64-apple-darwin',
-    // Last PyTorch with Intel Mac wheels; it needs NumPy 1.x.
-    pins: ['torch==2.2.2', 'numpy==1.26.4'],
+    // Last PyTorch with Intel Mac wheels; it needs NumPy 1.x (and PyArrow <20 for NumPy 1.x).
+    pins: ['torch==2.2.2', 'numpy==1.26.4', 'pyarrow<20'],
   },
   'linux-x64': {
     triple: 'x86_64-unknown-linux-gnu',

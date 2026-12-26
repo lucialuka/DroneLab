@@ -12,6 +12,7 @@ __pycache__/
 .DS_Store
 *.log
 DroneLab_Workspace/
+warehouse/
 
 # Local agent/skill scratch, not part of the open-source tree
 .gemini-task/
@@ -27,3 +28,4 @@ desktop/release/
 desktop/engine/
 desktop/.cache/
 desktop/build/icon.icns
+

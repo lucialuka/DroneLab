@@ -46,15 +46,15 @@ test('validation rejects identical UI and API ports', () => {
 test('artifact filenames include both arm64 and x64 .dmg and .zip outputs', () => {
   const artifacts = getMacArtifactFilenames({
     ...DEFAULT_BUILD_CONFIG,
-    version: '1.2.0',
+    version: '1.2.1',
     architectures: ['arm64', 'x64'],
     includeAutoUpdateZip: true,
   });
   assert.equal(artifacts.length, 2);
-  assert.equal(artifacts[0].dmg, 'DroneLab-1.2.0-arm64.dmg');
-  assert.equal(artifacts[0].zip, 'DroneLab-1.2.0-arm64-mac.zip');
-  assert.equal(artifacts[1].dmg, 'DroneLab-1.2.0-x64.dmg');
-  assert.equal(artifacts[1].zip, 'DroneLab-1.2.0-x64-mac.zip');
+  assert.equal(artifacts[0].dmg, 'DroneLab-1.2.1-arm64.dmg');
+  assert.equal(artifacts[0].zip, 'DroneLab-1.2.1-arm64-mac.zip');
+  assert.equal(artifacts[1].dmg, 'DroneLab-1.2.1-x64.dmg');
+  assert.equal(artifacts[1].zip, 'DroneLab-1.2.1-x64-mac.zip');
 });
 
 test('rendered electron-builder.yml reflects Intel + Apple Silicon targets, signing mode, and GitHub release channel', () => {

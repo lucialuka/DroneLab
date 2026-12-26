@@ -14,7 +14,7 @@
 <p>
   <a href="https://dronelab-web.lucaf.me"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: dronelab-web.lucaf.me" /></a>
   <a href="https://github.com/lucialuka/DroneLab/releases"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
-  <img src="docs/assets/badges/robots-zh.svg" alt="内置机型: 25+ 款机器人" />
+  <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：92 款仿真机型" />
   <img src="docs/assets/badges/earth-zh.svg" alt="真实世界: 3D 地球取景" />
   <img src="docs/assets/badges/lucia-zh.svg" alt="AI 副驾驶: Lucia" />
 </p>
@@ -37,6 +37,16 @@
 
 ---
 
+## 🔥 为什么你会爱上 DroneLab
+
+- **92 款可直接仿真的机型** — 从 **Holybro X500 V2** 开始，或在 **Device → Fleet → Warehouse** 中浏览 63 款机型。完整目录包含 36 个来自上游项目的 3D 网格模型。
+- **真实地球 3D 飞行场** — 在 6 个预设场景中试飞，或通过 3D 地球仪加载真实地形及当地大气条件。
+- **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
+- **拖入你自己的 3D 模型** — 支持直接拖入 URDF、SDF、MJCF、STEP、USD、网格模型或 PX4 配置文件，让你的原创作品立刻在 3D 世界里动起来。
+- **本地与 SSH 训练及导出** — 在 Mac 或 SSH 主机上训练自主飞行策略。可调整八套奖励配置，在飞行中手动接管，并导出数据集或 ONNX 模型。
+
+---
+
 ## ✨ 工作室一览
 
 <table>
@@ -45,7 +55,7 @@
       <img src="docs/assets/studio-device.png" alt="机型配置与 Lucia AI 面板" width="100%" />
       <br />
       <strong>1. 自由定制你的机型</strong><br />
-      <sub>在 25+ 款机器人间一键切换，调节电池与 3D 激光雷达，或直接让 Lucia 帮你现场改装。</sub>
+      <sub>从 92 款机型中选择，调节电池与热模型设置，或让 Lucia 修改机体。</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D 互动地球选点" width="100%" />
@@ -72,16 +82,6 @@
 
 ---
 
-## 🔥 为什么你会爱上 DroneLab
-
-- **25+ 款开箱即飞的机器人** — 默认即可起飞 **Holybro X500 V2**，还可随时切换穿越机、垂直起降（VTOL）、固定翼、无人车、四足机器狗、人形机器人与水下潜航器。
-- **真实地球 3D 飞行场** — 内置 6 个精心设计的预设场景（如*高山峡谷与河流*），更能通过 3D 地球仪直接生成真实世界的地形、水域与城市建筑。
-- **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
-- **拖入你自己的 3D 模型** — 支持直接拖入 URDF、SDF、MJCF、STEP、USD、网格模型或 PX4 配置文件，让你的原创作品立刻在 3D 世界里动起来。
-- **丝滑的在线训练与数据导出** — 在工作室里直接训练自主飞行策略，随时手动接管示范纠偏，并一键导出 JSONL、CSV、Parquet、NPZ、LeRobot 数据集或 ONNX 模型。
-
----
-
 ## 🚀 60 秒快速起飞
 
 选择最适合你的方式，无需复杂配置，立刻开飞。
@@ -93,6 +93,8 @@
 ### 方式二：原生 Mac 桌面应用 *（本地高性能推荐）*
 
 支持 macOS 12 及以上系统，内置独立仿真引擎。下载后拖入**应用程序**文件夹即可启动。
+
+源码版本 **v1.2.1** · [发布说明](docs/releases/v1.2.1.md)
 
 | Mac 芯片架构 | 直接下载 |
 | :--- | :--- |
@@ -111,6 +113,15 @@ xattr -dr com.apple.quarantine /Applications/DroneLab.app
 更多桌面端说明与安装包校验信息见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。
 </details>
 
+```mermaid
+flowchart LR
+  Web[打开在线工作室] --> Device[选择机型]
+  Mac[打开 Mac 应用] --> Device
+  Device --> World[设置场景]
+  World --> Train[飞行或训练]
+  Train --> Export[导出数据集或策略]
+```
+
 ---
 
 ## 🎮 飞行快捷键速查
@@ -128,7 +139,7 @@ xattr -dr com.apple.quarantine /Applications/DroneLab.app
 
 ## 🤖 随时向 Lucia 提问
 
-Lucia 位于工作室右侧面板，开箱即可通过免费 DroneLab 中继服务使用（也可以随时填入你自己的 API Key）。试试对她说：
+Lucia 位于工作室右侧面板。常用工作室命令可在本地处理，开放式问题可通过 DroneLab 中继或你自己的 API Key 获取帮助。试试对她说：
 
 > *“设计一台配 4S 电池的轻量化 5 寸穿越机。”*  
 > *“把天气改成大雾，并加上 8 m/s 的侧风。”*  
@@ -145,9 +156,10 @@ Lucia 位于工作室右侧面板，开箱即可通过免费 DroneLab 中继服�
 
 想从源码运行 DroneLab、跑自动化测试，或者一起提交新功能与修复？非常欢迎你的加入！
 
-- **贡献指南与源码本地运行：** [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **贡献指南与源码本地运行：** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)
 - **Mac 桌面端说明：** [`docs/DESKTOP.md`](docs/DESKTOP.md)
 - **在线部署指南：** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **MCP 设置：** [`docs/MCP.md`](docs/MCP.md)
 - **系统架构说明：** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
 <div align="center">

@@ -32,7 +32,7 @@ from backend.mcp_server.client import (
 logger = logging.getLogger("dronelab.mcp.server")
 
 SERVER_NAME = "dronelab-mcp"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.2.1"
 LATEST_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 

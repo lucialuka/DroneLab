@@ -1,4 +1,4 @@
-# DroneLab Desktop (macOS — v1.2.0)
+# DroneLab Desktop (macOS — v1.2.1)
 
 Native Electron app for **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)**, macOS 12+. Open the app and the studio is ready. The app starts its own local engine and stops it on quit. There is no separate server to launch and no command to type.
 
@@ -45,7 +45,7 @@ bash desktop/scripts/release.sh patch      # or minor | major | x.y.z[-beta.1]
 git push --follow-tags                     # triggers .github/workflows/release-desktop.yml
 ```
 
-`release.sh` requires a clean tree, runs typecheck and tests, bumps `desktop/package.json`, and creates a local commit and `desktop-v<version>` tag. It does not push. CI builds arm64 on `macos-15` and x64 on `macos-15-intel`, and publishes the `.dmg`, `.zip`, checksums, and the stable download names above.
+`release.sh` uses a clean tree, runs typecheck and tests, bumps the desktop package, and creates a local commit and `desktop-v<version>` tag. The GitHub workflow builds both architectures on `macos-15` and publishes DMGs, ZIPs, checksums, and stable download aliases. It reads the matching notes from `docs/releases/` when they exist. [v1.2.1 release notes](releases/v1.2.1.md)
 
 Local build: `cd desktop && ./scripts/build-dmg.sh [arm64|x64|all]` writes `desktop/release/`. Packaging rebuilds `build/icon.icns` from `build/icon.png`, then signs and builds the DMG in a temp folder so an iCloud Desktop checkout cannot stamp Finder metadata onto the signed app. The engine bundle is produced by `node scripts/build-engine.mjs`.
 

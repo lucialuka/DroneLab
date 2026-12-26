@@ -40,7 +40,7 @@ pandas==3.0.6
 paramiko==5.1.0
 pillow==13.0.0
 protobuf==7.37.1
-pyarrow==27.0.0
+pyarrow==19.0.1
 pycparser==3.12
 pydantic==2.14.4
 pydantic-core==2.50.5

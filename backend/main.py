@@ -270,7 +270,7 @@ async def lifespan(app: FastAPI):
             pass
 
 
-app = FastAPI(title="DroneLab Simulator API", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="DroneLab Simulator API", version="1.2.1", lifespan=lifespan)
 
 _cors_origins = get_cors_origins()
 app.add_middleware(
@@ -304,7 +304,7 @@ async def health() -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "status": "ok",
         "service": "dronelab-backend",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "public_mode": public,
         "device": "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"),
         "torch_version": torch.__version__,

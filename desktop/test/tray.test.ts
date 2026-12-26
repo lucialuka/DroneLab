@@ -41,7 +41,7 @@ function makeActions(): TrayActions {
 
 function makeState(overrides: Partial<TrayViewState> = {}): TrayViewState {
   return {
-    version: '1.2.0',
+    version: '1.2.1',
     arch: 'arm64',
     theme: 'dark',
     engine: { state: 'ready', url: 'http://127.0.0.1:47821', message: null },
@@ -143,8 +143,8 @@ test('tray: formats status and tooltip labels across engine and sim states', () 
     'Engine ready · Paused'
   );
   assert.equal(
-    formatTrayTooltip('1.2.0', 'x64', { state: 'ready', url: 'http://127.0.0.1:47821', message: null }, { mode: 'preview' }),
-    'DroneLab 1.2.0 (Intel) — Engine ready · Preview'
+    formatTrayTooltip('1.2.1', 'x64', { state: 'ready', url: 'http://127.0.0.1:47821', message: null }, { mode: 'preview' }),
+    'DroneLab 1.2.1 (Intel) — Engine ready · Preview'
   );
 });
 
@@ -168,7 +168,7 @@ test('tray menu: switches window toggle, simulation actions, and theme radio sta
       windowVisible: true,
       windowFocused: true,
       theme: 'light',
-      update: { status: 'available', availableVersion: '1.2.0' },
+      update: { status: 'available', availableVersion: '1.2.1' },
     }),
     actions
   );
@@ -176,7 +176,7 @@ test('tray menu: switches window toggle, simulation actions, and theme radio sta
   assert.ok(findItem(trainingMenu, 'Pause Training'));
   assert.equal(findItem(trainingMenu, 'Stop Training')?.enabled, true);
   assert.equal(findItem(trainingMenu, 'Physics Preview')?.enabled, false);
-  assert.ok(findItem(trainingMenu, 'Update Available (v1.2.0)…'));
+  assert.ok(findItem(trainingMenu, 'Update Available (v1.2.1)…'));
 
   const appearance = findItem(trainingMenu, 'Appearance')?.submenu as MenuItemConstructorOptions[];
   assert.equal(findItem(appearance, 'Dark')?.checked, false);
@@ -190,13 +190,13 @@ test('tray menu: switches window toggle, simulation actions, and theme radio sta
     makeState({
       engine: { state: 'failed', url: null, message: 'err' },
       sim: null,
-      update: { status: 'downloaded', availableVersion: '1.2.0' },
+      update: { status: 'downloaded', availableVersion: '1.2.1' },
     }),
     actions
   );
   assert.ok(findItem(failedMenu, 'Retry Engine'));
   assert.equal(findItem(failedMenu, 'Start Online RL'), undefined);
-  assert.ok(findItem(failedMenu, 'Restart to Install v1.2.0…'));
+  assert.ok(findItem(failedMenu, 'Restart to Install v1.2.1…'));
 });
 
 test('tray signature: changes only when visible menu state changes', () => {

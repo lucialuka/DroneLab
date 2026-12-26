@@ -245,10 +245,10 @@ def test_headless_ppo_training_improvement_export_and_resume(tmp_path: Path) -> 
         domain_randomization=dr_cfg,
     )
     trainer = HeadlessRLTrainer(robot, env, cfg, models_dir=tmp_path / "models")
-    result = trainer.train(total_steps=4096, eval_episodes=2, eval_seed=100, export_precision="fp32")
+    result = trainer.train(total_steps=6144, eval_episodes=2, eval_seed=100, export_precision="fp32")
 
     assert result["ok"] is True
-    assert result["total_steps"] >= 4096
+    assert result["total_steps"] >= 6144
     assert result["steps_per_sec"] > 30.0
     assert result["trained_metrics"]["mean_return"] > result["baseline_metrics"]["mean_return"]
 

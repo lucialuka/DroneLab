@@ -155,7 +155,7 @@ export function BuildConfigView({
                 type="text"
                 value={config.version}
                 onChange={(e) => onChangeConfig({ version: e.target.value })}
-                placeholder="1.2.0"
+                placeholder="1.2.1"
                 className="w-full px-3 py-2 rounded-lg bg-[#090A0D] border border-white/[0.1] text-slate-100 font-mono text-xs tabular-nums focus:outline-none focus:border-blue-500"
               />
               {errors.version && <span className="block text-red-400">{errors.version}</span>}

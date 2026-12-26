@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. desktop-v1.2.0 or desktop-v1.2.0-beta.1)"
+        description: "Release tag (e.g. desktop-v1.2.1 or desktop-v1.2.1-beta.1)"
         required: false
         default: ""
       prerelease:
@@ -102,7 +102,7 @@ jobs:
           if [ "${{ inputs.prerelease }}" = "true" ] || [[ "$TAG" == *-* && "$TAG" != desktop-v[0-9]*.[0-9]*.[0-9]* ]]; then
             IS_PRE="true"
           fi
-          # Any semver prerelease suffix after desktop-vX.Y.Z- (e.g. desktop-v1.2.0-beta.1)
+          # Any semver prerelease suffix after desktop-vX.Y.Z- (e.g. desktop-v1.2.1-beta.1)
           if [[ "$TAG" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
             IS_PRE="true"
           fi
@@ -110,6 +110,10 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          NOTES="docs/releases/v${VERSION}.md"
+          if [ -f "../${NOTES}" ]; then
+            echo "notes_path=${NOTES}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -117,7 +121,8 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: DroneLab Desktop v${{ steps.meta.outputs.version }} (macOS)
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          generate_release_notes: true
+          body_path: ${{ steps.meta.outputs.notes_path }}
+          generate_release_notes: ${{ steps.meta.outputs.notes_path == '' }}
           files: |
             desktop/release/*.dmg
             desktop/release/*.zip
