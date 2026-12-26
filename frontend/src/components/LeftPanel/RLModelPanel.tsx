@@ -91,10 +91,12 @@ export function RLModelPanel() {
   const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
   const simFrame = useDroneLabStore((s) => s.simFrame)
   const rankedModels = useDroneLabStore((s) => s.rankedModels)
+  const rankedModelsDeviceName = useDroneLabStore((s) => s.rankedModelsDeviceName)
   const rewardProfiles = useDroneLabStore((s) => s.rewardProfiles)
   const hardwareValidation = useDroneLabStore((s) => s.hardwareValidation)
   const computeBudget = useDroneLabStore((s) => s.computeBudget)
   const validateHardwareRealism = useDroneLabStore((s) => s.validateHardwareRealism)
+  const refreshRankedModels = useDroneLabStore((s) => s.refreshRankedModels)
   const selectModelInStore = useDroneLabStore((s) => s.selectModel)
 
   const computeTarget = useDroneLabStore((s) => s.computeTarget)
@@ -182,9 +184,10 @@ export function RLModelPanel() {
     }
   }
 
-  // Re-evaluate hardware realism whenever drone hardware, selected model, or compute target changes
+  // Re-evaluate hardware realism & refresh server model fit metadata when hardware/model/Hz changes
   useEffect(() => {
     void validateHardwareRealism(selectedModelId)
+    void refreshRankedModels()
   }, [
     robot.id,
     robot.edge_target.device_name,
@@ -195,8 +198,10 @@ export function RLModelPanel() {
     robot.battery.compute_power_w,
     selectedModelId,
     rlConfig.num_envs,
+    rlConfig.target_sim_hz,
     computeTarget,
     validateHardwareRealism,
+    refreshRankedModels,
   ])
 
   // Poll remote SSH status only while remote SSH is running
@@ -531,10 +536,22 @@ export function RLModelPanel() {
               ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
               : isPaused
                 ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                : 'border-white/12 bg-white/[0.04] text-muted'
+                : isNotReady
+                  ? 'border-rose-400/45 bg-rose-500/12 text-rose-200'
+                  : isBarelyFit
+                    ? 'border-amber-400/40 bg-amber-500/12 text-amber-200'
+                    : 'border-white/12 bg-white/[0.04] text-muted'
           }`}
         >
-          {isTraining ? (computeTarget === 'remote_ssh' ? 'SSH Live' : 'Training') : isPaused ? 'Paused' : 'Ready'}
+          {isTraining
+            ? computeTarget === 'remote_ssh'
+              ? 'SSH Live'
+              : 'Training'
+            : isPaused
+              ? 'Paused'
+              : isNotReady
+                ? 'Setup'
+                : 'Ready'}
         </span>
       </div>
 
@@ -585,6 +602,8 @@ export function RLModelPanel() {
               selectedModelId={selectedModelId}
               edgeTarget={robot.edge_target}
               robot={robot}
+              controlHz={rlConfig.target_sim_hz}
+              backendDeviceName={rankedModelsDeviceName}
               validation={hardwareValidation}
               busy={modelBusy}
               onSelectModel={(m) => void handleSelectModel(m)}

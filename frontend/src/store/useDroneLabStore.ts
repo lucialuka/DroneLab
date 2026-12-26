@@ -511,6 +511,7 @@ export interface DroneLabState {
   controlStatus: ControlStatusResponse | null
   modelCatalog: ModelsCatalogResponse | null
   rankedModels: ModelCatalogEntry[]
+  rankedModelsDeviceName: string | null
   rewardProfiles: RewardProfileSpec[]
   hardwareValidation: HardwareRealismValidationWithFit | null
   computeBudget: ComputeBudgetSummary | null
@@ -693,6 +694,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   controlStatus: null,
   modelCatalog: null,
   rankedModels: DEFAULT_RANKED_RL_MODELS,
+  rankedModelsDeviceName: null,
   rewardProfiles: DEFAULT_REWARD_PROFILES,
   hardwareValidation: INITIAL_HARDWARE_VALIDATION,
   computeBudget: INITIAL_HARDWARE_VALIDATION.budget,
@@ -1246,10 +1248,30 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   },
   refreshRankedModels: async () => {
     try {
-      const list = await api.getRankedRLModels()
-      const sorted = [...list].sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
+      const res = await fetch(apiUrl('/api/rl/models'))
+      if (res.ok) {
+        const data = (await res.json()) as
+          | ModelCatalogEntry[]
+          | {
+              device_name?: string
+              models?: ModelCatalogEntry[]
+              items?: ModelCatalogEntry[]
+            }
+        const list = Array.isArray(data) ? data : (data.models ?? data.items ?? [])
+        const deviceName =
+          !Array.isArray(data) && typeof data.device_name === 'string'
+            ? data.device_name
+            : null
+        const sorted = [...list].sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
+        if (sorted.length > 0) {
+          set({ rankedModels: sorted, rankedModelsDeviceName: deviceName })
+          return sorted
+        }
+      }
+      const fallback = await api.getRankedRLModels()
+      const sorted = [...fallback].sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
       if (sorted.length > 0) {
-        set({ rankedModels: sorted })
+        set({ rankedModels: sorted, rankedModelsDeviceName: null })
         return sorted
       }
       return get().rankedModels
@@ -1708,7 +1730,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     await Promise.allSettled([
       get().refreshDatasetSummary(),
       get().refreshControlStatus(),
-      api.listHistory().then((h) => set({ historyCount: h.count ?? h.entries.length })),
+      api.listHistory().then((h) => set({ historyCount: h?.count ?? h?.entries?.length ?? 0 })),
     ])
     return res.status ?? {}
   },
@@ -1749,7 +1771,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       ),
       get().refreshDatasetSummary(),
       get().refreshControlStatus(),
-      api.listHistory().then((h) => set({ historyCount: h.count ?? h.entries.length })),
+      api.listHistory().then((h) => set({ historyCount: h?.count ?? h?.entries?.length ?? 0 })),
     ])
     return res
   },
@@ -1818,10 +1840,10 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     if (results[10].status === 'fulfilled' && results[10].value) patch.controlStatus = results[10].value
     if (results[11].status === 'fulfilled' && results[11].value) patch.modelCatalog = results[11].value
     if (results[12].status === 'fulfilled' && results[12].value) {
-      patch.historyCount = results[12].value.count ?? results[12].value.entries.length
+      patch.historyCount = results[12].value.count ?? results[12].value.entries?.length ?? 0
     }
     if (results[13].status === 'fulfilled' && results[13].value) {
-      patch.userDatasetsCount = results[13].value.count ?? results[13].value.datasets.length
+      patch.userDatasetsCount = results[13].value.count ?? results[13].value.datasets?.length ?? 0
     }
     if (results[14].status === 'fulfilled' && results[14].value?.length) {
       patch.rankedModels = [...results[14].value].sort(

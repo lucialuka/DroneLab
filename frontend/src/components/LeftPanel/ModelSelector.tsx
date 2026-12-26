@@ -58,9 +58,23 @@ export interface ModelSelectorProps {
   selectedModelId: string
   edgeTarget: EdgeHardwareTarget
   robot?: RobotSpec
+  controlHz?: number
+  backendDeviceName?: string | null
   validation: HardwareRealismValidationWithFit | null
   busy?: boolean
   onSelectModel: (model: ModelCatalogEntry) => void
+}
+
+type ModelWithBackendFit = ModelCatalogEntry & {
+  fit_level?: FitLevel
+  fit_label?: string
+  fit_ratios?: Record<string, number>
+  warnings?: string[]
+  compatibility_reason?: string
+}
+
+function isFitLevel(val: unknown): val is FitLevel {
+  return val === 'fit' || val === 'barely_fit' || val === 'not_fit'
 }
 
 /**
@@ -73,19 +87,49 @@ export function ModelSelector({
   selectedModelId,
   edgeTarget,
   robot,
+  controlHz,
+  backendDeviceName,
   validation,
   busy = false,
   onSelectModel,
 }: ModelSelectorProps) {
   const [fitFilter, setFitFilter] = useState<FitFilter>('all')
 
+  const backendFitMatchesDevice =
+    !backendDeviceName ||
+    backendDeviceName.trim().toLowerCase() === edgeTarget.device_name.trim().toLowerCase()
+
   const evaluatedModels = useMemo(() => {
     const sorted = [...models].sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
-    return sorted.map((model) => ({
-      model,
-      fit: evaluateModelFitLevel(model, edgeTarget, robot),
-    }))
-  }, [models, edgeTarget, robot])
+    return sorted.map((model) => {
+      const localFit = evaluateModelFitLevel(model, edgeTarget, robot, controlHz)
+      const remote = model as ModelWithBackendFit
+      if (backendFitMatchesDevice && isFitLevel(remote.fit_level)) {
+        const level = remote.fit_level
+        const label =
+          level === 'fit' ? 'Fit' : level === 'barely_fit' ? 'Barely Fit' : 'Not Fit'
+        const r = remote.fit_ratios
+        const fit: ModelFitEvaluation = {
+          ...localFit,
+          level,
+          label:
+            (remote.fit_label === 'Fit' ||
+            remote.fit_label === 'Barely Fit' ||
+            remote.fit_label === 'Not Fit'
+              ? remote.fit_label
+              : label),
+          reason: remote.compatibility_reason || localFit.reason,
+          vramRatio: typeof r?.vram_ratio === 'number' ? r.vram_ratio : localFit.vramRatio,
+          topsRatio: typeof r?.tops_ratio === 'number' ? r.tops_ratio : localFit.topsRatio,
+          latencyRatio: typeof r?.latency_ratio === 'number' ? r.latency_ratio : localFit.latencyRatio,
+          tdpRatio: typeof r?.tdp_ratio === 'number' ? r.tdp_ratio : localFit.tdpRatio,
+          warnings: Array.isArray(remote.warnings) ? remote.warnings : localFit.warnings,
+        }
+        return { model, fit }
+      }
+      return { model, fit: localFit }
+    })
+  }, [models, edgeTarget, robot, controlHz, backendFitMatchesDevice])
 
   const counts = useMemo(() => {
     let fit = 0

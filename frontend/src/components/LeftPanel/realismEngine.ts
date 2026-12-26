@@ -64,6 +64,67 @@ const PREC_MIN_TOPS_MULT: Record<EdgeHardwareTarget['precision'], number> = {
   fp16: 1.0,
   fp32: 1.6,
 }
+const PREC_BYTES: Record<EdgeHardwareTarget['precision'], number> = {
+  fp32: 4.0,
+  fp16: 2.0,
+  int8: 1.0,
+}
+const PREC_TOPS_MULT: Record<EdgeHardwareTarget['precision'], number> = {
+  int8: 1.0,
+  fp16: 0.55,
+  fp32: 0.25,
+}
+
+// Mirrors `backend/rl/compute_budget.py` `_CHIP_PROFILES`: (min_tdp_w, mem_bw_gbps, util)
+const CHIP_PROFILES: [string, number, number, number][] = [
+  ['stm32f4', 0.3, 1.0, 0.35],
+  ['stm32f7', 0.4, 1.5, 0.35],
+  ['stm32h7', 0.5, 2.0, 0.35],
+  ['gap8', 0.3, 1.0, 0.35],
+  ['pixhawk', 0.5, 2.0, 0.35],
+  ['jetson nano', 5.0, 25.6, 0.3],
+  ['raspberry pi zero', 1.5, 6.0, 0.25],
+  ['raspberry pi 5', 5.0, 17.0, 0.25],
+  ['jetson tx2', 7.5, 59.7, 0.32],
+  ['coral', 2.0, 8.0, 0.45],
+  ['edge tpu', 2.0, 8.0, 0.45],
+  ['rk3588', 6.0, 34.0, 0.35],
+  ['hailo-8l', 2.5, 16.0, 0.45],
+  ['voxl 2', 3.8, 44.0, 0.38],
+  ['jetson xavier nx', 10.0, 51.2, 0.38],
+  ['hailo-8', 3.5, 24.0, 0.45],
+  ['jetson orin nano', 7.0, 68.0, 0.38],
+  ['jetson orin soc', 7.0, 68.0, 0.38],
+  ['apple m', 15.0, 120.0, 0.4],
+  ['jetson orin nx', 10.0, 102.0, 0.4],
+  ['jetson agx orin', 15.0, 204.0, 0.42],
+  ['rtx 4090', 250.0, 1008.0, 0.45],
+  ['rtx 4080', 200.0, 716.0, 0.45],
+  ['rtx', 150.0, 450.0, 0.42],
+  ['a100', 250.0, 1555.0, 0.45],
+  ['h100', 350.0, 2000.0, 0.45],
+].sort((a, b) => (b[0] as string).length - (a[0] as string).length) as [
+  string,
+  number,
+  number,
+  number,
+][]
+
+function lookupChipProfile(deviceName: string, tops: number): {
+  minTdpW: number
+  memBwGbps: number
+  util: number
+} {
+  const dn = (deviceName || '').trim().toLowerCase()
+  for (const [key, minTdpW, memBwGbps, util] of CHIP_PROFILES) {
+    if (dn.includes(key)) return { minTdpW, memBwGbps, util }
+  }
+  return {
+    minTdpW: Math.max(0.3, Math.min(120.0, tops / 16.0)),
+    memBwGbps: Math.max(2.0, Math.min(300.0, 1.8 * tops + 4.0)),
+    util: 0.35,
+  }
+}
 
 export function formatParamSize(count: number, sizeLabel?: string): string {
   if (sizeLabel) return sizeLabel
@@ -80,15 +141,21 @@ export function estimateModelRequirements(
 ): { vramMb: number; minTops: number; estLatencyMs: number } {
   const prec: EdgeHardwareTarget['precision'] =
     precision === 'int8' || precision === 'fp32' ? precision : 'fp16'
+  const bpp = PREC_BYTES[prec]
   const isLLM = model.family === 'hf_llm' || model.param_count >= 300_000_000
-  const bytesPerParam = prec === 'int8' ? 1.15 : prec === 'fp16' ? 2.15 : 4.2
 
-  const vramMb =
-    model.memory_mb !== undefined
-      ? isLLM
-        ? Math.max(2, Math.round(model.memory_mb * PREC_LLM_MEM_MULT[prec]))
-        : Number(model.memory_mb.toFixed(1))
-      : Math.max(2, Math.round((model.param_count * bytesPerParam) / (1024 * 1024) + 8))
+  let vramMb: number
+  if (isLLM && model.memory_mb !== undefined) {
+    vramMb = Number((model.memory_mb * PREC_LLM_MEM_MULT[prec]).toFixed(2))
+  } else if (model.family === 'decision_model') {
+    vramMb = Number(((model.param_count * bpp) / (1024 * 1024) + 6.0).toFixed(2))
+  } else if (model.family === 'neural_policy') {
+    const runtimeMb = model.model_id === 'edge_mlp' && prec === 'int8' ? 0.25 : 2.5
+    vramMb = Number(((model.param_count * bpp) / (1024 * 1024) + runtimeMb).toFixed(2))
+  } else {
+    const weightsMb = (model.param_count * bpp) / (1024 * 1024)
+    vramMb = Number((weightsMb + Math.max(180.0, 0.22 * weightsMb)).toFixed(2))
+  }
 
   // Realistic TOPS demand scales with parameter count & family
   const defaultTops =
@@ -105,7 +172,7 @@ export function estimateModelRequirements(
               ? 0.15
               : 0.02)
 
-  const minTops = Number((defaultTops * PREC_MIN_TOPS_MULT[prec]).toFixed(2))
+  const minTops = Number((defaultTops * PREC_MIN_TOPS_MULT[prec]).toFixed(3))
   const estLatencyMs = model.est_latency_ms ?? (isLLM ? 42 : 1.5)
   return { vramMb, minTops, estLatencyMs }
 }
@@ -225,20 +292,37 @@ export function evaluateModelFitLevel(
     ? estimateModelRequirements(model, edge.precision)
     : { vramMb: 4, minTops: 0.05, estLatencyMs: 1.0 }
 
+  const prec: EdgeHardwareTarget['precision'] =
+    edge.precision === 'int8' || edge.precision === 'fp32' ? edge.precision : 'fp16'
+  const ratedTops = Math.max(0.01, Number(edge.tops || 0.01))
   const isLLM = Boolean(model && (model.family === 'hf_llm' || model.param_count >= 300_000_000))
-  const effectiveTops = Math.max(0.01, Number((edge.tops * throttle).toFixed(4)))
+  const paramCount = model?.param_count ?? 30_000
+  const flopsPerStep =
+    typeof model?.flops_per_step === 'number' && model.flops_per_step > 0
+      ? model.flops_per_step
+      : Math.round(paramCount * (isLLM ? 32 : 8))
+  const chip = lookupChipProfile(edge.device_name, ratedTops)
+
+  // Mirror `backend/rl/compute_budget.py` roofline latency model verbatim
+  const effectiveTops = Math.max(1e-4, ratedTops * PREC_TOPS_MULT[prec] * chip.util * throttle)
+  const effectiveRatedTops = Number((ratedTops * throttle).toFixed(3))
+  const flopsBudgetPerSec = effectiveTops * 1e12
+  const computeMs = (flopsPerStep / flopsBudgetPerSec) * 1000.0
+  const bpp = PREC_BYTES[prec]
+  const bytesMovedGb = (paramCount * bpp * (isLLM ? 16.0 : 1.5)) / 1e9
+  const overheadMs = isLLM ? 1.5 : ratedTops < 0.25 ? 0.8 : 0.12
+  const bwMs = (bytesMovedGb / Math.max(0.5, chip.memBwGbps * throttle)) * 1000.0
+  const inferenceLatencyMs = Number(Math.max(0.05, Math.max(computeMs, bwMs) + overheadMs).toFixed(3))
+
   const targetHz = Math.max(1, controlHz ?? edge.target_hz ?? 30)
-  const controlPeriodMs = Number((1000 / targetHz).toFixed(2))
+  const controlPeriodMs = Number((1000 / targetHz).toFixed(3))
+  const maxControlHz = Number(Math.min(1000.0, 1000.0 / Math.max(0.05, inferenceLatencyMs)).toFixed(2))
 
-  const baseLatencyMs = isLLM
-    ? (reqs.minTops / Math.max(0.05, effectiveTops)) * 38
-    : (reqs.minTops / Math.max(0.05, effectiveTops)) * 2.2 + 0.35
-  const inferenceLatencyMs = Number(Math.max(0.25, baseLatencyMs).toFixed(2))
-  const maxControlHz = Math.max(1, Math.min(400, Math.floor(1000 / Math.max(0.5, inferenceLatencyMs))))
-
-  const tdpW = Number(
-    (edge.tdp_w ?? robot?.thermal?.compute_tdp_w ?? robot?.battery?.compute_power_w ?? 10).toFixed(2),
+  const declaredComputeW = Math.max(
+    0.1,
+    edge.tdp_w ?? robot?.thermal?.compute_tdp_w ?? robot?.battery?.compute_power_w ?? 10,
   )
+  const tdpW = Number(Math.max(declaredComputeW, chip.minTdpW).toFixed(2))
 
   let maxBatteryPowerW = Infinity
   let powerBudgetW = Infinity
@@ -255,7 +339,7 @@ export function evaluateModelFitLevel(
   }
 
   const vramRatio = reqs.vramMb / Math.max(1, edge.vram_mb)
-  const topsRatio = reqs.minTops / Math.max(0.01, effectiveTops)
+  const topsRatio = reqs.minTops / Math.max(0.01, effectiveRatedTops)
   const latencyRatio = inferenceLatencyMs / Math.max(0.1, controlPeriodMs)
   const tdpRatio = Number.isFinite(powerBudgetW) ? tdpW / Math.max(0.5, powerBudgetW) : 0
 
@@ -309,7 +393,7 @@ export function evaluateModelFitLevel(
     } else if (vramExceeded) {
       reason = `${model?.display_name ?? 'Model'} (${sizeLabel}) needs ${reqs.vramMb} MB VRAM (${Math.round(vramRatio * 100)}% of ${edge.vram_mb} MB), exceeding ${edge.device_name}'s 105% hard limit.`
     } else if (topsExceeded) {
-      reason = `${model?.display_name ?? 'Model'} (${sizeLabel}) requires ${reqs.minTops} TOPS (${topsRatio.toFixed(2)}× ${edge.device_name}'s ${effectiveTops.toFixed(1)} TOPS), exceeding 1.85× hard limit.`
+      reason = `${model?.display_name ?? 'Model'} (${sizeLabel}) requires ${reqs.minTops} TOPS (${topsRatio.toFixed(2)}× ${edge.device_name}'s ${effectiveRatedTops.toFixed(1)} TOPS), exceeding 1.85× hard limit.`
     } else if (latencyExceeded) {
       reason = `Inference (${inferenceLatencyMs} ms) is ${latencyRatio.toFixed(2)}× the ${targetHz} Hz control period (${controlPeriodMs} ms), exceeding ${hardLatLimit.toFixed(1)}× hard limit.`
     } else {
@@ -362,7 +446,8 @@ export function evaluateHardwareRealismClient(params: {
     models.find((m) => m.architecture === rlConfig.policy_type) ??
     models[models.length - 1]
 
-  const fit = evaluateModelFitLevel(model, edge, robot, edge.target_hz, thermalThrottle)
+  const cfgHz = Math.max(1, rlConfig.target_sim_hz || edge.target_hz || 30)
+  const fit = evaluateModelFitLevel(model, edge, robot, cfgHz, thermalThrottle)
   const effectiveTops = Number((edge.tops * thermalThrottle).toFixed(2))
   const maxBatteryPowerW =
     Math.max(1, robot.battery.nominal_voltage_v) *
@@ -410,7 +495,7 @@ export function evaluateHardwareRealismClient(params: {
       code: 'latency_exceeds_loop',
       severity: 'error',
       metric: 'Control Latency',
-      message: `Inference (${fit.inferenceLatencyMs} ms) exceeds ${hardLatLimit.toFixed(1)}× ${edge.target_hz} Hz control period (${fit.controlPeriodMs} ms)`,
+      message: `Inference (${fit.inferenceLatencyMs} ms) exceeds ${hardLatLimit.toFixed(1)}× ${cfgHz} Hz control period (${fit.controlPeriodMs} ms)`,
       required: `≤ ${(fit.controlPeriodMs * hardLatLimit).toFixed(1)} ms`,
       available: `${fit.inferenceLatencyMs} ms`,
     })
@@ -477,7 +562,7 @@ export function evaluateHardwareRealismClient(params: {
     .filter((m) => m.model_id !== (model?.model_id ?? selectedModelId))
     .map((m) => ({
       model: m,
-      eval: evaluateModelFitLevel(m, edge, robot, edge.target_hz, thermalThrottle),
+      eval: evaluateModelFitLevel(m, edge, robot, cfgHz, thermalThrottle),
     }))
     .filter((entry) => entry.eval.level !== 'not_fit')
     .sort((a, b) => {
@@ -500,7 +585,7 @@ export function evaluateHardwareRealismClient(params: {
     inference_latency_ms: fit.inferenceLatencyMs,
     control_period_ms: fit.controlPeriodMs,
     max_control_hz: fit.maxControlHz,
-    target_hz: edge.target_hz,
+    target_hz: cfgHz,
     thermal_throttle_factor: thermalThrottle,
     num_parallel_envs: rlConfig.num_envs ?? 4,
     per_task_capped: rlConfig.enforce_onboard_budget ?? true,
