@@ -1133,33 +1133,34 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         )}
       </div>
 
-      {/* Bottom Row: Telemetry Card & Keycaps (hidden in serene Device studio stage) | Attribution + FPV PiP (right) */}
+      {/* Bottom Row: Telemetry Card & Keycaps (hidden in serene Device studio stage) | Attribution + FPV PiP */}
       {activeStage !== 'device' && (
-      <div className="flex w-full items-end justify-between gap-3">
-        <div className="flex max-w-[78%] shrink-0 flex-col items-start gap-1.5">
-          {isOverride && (
-            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-amber-400/50 bg-amber-950/88 px-3.5 py-1.5 text-amber-100 backdrop-blur-md">
-              <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
-              <span className="text-[11px] font-bold tracking-wider whitespace-nowrap uppercase">
-                Manual Keyboard Override
-              </span>
-              <span className="flex gap-2 font-mono text-[10px] text-amber-200/90">
-                <span>T {manual.throttle.toFixed(2)}</span>
-                <span>P {manual.pitch.toFixed(2)}</span>
-                <span>R {manual.roll.toFixed(2)}</span>
-                <span>Y {manual.yaw.toFixed(2)}</span>
-              </span>
-              <StatusPill label="BC REC" className="border-amber-300/45 bg-amber-400/20 text-amber-100" />
-            </div>
-          )}
+      <div className="flex w-full flex-col gap-1.5">
+        <div className="flex w-full items-end justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+            {isOverride && (
+              <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-amber-400/50 bg-amber-950/88 px-3.5 py-1.5 text-amber-100 backdrop-blur-md">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+                <span className="text-[11px] font-bold tracking-wider whitespace-nowrap uppercase">
+                  Manual Keyboard Override
+                </span>
+                <span className="flex gap-2 font-mono text-[10px] text-amber-200/90">
+                  <span>T {manual.throttle.toFixed(2)}</span>
+                  <span>P {manual.pitch.toFixed(2)}</span>
+                  <span>R {manual.roll.toFixed(2)}</span>
+                  <span>Y {manual.yaw.toFixed(2)}</span>
+                </span>
+                <StatusPill label="BC REC" className="border-amber-300/45 bg-amber-400/20 text-amber-100" />
+              </div>
+            )}
 
-          <div
-            className="w-fit max-w-full min-w-[308px] rounded-2xl border border-white/[0.11] bg-panel/88 px-3.5 py-2.5 backdrop-blur-xl"
-            style={{
-              boxShadow:
-                'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 12px 30px -14px rgba(0, 0, 0, 0.65)',
-            }}
-          >
+            <div
+              className="w-fit max-w-full min-w-[308px] rounded-2xl border border-white/[0.11] bg-panel/88 px-3.5 py-2.5 backdrop-blur-xl"
+              style={{
+                boxShadow:
+                  'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 12px 30px -14px rgba(0, 0, 0, 0.65)',
+              }}
+            >
             {(showMarineBadge || showRoadSlopeBadge) && (
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-1.5 font-mono text-[10px]">
                 {showMarineBadge && (
@@ -1404,8 +1405,15 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             </div>
           </div>
 
-          {/* Compact Keycap Legend */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-panel/80 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm">
+          </div>
+        </div>
+
+        {/* Bottom Micro Bar: Keycaps + non-overlapping Data Attribution */}
+        <div
+          className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1"
+          style={showFpvPip ? { paddingRight: 'calc(clamp(168px, 27%, 260px) + 12px)' } : undefined}
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-panel/80 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm">
             {[
               [cameraMode === 'freefly' && !manual.sticky ? 'WASD+Drag' : 'WASD', cameraMode === 'freefly' && !manual.sticky ? 'Free-Fly' : 'Pitch/Roll'],
               ['Space/Shift', cameraMode === 'freefly' && !manual.sticky ? 'Up/Down' : 'Thr'],
@@ -1424,38 +1432,38 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               </span>
             ))}
           </div>
-        </div>
 
-        <div className="flex min-w-0 flex-col items-end gap-2">
-          {/* FPV PiP Framing Border synced with SceneEngine scissor rect (bottom: 14px, right: 14px) */}
-          {showFpvPip && (
-            <div
-              className="pointer-events-none mr-[2px] mb-[2px] flex shrink-0 flex-col justify-between overflow-hidden rounded-xl border border-cyan-400/50"
-              style={{ width: 'clamp(168px, 27%, 260px)', aspectRatio: '1 / 0.62' }}
-            >
-              <div className="flex items-center justify-between bg-gradient-to-b from-[#000]/70 to-transparent px-2 py-1 font-mono text-[9px] text-[#67e8f9]">
-                <span>FPV CAM · {robot.sensors?.camera_fov_deg ?? 90}°</span>
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-              </div>
-              <div className="flex items-center justify-center opacity-50">
-                <div className="h-px w-8 bg-[#67e8f9]" />
-                <div className="mx-1 h-2 w-2 rounded-full border border-[#67e8f9]" />
-                <div className="h-px w-8 bg-[#67e8f9]" />
-              </div>
-              <div className="flex justify-between bg-gradient-to-t from-[#000]/70 to-transparent px-2 py-0.5 font-mono text-[9px] text-[#fff]/70">
-                <span>{alt.toFixed(1)}m</span>
-                <span>{speed.toFixed(1)}m/s</span>
-              </div>
-            </div>
-          )}
-
-          {/* Crisp Bottom-Right Data Attribution Bar (including Google copyright in Photorealistic mode) */}
           {isRealWorld && attributionLine && (
-            <div className="pointer-events-auto max-w-md truncate rounded-lg border border-white/10 bg-panel/80 px-2.5 py-1 text-[9px] text-white/60 backdrop-blur-sm" title={attributionLine}>
+            <div
+              className="pointer-events-auto ml-auto max-w-full truncate rounded-lg border border-white/10 bg-panel/80 px-2.5 py-1 text-[9px] text-white/60 backdrop-blur-sm"
+              title={attributionLine}
+            >
               {attributionLine}
             </div>
           )}
         </div>
+
+        {/* FPV PiP Framing Border anchored 1:1 with SceneEngine scissor rect (bottom: 14px, right: 14px) */}
+        {showFpvPip && (
+          <div
+            className="pointer-events-none absolute right-[14px] bottom-[14px] flex shrink-0 flex-col justify-between overflow-hidden rounded-xl border border-cyan-400/50"
+            style={{ width: 'clamp(168px, 27%, 260px)', aspectRatio: '1 / 0.62' }}
+          >
+            <div className="flex items-center justify-between bg-gradient-to-b from-[#000]/70 to-transparent px-2 py-1 font-mono text-[9px] text-[#67e8f9]">
+              <span>FPV CAM · {robot.sensors?.camera_fov_deg ?? 90}°</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+            </div>
+            <div className="flex items-center justify-center opacity-50">
+              <div className="h-px w-8 bg-[#67e8f9]" />
+              <div className="mx-1 h-2 w-2 rounded-full border border-[#67e8f9]" />
+              <div className="h-px w-8 bg-[#67e8f9]" />
+            </div>
+            <div className="flex justify-between bg-gradient-to-t from-[#000]/70 to-transparent px-2 py-0.5 font-mono text-[9px] text-[#fff]/70">
+              <span>{alt.toFixed(1)}m</span>
+              <span>{speed.toFixed(1)}m/s</span>
+            </div>
+          </div>
+        )}
       </div>
       )}
     </div>
