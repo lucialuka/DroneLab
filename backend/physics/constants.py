@@ -10,6 +10,7 @@ FIXED_PHYSICS_HZ: int = 240         # Inner RK4 physics rate
 FIXED_SUBSTEP_DT: float = 1.0 / 240.0
 SUBSTEPS_PER_CONTROL_STEP: int = 8  # 240 / 30
 DRYDEN_TAU_S: float = 1.8           # Dryden turbulence correlation time (s)
+MIN_ROBOT_MASS_KG: float = 0.001    # Numerical floor below catalog nano airframes
 MIN_MOTOR_TAU_S: float = 0.005      # Minimum BLDC time constant (s)
 MAX_LIN_VEL_MPS: float = 80.0       # Numerical safety velocity bound
 MAX_ANG_VEL_RADS: float = 25.0      # Numerical safety angular rate bound
@@ -35,6 +36,7 @@ __all__ = [
     "FIXED_SUBSTEP_DT",
     "SUBSTEPS_PER_CONTROL_STEP",
     "DRYDEN_TAU_S",
+    "MIN_ROBOT_MASS_KG",
     "MIN_MOTOR_TAU_S",
     "MAX_LIN_VEL_MPS",
     "MAX_ANG_VEL_RADS",

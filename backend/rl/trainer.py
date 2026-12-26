@@ -363,6 +363,7 @@ class OnlineRLManager:
                 logger.warning("History archive failed on robot change: %s", exc)
         with self._lock:
             self._active_robot_snap = robot.model_copy(deep=True)
+            self._active_env_snap = self.engine.env.model_copy(deep=True)
             self.current_run_id = self._new_run_id()
             self.adaptive_ctrl.set_context(
                 robot=robot,

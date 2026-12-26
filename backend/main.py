@@ -159,8 +159,17 @@ hub = WSConnectionHub()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    robot = get_default_robot()
-    env = get_default_environment()
+    robot_spec = os.getenv("DRONELAB_STARTUP_ROBOT_SPEC")
+    environment_spec = os.getenv("DRONELAB_STARTUP_ENVIRONMENT_SPEC")
+    if robot_spec:
+        robot = RobotSpec.model_validate_json(Path(robot_spec).expanduser().read_bytes())
+        robot = robot.model_copy(update={"derived_metrics": compute_derived_metrics(robot)})
+    else:
+        robot = get_default_robot()
+    env = (
+        EnvironmentSpec.model_validate_json(Path(environment_spec).expanduser().read_bytes())
+        if environment_spec else get_default_environment()
+    )
     engine = PhysicsEngine(robot, env)
 
     app.state.active_robot = robot

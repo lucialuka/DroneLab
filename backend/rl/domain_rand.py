@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
+from backend.physics.constants import MIN_ROBOT_MASS_KG
 from backend.physics.control_mixer import compute_derived_metrics
 from backend.schemas.models import (
     BuildingSpec,
@@ -255,7 +256,7 @@ class DomainRandomizer:
         m_lo = max(0.25, m_lo)
         m_hi = max(m_lo, m_hi)
         mass_scale = float(rng.uniform(m_lo, m_hi))
-        robot.mass_kg = round(max(0.05, float(base_robot.mass_kg) * mass_scale), 5)
+        robot.mass_kg = round(max(MIN_ROBOT_MASS_KG, float(base_robot.mass_kg) * mass_scale), 5)
         robot.payload_kg = round(max(0.0, float(base_robot.payload_kg) * mass_scale), 5)
 
         i_lo, i_hi = _norm_range(active_cfg.inertia_scale_range, 1.0, 1.0)
@@ -294,8 +295,8 @@ class DomainRandomizer:
         motor_tau_scale = float(rng.uniform(tau_lo, tau_hi))
 
         for act in robot.actuators:
-            act.thrust_coeff_kt = round(float(act.thrust_coeff_kt) * motor_kt_scale, 9)
-            act.torque_coeff_kq = round(float(act.torque_coeff_kq) * motor_kt_scale, 10)
+            act.thrust_coeff_kt *= motor_kt_scale
+            act.torque_coeff_kq *= motor_kt_scale
             act.motor_time_constant_s = round(max(0.005, float(act.motor_time_constant_s) * motor_tau_scale), 5)
             if act.motor_tau_down_s is not None:
                 act.motor_tau_down_s = round(max(0.005, float(act.motor_tau_down_s) * motor_tau_scale), 5)
@@ -306,6 +307,9 @@ class DomainRandomizer:
         dr_hi = max(dr_lo, dr_hi)
         drag_scale = float(rng.uniform(dr_lo, dr_hi))
         robot.drag_coeffs = [round(float(c) * drag_scale, 5) for c in base_robot.drag_coeffs[:3]]
+        linear_drag = base_robot.linear_drag_n_per_mps
+        if linear_drag is not None:
+            robot.linear_drag_n_per_mps = tuple(c * drag_scale for c in linear_drag)
 
         # 2d. Action transport latency, sensor noise scaling, and ground friction scaling
         ad_lo, ad_hi = _norm_range(active_cfg.action_delay_ms_range, 0.0, 0.0)

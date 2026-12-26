@@ -1,0 +1,301 @@
+{
+  "id": "crazyflie_21_nanobench",
+  "name": "Crazyflie 2.1 (NanoBench Lab)",
+  "manufacturer": "Bitcraze",
+  "category": "quadrotor_x",
+  "family_id": "bitcraze_crazyflie",
+  "family_name": "Bitcraze Crazyflie",
+  "size_label": "27g Brushed",
+  "size_rank": 1,
+  "in_warehouse": false,
+  "description": "40.85 g instrumented Crazyflie with voltage-aware propulsion and fitted body dynamics.",
+  "open_source_repo": "https://github.com/bitcraze/crazyflie-firmware",
+  "mass_kg": 0.04085,
+  "payload_kg": 0.0,
+  "dimensions_m": [
+    0.092,
+    0.092,
+    0.029
+  ],
+  "wheelbase_m": 0.092,
+  "com_offset_m": [
+    0.0008800952295738893,
+    0.0002360404333998821,
+    0.0
+  ],
+  "inertia_matrix": [
+    [
+      0.00003067377917991826,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.00003234758320551352,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.000033285185185185184
+    ]
+  ],
+  "drag_coeffs": [
+    0.35,
+    0.35,
+    0.65
+  ],
+  "linear_drag_n_per_mps": [
+    0.0,
+    0.0,
+    0.005142379109846363
+  ],
+  "angular_drag_nm_per_radps": [
+    0.001288298725556567,
+    0.0013585984946315678,
+    0.0013979777777777776
+  ],
+  "frontal_areas_m2": [
+    0.0012,
+    0.0012,
+    0.0036
+  ],
+  "restitution": 0.18,
+  "ground_friction": 0.72,
+  "buoyancy_volume_m3": 0.0004,
+  "control_mode": "ctbr",
+  "actuators": [
+    {
+      "id": "m1",
+      "name": "Rotor 1",
+      "type": "rotor",
+      "position": [
+        0.0325,
+        -0.0325,
+        0.0073
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "spin_direction": -1,
+      "kv_rpm_per_v": 14000.0,
+      "winding_resistance_ohm": 0.761,
+      "no_load_current_a": 0.08,
+      "max_current_a": 1.8,
+      "motor_time_constant_s": 0.012,
+      "motor_tau_down_s": 0.012,
+      "pwm_speed_exponent": 0.85,
+      "coaxial_efficiency": 1.0,
+      "blade_flapping_coeff": 0.04392680856907594,
+      "rotor_inertia_kgm2": 5e-7,
+      "prop_diameter_m": 0.045,
+      "prop_pitch_m": 0.025,
+      "blade_count": 2,
+      "thrust_coeff_kt": 2.4723702704018258e-8,
+      "torque_coeff_kq": 2.7287197360408982e-11,
+      "max_rpm": 26000.0,
+      "min_cmd": 0.0,
+      "max_cmd": 1.0,
+      "esc_protocol": "PWM-Brushed"
+    },
+    {
+      "id": "m2",
+      "name": "Rotor 2",
+      "type": "rotor",
+      "position": [
+        -0.0325,
+        -0.0325,
+        0.0073
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "spin_direction": 1,
+      "kv_rpm_per_v": 14000.0,
+      "winding_resistance_ohm": 0.761,
+      "no_load_current_a": 0.08,
+      "max_current_a": 1.8,
+      "motor_time_constant_s": 0.012,
+      "motor_tau_down_s": 0.012,
+      "pwm_speed_exponent": 0.85,
+      "coaxial_efficiency": 1.0,
+      "blade_flapping_coeff": 0.04392680856907594,
+      "rotor_inertia_kgm2": 5e-7,
+      "prop_diameter_m": 0.045,
+      "prop_pitch_m": 0.025,
+      "blade_count": 2,
+      "thrust_coeff_kt": 2.4723702704018258e-8,
+      "torque_coeff_kq": 2.7815016018093935e-11,
+      "max_rpm": 26000.0,
+      "min_cmd": 0.0,
+      "max_cmd": 1.0,
+      "esc_protocol": "PWM-Brushed"
+    },
+    {
+      "id": "m3",
+      "name": "Rotor 3",
+      "type": "rotor",
+      "position": [
+        -0.0325,
+        0.0325,
+        0.0073
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "spin_direction": -1,
+      "kv_rpm_per_v": 14000.0,
+      "winding_resistance_ohm": 0.761,
+      "no_load_current_a": 0.08,
+      "max_current_a": 1.8,
+      "motor_time_constant_s": 0.012,
+      "motor_tau_down_s": 0.012,
+      "pwm_speed_exponent": 0.85,
+      "coaxial_efficiency": 1.0,
+      "blade_flapping_coeff": 0.04392680856907594,
+      "rotor_inertia_kgm2": 5e-7,
+      "prop_diameter_m": 0.045,
+      "prop_pitch_m": 0.025,
+      "blade_count": 2,
+      "thrust_coeff_kt": 2.4723702704018258e-8,
+      "torque_coeff_kq": 2.7287197360408982e-11,
+      "max_rpm": 26000.0,
+      "min_cmd": 0.0,
+      "max_cmd": 1.0,
+      "esc_protocol": "PWM-Brushed"
+    },
+    {
+      "id": "m4",
+      "name": "Rotor 4",
+      "type": "rotor",
+      "position": [
+        0.0325,
+        0.0325,
+        0.0073
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "spin_direction": 1,
+      "kv_rpm_per_v": 14000.0,
+      "winding_resistance_ohm": 0.761,
+      "no_load_current_a": 0.08,
+      "max_current_a": 1.8,
+      "motor_time_constant_s": 0.012,
+      "motor_tau_down_s": 0.012,
+      "pwm_speed_exponent": 0.85,
+      "coaxial_efficiency": 1.0,
+      "blade_flapping_coeff": 0.04392680856907594,
+      "rotor_inertia_kgm2": 5e-7,
+      "prop_diameter_m": 0.045,
+      "prop_pitch_m": 0.025,
+      "blade_count": 2,
+      "thrust_coeff_kt": 2.4723702704018258e-8,
+      "torque_coeff_kq": 2.7815016018093935e-11,
+      "max_rpm": 26000.0,
+      "min_cmd": 0.0,
+      "max_cmd": 1.0,
+      "esc_protocol": "PWM-Brushed"
+    }
+  ],
+  "battery": {
+    "chemistry": "LiPo",
+    "cells_s": 1,
+    "nominal_voltage_v": 3.7,
+    "max_voltage_v": 4.2,
+    "cutoff_voltage_v": 3.3,
+    "capacity_mah": 250.0,
+    "c_rating": 25.0,
+    "internal_resistance_ohm": 0.12,
+    "avionics_power_w": 0.8,
+    "compute_power_w": 0.4,
+    "cells_p": null,
+    "soh_pct": null,
+    "initial_soc": null,
+    "peukert_exponent": null,
+    "low_soc_warning_pct": null,
+    "rtl_soc_pct": null,
+    "critical_soc_pct": null,
+    "battery_mass_kg": null,
+    "thermal_max_c": null,
+    "thermal_min_c": null
+  },
+  "thermal": null,
+  "sensors": {
+    "imu_hz": 400,
+    "imu_gyro_noise": 0.002,
+    "imu_accel_noise": 0.02,
+    "gps_noise_m": 0.5,
+    "baro_noise_m": 0.2,
+    "lidar_enabled": false,
+    "lidar_rays": 16,
+    "lidar_fov_deg": 360.0,
+    "lidar_max_range_m": 15.0,
+    "camera_enabled": true,
+    "camera_fov_deg": 90.0,
+    "camera_resolution": [
+      640,
+      480
+    ],
+    "optical_flow": true
+  },
+  "edge_target": {
+    "device_name": "GAP8 RISC-V",
+    "tops": 0.15,
+    "vram_mb": 512,
+    "target_hz": 100,
+    "precision": "int8",
+    "tdp_w": null,
+    "cooling_profile": null,
+    "throttle_temp_c": null
+  },
+  "model_asset_url": null,
+  "model_format": null,
+  "model_asset_source": null,
+  "procedural_style": "quad_nano",
+  "structure_profile": {
+    "frame_material": "pcb_structural",
+    "arm_count": 4,
+    "rotor_count": 4,
+    "coaxial_stack": false,
+    "foldable": false,
+    "prop_guard": false,
+    "ip_rating": "IP10",
+    "landing_gear": "motor_pod_feet",
+    "prop_diameter_in": 1.77,
+    "wheelbase_m": 0.092,
+    "wind_rating_mps": 1.8
+  },
+  "control_profile": {
+    "flight_stack": "Crazyflie Firmware",
+    "rate_kp": [
+      9.0,
+      9.0,
+      5.5
+    ],
+    "rate_ki": [
+      1.3,
+      1.3,
+      0.7
+    ],
+    "rate_kd": [
+      0.25,
+      0.25,
+      0.08
+    ],
+    "max_rate_rads": 6.5,
+    "max_tilt_rad": 0.78,
+    "d_lpf_hz": 95.0,
+    "airmode_desat": true,
+    "motor_tau_down_ratio": 1.25
+  },
+  "derived_metrics": null
+}

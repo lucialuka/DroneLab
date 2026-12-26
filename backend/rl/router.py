@@ -1400,63 +1400,40 @@ async def fit_sysid_route(req: SysIDFitRequest, request: Request) -> Dict[str, A
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    applied_to_robot = False
-    if req.apply_to_robot and isinstance(result, dict):
-        from backend.schemas.models import ActuatorSpec, RobotSpec
-        from backend.sim_state import apply_robot
+    if not req.apply_to_robot:
+        return {"ok": True, "applied_to_robot": False, **result}
+    if result["validation"]["status"] != "improved":
+        raise HTTPException(status_code=409, detail="Calibration requires lower error on held-out telemetry.")
+    if _active_robot_and_env() != (robot, env):
+        raise HTTPException(status_code=409, detail="The active robot or environment changed during calibration.")
 
-        patched_robot = result.get("robot") or result.get("patched_robot")
-        spec: Optional[RobotSpec] = None
-        if patched_robot is not None:
-            spec = patched_robot if isinstance(patched_robot, RobotSpec) else RobotSpec(**patched_robot)
-        elif isinstance(result.get("recommended_robot_patch"), dict):
-            patch = result["recommended_robot_patch"]
-            updates: Dict[str, Any] = {}
-            if isinstance(patch.get("drag_coeffs"), list) and len(patch["drag_coeffs"]) >= 3:
-                updates["drag_coeffs"] = [float(c) for c in patch["drag_coeffs"][:3]]
-            if isinstance(patch.get("actuators"), list) and patch["actuators"]:
-                patch_by_id = {
-                    str(item["id"]): item for item in patch["actuators"] if isinstance(item, dict) and "id" in item
-                }
-                new_acts: List[ActuatorSpec] = []
-                for act in robot.actuators:
-                    p = patch_by_id.get(act.id)
-                    if p:
-                        act_updates: Dict[str, Any] = {}
-                        for k in (
-                            "thrust_coeff_kt",
-                            "torque_coeff_kq",
-                            "motor_time_constant_s",
-                            "motor_tau_down_s",
-                        ):
-                            if k in p and p[k] is not None:
-                                act_updates[k] = float(p[k])
-                        new_acts.append(act.model_copy(update=act_updates))
-                    else:
-                        new_acts.append(act)
-                updates["actuators"] = new_acts
-            if updates:
-                spec = robot.model_copy(update=updates)
+    from backend.sim_state import apply_robot
 
-            # Sync estimated action_delay_ms onto active env physics without double-archiving history
-            if patch.get("action_delay_ms") is not None:
-                updated_phys = env.physics.model_copy(
-                    update={"action_delay_ms": float(patch["action_delay_ms"])}
-                )
-                updated_env = env.model_copy(update={"physics": updated_phys})
-                request.app.state.active_env = updated_env
-                request.app.state.physics_engine.set_environment(updated_env)
-
-        if spec is not None:
-            applied_spec = apply_robot(request.app, spec)
-            applied_to_robot = True
-            result = {**result, "applied_robot": applied_spec.model_dump()}
-
-    return (
-        {"ok": True, "applied_to_robot": applied_to_robot, **result}
-        if isinstance(result, dict)
-        else {"ok": True, "applied_to_robot": applied_to_robot, "result": result}
-    )
+    patch = result["recommended_robot_patch"]
+    acts = [
+        act.model_copy(update={k: v for k, v in fitted.items() if k != "id"})
+        for act, fitted in zip(robot.actuators, patch["actuators"], strict=True)
+    ]
+    spec = robot.model_copy(update={
+        "actuators": acts,
+        "drag_coeffs": patch["drag_coeffs"],
+        "linear_drag_n_per_mps": patch["linear_drag_n_per_mps"],
+    })
+    updated_env = env.model_copy(update={
+        "physics": env.physics.model_copy(update={"action_delay_ms": patch["action_delay_ms"]}),
+    })
+    # Delay is read at each step. Applying the robot resets the transport queues
+    # and refreshes both training snapshots in a single run change.
+    request.app.state.physics_engine.env = updated_env
+    request.app.state.active_env = updated_env
+    applied_spec = apply_robot(request.app, spec)
+    return {
+        **result,
+        "ok": True,
+        "applied_to_robot": True,
+        "applied_robot": applied_spec.model_dump(),
+        "applied_environment": updated_env.model_dump(),
+    }
 
 
 @rl_router.post("/api/dataset/export")

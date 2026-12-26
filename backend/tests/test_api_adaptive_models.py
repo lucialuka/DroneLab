@@ -312,12 +312,16 @@ def test_evaluate_suite_and_eval_reports_private_and_public(
 ) -> None:
     import backend.rl.eval_suite as eval_suite_mod
     import backend.rl.router as router_mod
+    from backend.rl.hardware_selector import ModelSelectionDecision, resolve_model_selection
 
     fake_runs = tmp_path / "runs"
     fake_runs.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(router_mod, "RUNS_DIR", fake_runs)
     monkeypatch.setattr(eval_suite_mod, "RUNS_DIR", fake_runs)
     monkeypatch.setenv("DRONELAB_PUBLIC_MODE", "0")
+    # Exercise adding a distinct hardware default independent of the test host's available memory.
+    default_model = resolve_model_selection(model_id="edge_gru", requested_device="cpu")
+    monkeypatch.setattr(router_mod, "resolve_model_selection", lambda **_kwargs: default_model)
 
     # Seed local_1b_control_eval.json with host paths to test public-mode masking too
     (fake_runs / "local_1b_control_eval.json").write_text(
@@ -403,9 +407,6 @@ def test_evaluate_suite_and_eval_reports_private_and_public(
 
         # Regression: in public mode, hardware-default uncached HF LLM appended via
         # include_hardware_default=True must also be rejected with 403.
-        from backend.rl.hardware_selector import ModelSelectionDecision, probe_hardware_capabilities
-
-        hw_sim = probe_hardware_capabilities()
         monkeypatch.setattr(
             router_mod,
             "resolve_model_selection",
@@ -418,7 +419,7 @@ def test_evaluate_suite_and_eval_reports_private_and_public(
                 dtype="float16",
                 reason="test_hf_default",
                 within_2b_cap=True,
-                hardware=hw_sim,
+                hardware=default_model.hardware,
             ),
         )
         monkeypatch.setattr(router_mod, "_is_hf_model_locally_available", lambda _rid: False)

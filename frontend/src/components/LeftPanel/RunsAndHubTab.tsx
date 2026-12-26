@@ -13,7 +13,7 @@ import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { CollapsibleSection } from './PanelPrimitives'
 import { api } from '@/lib/api'
 import { formatNum, triggerFileDownload } from '@/lib/utils'
-import { DEFAULT_DOMAIN_RANDOMIZATION, useDroneLabStore } from '@/store/useDroneLabStore'
+import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type {
   DatasetFormat,
   HFDownloadJob,
@@ -53,10 +53,8 @@ export interface RunsAndHubTabProps {
 }
 
 export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
-  const rlConfig = useDroneLabStore((s) => s.rlConfig)
-  const setRLConfig = useDroneLabStore((s) => s.setRLConfig)
-  const saveRLConfig = useDroneLabStore((s) => s.saveRLConfig)
   const setRobot = useDroneLabStore((s) => s.setRobot)
+  const setEnv = useDroneLabStore((s) => s.setEnv)
   const setEvalPolicy = useDroneLabStore((s) => s.setEvalPolicy)
   const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
   const setHistoryCount = useDroneLabStore((s) => s.setHistoryCount)
@@ -88,6 +86,7 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
   const [sysidDatasetId, setSysidDatasetId] = useState('')
   const [sysidBusy, setSysidBusy] = useState(false)
   const [sysidResult, setSysidResult] = useState<SysIDFitResponse | null>(null)
+  const validation = sysidResult?.validation
 
   const loadAll = async () => {
     setHistoryLoading(true)
@@ -168,32 +167,14 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
         apply_to_robot: applyToRobot,
       })
       setSysidResult(res)
-      if (applyToRobot) {
-        const patched = res.robot ?? res.patched_robot
+      if (res.applied_to_robot) {
+        const patched = res.applied_robot ?? res.robot ?? res.patched_robot
         if (patched) setRobot(patched)
-        if (res.recommended_dr_config) {
-          const next = {
-            ...rlConfig,
-            domain_randomization: {
-              ...DEFAULT_DOMAIN_RANDOMIZATION,
-              ...(rlConfig.domain_randomization ?? {}),
-              ...res.recommended_dr_config,
-              enabled: true,
-            },
-          }
-          setRLConfig(next)
-          await saveRLConfig(next).catch(() => {})
-        }
+        if (res.applied_environment) setEnv(res.applied_environment)
         refreshControlStatus().catch(() => {})
-        onNotice({
-          kind: 'success',
-          text: `SysID applied · score ${formatNum(res.sim2real_score, 1)}/100`,
-        })
+        onNotice({ kind: 'success', text: 'Calibration applied to the simulator' })
       } else {
-        onNotice({
-          kind: 'success',
-          text: `SysID fitted · RMSE −${formatNum(res.improvement_pct, 1)}%`,
-        })
+        onNotice({ kind: 'success', text: 'Calibration analysis complete' })
       }
     } catch (err) {
       onNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
@@ -543,11 +524,15 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
       {/* Sim2Real System Identification */}
       <CollapsibleSection
         title="Sim2Real System Identification"
-        subtitle="Fit drag, thrust & delay parameters from flight logs"
+        subtitle="Fit simulator parameters and check error on held-out telemetry"
       >
         <select
           value={sysidDatasetId}
-          onChange={(e) => setSysidDatasetId(e.target.value)}
+          disabled={sysidBusy}
+          onChange={(e) => {
+            setSysidDatasetId(e.target.value)
+            setSysidResult(null)
+          }}
           aria-label="System ID data source"
           className="studio-input h-8 text-[11px]"
         >
@@ -568,7 +553,7 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
           >
             {sysidBusy ? 'Fitting…' : 'Run SysID'}
           </GlassButton>
-          {sysidResult && (
+          {validation?.status === 'improved' && !sysidResult?.applied_to_robot && (
             <GlassButton
               size="sm"
               material="tinted"
@@ -581,14 +566,23 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
           )}
         </div>
         {sysidResult && (
-          <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-white/[0.02] p-2 font-mono text-[10.5px]">
-            <span className="text-emerald-400">
-              Score {formatNum(sysidResult.sim2real_score, 1)}/100
-            </span>
-            <span className="text-muted">
-              RMSE −{formatNum(sysidResult.improvement_pct, 1)}% · ~
-              {formatNum(sysidResult.estimated_delay_ms, 0)} ms
-            </span>
+          <div className="space-y-1 rounded-lg border border-white/[0.08] bg-white/[0.02] p-2 text-[10.5px] text-muted">
+            {validation?.baseline_rmse_vel !== undefined && validation.fitted_rmse_vel !== undefined ? (
+              <>
+                <div>
+                  Held-out velocity RMSE ({validation.sample_count} samples)
+                </div>
+                <div className={validation.status === 'improved' ? 'font-mono text-emerald-400' : 'font-mono'}>
+                  {formatNum(validation.baseline_rmse_vel, 4)} → {formatNum(validation.fitted_rmse_vel, 4)} m/s
+                </div>
+                {validation.status === 'no_improvement' && <div>Held-out error did not improve.</div>}
+              </>
+            ) : (
+              <div>More contiguous telemetry is needed for a held-out check.</div>
+            )}
+            {(sysidResult.fit_sample_count ?? 0) >= 2 && (
+              <div>Estimated action delay {formatNum(sysidResult.estimated_delay_ms, 0)} ms</div>
+            )}
           </div>
         )}
       </CollapsibleSection>

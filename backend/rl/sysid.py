@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
+from functools import cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -11,6 +13,10 @@ from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
 from backend.rl.domain_rand import DomainRandomizer
 from backend.schemas.models import EnvironmentSpec, RobotSpec
+
+_MAX_DELAY_PROBE_STEPS = 5
+_MIN_FIT_SAMPLES = 16
+_MIN_VALIDATION_SAMPLES = 8
 
 
 def _to_vec(val: Any, dim: int, default: Sequence[float] | None = None) -> Optional[np.ndarray]:
@@ -120,6 +126,8 @@ def _extract_state_fields(row: Dict[str, Any], obs_fallback: Any = None) -> Tupl
 
     quat = _pick_vec(src, ("quaternion", "quat", "q"), 4)
     if quat is None:
+        quat = _pick_scalar_vec(src, (("qw",), ("qx",), ("qy",), ("qz",)))
+    if quat is None:
         quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
     else:
         n = float(np.linalg.norm(quat))
@@ -158,6 +166,15 @@ def _extract_state_fields(row: Dict[str, Any], obs_fallback: Any = None) -> Tupl
             except (TypeError, ValueError):
                 pass
     return pos, vel, quat, omega, rpms, t_val
+
+
+def _is_contiguous(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    if b["idx"] != a["idx"] + 1 or a["ep"] != b["ep"] or a["done"]:
+        return False
+    if a["t"] is None or b["t"] is None:
+        return True
+    delta = b["t"] - a["t"]
+    return 0.002 <= delta <= 0.25 and (a["dt"] is None or math.isclose(delta, a["dt"], rel_tol=0.25))
 
 
 def _parse_transitions(
@@ -232,36 +249,33 @@ def _parse_transitions(
     if len(parsed_rows) < 2:
         return [], FIXED_CONTROL_DT
 
-    # Fill missing dt from timestamp differences
-    dts: List[float] = [float(r["dt"]) for r in parsed_rows if r["dt"] is not None]
-    if not dts:
-        for i in range(len(parsed_rows) - 1):
-            a, b = parsed_rows[i], parsed_rows[i + 1]
-            if a["ep"] == b["ep"] and a["t"] is not None and b["t"] is not None:
-                d = float(b["t"]) - float(a["t"])
-                if 0.002 <= d <= 0.25:
-                    a["dt"] = d
-                    dts.append(d)
+    adjacent = [_is_contiguous(a, b) for a, b in zip(parsed_rows, parsed_rows[1:])]
+    for i, is_adjacent in enumerate(adjacent):
+        a, b = parsed_rows[i], parsed_rows[i + 1]
+        if is_adjacent and a["dt"] is None and a["t"] is not None and b["t"] is not None:
+            a["dt"] = b["t"] - a["t"]
+    dts = [r["dt"] for r in parsed_rows if r["dt"] is not None]
     mean_dt = float(np.median(dts)) if dts else FIXED_CONTROL_DT
-    mean_dt = float(np.clip(mean_dt, 0.005, 0.2))
 
     # Fill missing velocity from finite differences of position
     for i in range(len(parsed_rows) - 1):
         a, b = parsed_rows[i], parsed_rows[i + 1]
-        if a["vel"] is None and a["pos"] is not None and b["pos"] is not None and a["ep"] == b["ep"] and not a["done"]:
+        if adjacent[i] and a["vel"] is None and a["pos"] is not None and b["pos"] is not None:
             dt_i = float(a["dt"]) if a["dt"] is not None else mean_dt
             a["vel"] = (b["pos"] - a["pos"]) / max(1e-3, dt_i)
 
     # Build contiguous action sequences per episode for exact integer delay lookback
     ep_starts: List[int] = [0] * len(parsed_rows)
     for i in range(1, len(parsed_rows)):
-        if parsed_rows[i]["ep"] == parsed_rows[i - 1]["ep"] and not parsed_rows[i - 1]["done"]:
+        if adjacent[i - 1]:
             ep_starts[i] = ep_starts[i - 1]
         else:
             ep_starts[i] = i
 
     all_actions = [r["act"] for r in parsed_rows]
-    all_rpms = [r["rpms"] for r in parsed_rows]
+    # Prefer a logged interval over subtraction of rounded export timestamps.
+    action_times = np.cumsum([0.0, *(r["dt"] or mean_dt for r in parsed_rows[:-1])])
+
     spawn_arr = np.array(
         [
             float(default_spawn[0]) if len(default_spawn) > 0 else 0.0,
@@ -277,7 +291,7 @@ def _parse_transitions(
         dt_i = float(r["dt"]) if r["dt"] is not None else mean_dt
         if nxt_v is None and i + 1 < len(parsed_rows):
             b = parsed_rows[i + 1]
-            if b["ep"] == r["ep"] and not r["done"] and b["vel"] is not None:
+            if adjacent[i] and b["vel"] is not None:
                 nxt_v = b["vel"]
         if nxt_v is None and r["pos"] is not None and r["next_pos"] is not None:
             nxt_v = (r["next_pos"] - r["pos"]) / max(1e-3, dt_i)
@@ -285,31 +299,54 @@ def _parse_transitions(
             continue
         pos = r["pos"] if r["pos"] is not None else spawn_arr.copy()
         ep_start = ep_starts[i]
-        # Store action history window up to 6 steps back for fast delay evaluation
-        hist_actions = [all_actions[max(ep_start, i - k)] for k in range(7)]
-        prev_rpm = all_rpms[i]
         transitions.append(
             {
                 "pos": pos,
                 "vel": r["vel"],
                 "quat": r["quat"],
                 "omega": r["omega"],
-                "rpms": prev_rpm,
+                "rpms": r["rpms"],
                 "wind": r["wind"],
                 "dt": dt_i,
-                "hist_actions": hist_actions,
+                "actions": all_actions,
+                "action_times": action_times,
+                "action_index": i,
                 "target_next_vel": nxt_v,
-                "is_ep_start": (i == ep_start),
+                "segment_start": ep_start,
                 "has_history_depth": i - ep_start,
             }
         )
 
-    # Deterministically subsample if very large so SysID stays fast
-    max_samples = 160
-    if len(transitions) > max_samples:
-        idxs = np.linspace(0, len(transitions) - 1, max_samples, dtype=int)
-        transitions = [transitions[int(j)] for j in idxs]
     return transitions, mean_dt
+
+
+def _sample(transitions: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    if len(transitions) <= limit:
+        return transitions
+    indices = np.linspace(0, len(transitions) - 1, limit, dtype=int)
+    return [transitions[i] for i in indices]
+
+
+def _fit_and_validation_samples(
+    transitions: List[Dict[str, Any]], max_delay_ms: float,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Optional[str]]:
+    count = len(transitions)
+    target = count - max(_MIN_VALIDATION_SAMPLES, count // 5)
+    boundaries = [
+        i for i in range(_MIN_FIT_SAMPLES, count - _MIN_VALIDATION_SAMPLES + 1)
+        if transitions[i - 1]["segment_start"] != transitions[i]["segment_start"]
+    ]
+    if boundaries:
+        split = min(boundaries, key=lambda i: abs(i - target))
+        return _sample(transitions[:split], 160), _sample(transitions[split:], 48), "held_out_segments"
+
+    if target >= _MIN_FIT_SAMPLES:
+        delay_steps = math.ceil(max_delay_ms / (1000.0 * min(tr["dt"] for tr in transitions)))
+        # Leave a gap so the held-out actions and first state were unseen during fitting.
+        train_end = target - delay_steps - 1
+        if train_end >= _MIN_FIT_SAMPLES:
+            return _sample(transitions[:train_end], 160), _sample(transitions[target:], 48), "held_out_tail"
+    return _sample(transitions, 160), [], None
 
 
 def _patch_robot(
@@ -320,10 +357,13 @@ def _patch_robot(
 ) -> RobotSpec:
     patched = robot.model_copy(deep=True)
     patched.drag_coeffs = [max(0.0, float(c) * drag_scale) for c in robot.drag_coeffs[:3]]
+    if robot.linear_drag_n_per_mps is not None:
+        patched.linear_drag_n_per_mps = tuple(c * drag_scale for c in robot.linear_drag_n_per_mps)
+    patched.derived_metrics = None
     for act in patched.actuators:
         if act.type in ("rotor", "thruster"):
-            act.thrust_coeff_kt = max(1e-9, float(act.thrust_coeff_kt) * thrust_scale)
-            act.torque_coeff_kq = max(1e-10, float(act.torque_coeff_kq) * thrust_scale)
+            act.thrust_coeff_kt *= thrust_scale
+            act.torque_coeff_kq *= thrust_scale
         act.motor_time_constant_s = max(0.005, float(act.motor_time_constant_s) * motor_tau_scale)
         if act.motor_tau_down_s is not None:
             act.motor_tau_down_s = max(0.005, float(act.motor_tau_down_s) * motor_tau_scale)
@@ -337,7 +377,7 @@ def _evaluate_params(
     drag_scale: float,
     thrust_scale: float,
     motor_tau_scale: float,
-    delay_steps: int,
+    delay_ms: float,
 ) -> float:
     cand_robot = _patch_robot(base_robot, drag_scale, thrust_scale, motor_tau_scale)
     cand_env = base_env.model_copy(deep=True)
@@ -350,6 +390,7 @@ def _evaluate_params(
     hover_cmds = eng.mixer._hover_cmd_vector()
     base_wind = np.array(cand_env.physics.wind_mps[:3], dtype=np.float64)
     physics_hz = int(np.clip(cand_env.physics.physics_hz, 60, 480))
+    neutral_action = np.zeros(eng.action_dim)
     sq_err_sum = 0.0
     count = 0
 
@@ -386,14 +427,18 @@ def _evaluate_params(
                     eng.motor_omegas[idx] = 0.0
                     eng.actuator_outputs[idx] = 0.0
 
-        k_idx = min(delay_steps, len(tr["hist_actions"]) - 1)
-        act_delayed = tr["hist_actions"][k_idx]
         wind_use = tr["wind"] if tr["wind"] is not None else base_wind
 
         substeps = max(2, int(round(dt_i * physics_hz)))
         sub_dt = dt_i / float(substeps)
-        for _ in range(substeps):
-            cmds = eng.mixer.mix(act_delayed, eng.quat, eng.omega, sub_dt)
+        action_index = tr["action_index"]
+        segment_start = tr["segment_start"]
+        action_times = tr["action_times"]
+        cutoff = action_times[action_index] - delay_ms * 0.001 + 1e-10
+        for i in range(substeps):
+            j = bisect_right(action_times, cutoff + i * sub_dt, segment_start, action_index + 1) - 1
+            action = tr["actions"][j] if j >= segment_start else neutral_action
+            cmds = eng.mixer.mix(action, eng.quat, eng.omega, sub_dt)
             eng.actuator_outputs = cmds
             eng._rk4_substep(sub_dt, wind_use, cmds)
 
@@ -422,13 +467,23 @@ def fit_sysid_from_transitions(
     """
     eng_ref = PhysicsEngine(robot, env)
     action_dim = eng_ref.action_dim
-    transitions, mean_dt = _parse_transitions(rows, action_dim=action_dim, default_spawn=env.spawn_position)
+    all_transitions, mean_dt = _parse_transitions(rows, action_dim=action_dim, default_spawn=env.spawn_position)
     dt_ms = mean_dt * 1000.0
+    delay_step_ms = max(12.0, dt_ms)
+    baseline_delay = max(0.0, float(env.physics.action_delay_ms))
+    transitions, held_out, split = _fit_and_validation_samples(
+        all_transitions, max(baseline_delay, _MAX_DELAY_PROBE_STEPS * delay_step_ms),
+    )
+    validation: Dict[str, Any] = {
+        "status": "insufficient_data",
+        "split": split,
+        "sample_count": len(held_out),
+    }
 
     if len(transitions) < 2:
         default_dr = DomainRandomizer.sim2real_preset("standard").model_dump()
         return {
-            "sim2real_score": 50.0,
+            "sim2real_score": 0.0,
             "baseline_rmse_vel": 0.0,
             "fitted_rmse_vel": 0.0,
             "improvement_pct": 0.0,
@@ -448,48 +503,70 @@ def fit_sysid_from_transitions(
             },
             "recommended_dr_config": default_dr,
             "gap_breakdown": {
-                "aerodynamics": 50.0,
-                "actuator_lag": 50.0,
-                "latency": 50.0,
-                "sensor_noise": 50.0,
-                "control_authority": 50.0,
+                "aerodynamics": 0.0,
+                "actuator_lag": 0.0,
+                "latency": 0.0,
+                "sensor_noise": 0.0,
+                "control_authority": 0.0,
             },
-            "sample_count": len(transitions),
+            "sample_count": len(all_transitions),
+            "fit_sample_count": len(transitions),
+            "validation": validation,
         }
 
-    baseline_rmse = _evaluate_params(robot, env, transitions, 1.0, 1.0, 1.0, delay_steps=0)
+    @cache
+    def fit_rmse(drag: float, thrust: float, tau: float, delay: float) -> float:
+        return _evaluate_params(robot, env, transitions, drag, thrust, tau, delay)
+
+    baseline_rmse = fit_rmse(1.0, 1.0, 1.0, baseline_delay)
 
     best_drag = 1.0
     best_thrust = 1.0
     best_tau = 1.0
-    best_delay_steps = 0
+    best_delay = baseline_delay
     best_rmse = baseline_rmse
 
     # Only probe delays up to what exists in episode history
-    max_avail_delay = min(5, max(int(tr["has_history_depth"]) for tr in transitions))
+    max_avail_delay = min(_MAX_DELAY_PROBE_STEPS, max(tr["has_history_depth"] for tr in transitions))
+    delays = sorted({baseline_delay} | {k * delay_step_ms for k in range(max_avail_delay + 1)})
 
-    # Stage 1: Discrete integer transport delay sweep
-    for k in range(0, max_avail_delay + 1):
-        rmse = _evaluate_params(robot, env, transitions, best_drag, best_thrust, best_tau, delay_steps=k)
+    def refine_delay(
+        drag: float, thrust: float, tau: float, best: float, error: float,
+    ) -> Tuple[float, float]:
+        for fraction in (0.5, 0.25, 0.125, 0.0625):
+            offset = fraction * delay_step_ms
+            for delay in (max(0.0, best - offset), min(delays[-1], best + offset)):
+                rmse = fit_rmse(drag, thrust, tau, delay)
+                if rmse + 1e-6 < error:
+                    best, error = delay, rmse
+        return best, error
+
+    # Stage 1: Coarse transport delay sweep
+    for delay in delays:
+        if delay == baseline_delay:
+            continue
+        rmse = fit_rmse(best_drag, best_thrust, best_tau, delay)
         if rmse + 1e-6 < best_rmse:
             best_rmse = rmse
-            best_delay_steps = k
+            best_delay = delay
+    # Resolve short delays before motor lag has an opportunity to absorb them.
+    best_delay, best_rmse = refine_delay(best_drag, best_thrust, best_tau, best_delay, best_rmse)
 
     # Stage 2: Deterministic multi-resolution coordinate search
     for cand in (0.4, 0.7, 1.0, 1.4, 2.0, 2.8, 3.6):
-        rmse = _evaluate_params(robot, env, transitions, cand, best_thrust, best_tau, best_delay_steps)
+        rmse = fit_rmse(cand, best_thrust, best_tau, best_delay)
         if rmse + 1e-6 < best_rmse:
             best_rmse = rmse
             best_drag = cand
 
     for cand in (0.7, 0.85, 1.0, 1.15, 1.35):
-        rmse = _evaluate_params(robot, env, transitions, best_drag, cand, best_tau, best_delay_steps)
+        rmse = fit_rmse(best_drag, cand, best_tau, best_delay)
         if rmse + 1e-6 < best_rmse:
             best_rmse = rmse
             best_thrust = cand
 
     for cand in (0.5, 0.75, 1.0, 1.4, 2.0, 2.6):
-        rmse = _evaluate_params(robot, env, transitions, best_drag, best_thrust, cand, best_delay_steps)
+        rmse = fit_rmse(best_drag, best_thrust, cand, best_delay)
         if rmse + 1e-6 < best_rmse:
             best_rmse = rmse
             best_tau = cand
@@ -498,33 +575,37 @@ def fit_sysid_from_transitions(
     for d_step, t_step, tau_step in ((0.35, 0.12, 0.30), (0.12, 0.05, 0.12)):
         for delta in (-d_step, d_step):
             cand = float(np.clip(best_drag + delta, 0.2, 4.0))
-            rmse = _evaluate_params(robot, env, transitions, cand, best_thrust, best_tau, best_delay_steps)
+            rmse = fit_rmse(cand, best_thrust, best_tau, best_delay)
             if rmse + 1e-6 < best_rmse:
                 best_rmse = rmse
                 best_drag = cand
 
         for delta in (-t_step, t_step):
             cand = float(np.clip(best_thrust + delta, 0.5, 1.6))
-            rmse = _evaluate_params(robot, env, transitions, best_drag, cand, best_tau, best_delay_steps)
+            rmse = fit_rmse(best_drag, cand, best_tau, best_delay)
             if rmse + 1e-6 < best_rmse:
                 best_rmse = rmse
                 best_thrust = cand
 
         for delta in (-tau_step, tau_step):
             cand = float(np.clip(best_tau + delta, 0.3, 3.0))
-            rmse = _evaluate_params(robot, env, transitions, best_drag, best_thrust, cand, best_delay_steps)
+            rmse = fit_rmse(best_drag, best_thrust, cand, best_delay)
             if rmse + 1e-6 < best_rmse:
                 best_rmse = rmse
                 best_tau = cand
 
     # Re-check delay once physics parameters are fitted
-    for k in range(0, max_avail_delay + 1):
-        rmse = _evaluate_params(robot, env, transitions, best_drag, best_thrust, best_tau, delay_steps=k)
+    for delay in delays:
+        if delay == best_delay:
+            continue
+        rmse = fit_rmse(best_drag, best_thrust, best_tau, delay)
         if rmse + 1e-6 < best_rmse:
             best_rmse = rmse
-            best_delay_steps = k
+            best_delay = delay
 
-    est_delay_ms = round(float(best_delay_steps) * dt_ms, 2)
+    best_delay, best_rmse = refine_delay(best_drag, best_thrust, best_tau, best_delay, best_rmse)
+
+    est_delay_ms = round(best_delay, 2)
     improvement_pct = (
         round(max(0.0, (baseline_rmse - best_rmse) / baseline_rmse * 100.0), 2)
         if baseline_rmse > 1e-8
@@ -533,44 +614,43 @@ def fit_sysid_from_transitions(
 
     patched_robot = _patch_robot(robot, best_drag, best_thrust, best_tau)
     recommended_robot_patch = {
-        "drag_coeffs": [round(float(c), 5) for c in patched_robot.drag_coeffs[:3]],
+        "drag_coeffs": patched_robot.drag_coeffs,
+        "linear_drag_n_per_mps": patched_robot.linear_drag_n_per_mps,
         "thrust_coeff_kt_scale": round(best_thrust, 4),
         "motor_tau_scale": round(best_tau, 4),
-        "action_delay_ms": est_delay_ms,
+        "action_delay_ms": best_delay,
         "actuators": [
             {
                 "id": act.id,
-                "thrust_coeff_kt": round(float(act.thrust_coeff_kt), 9),
-                "torque_coeff_kq": round(float(act.torque_coeff_kq), 10),
-                "motor_time_constant_s": round(float(act.motor_time_constant_s), 5),
-                "motor_tau_down_s": (
-                    round(float(act.motor_tau_down_s), 5) if act.motor_tau_down_s is not None else None
-                ),
+                "thrust_coeff_kt": act.thrust_coeff_kt,
+                "torque_coeff_kq": act.torque_coeff_kq,
+                "motor_time_constant_s": act.motor_time_constant_s,
+                "motor_tau_down_s": act.motor_tau_down_s,
             }
             for act in patched_robot.actuators
         ],
     }
 
-    # Build targeted Sim2Real DomainRandomizationConfig centered on fitted deviations
+    # Scale about the fitted robot so training does not apply the same correction twice.
     drag_margin = max(0.20, 0.25 * abs(best_drag - 1.0))
     thrust_margin = max(0.08, 0.25 * abs(best_thrust - 1.0))
     tau_margin = max(0.20, 0.25 * abs(best_tau - 1.0))
     dr_cfg = DomainRandomizer.sim2real_preset("standard")
     dr_cfg.drag_scale_range = [
-        round(max(0.2, best_drag - drag_margin), 3),
-        round(min(4.0, best_drag + drag_margin), 3),
+        round(max(0.2, best_drag - drag_margin) / best_drag, 3),
+        round(min(4.0, best_drag + drag_margin) / best_drag, 3),
     ]
     dr_cfg.motor_kt_scale_range = [
-        round(max(0.4, best_thrust - thrust_margin), 3),
-        round(min(1.8, best_thrust + thrust_margin), 3),
+        round(max(0.4, best_thrust - thrust_margin) / best_thrust, 3),
+        round(min(1.8, best_thrust + thrust_margin) / best_thrust, 3),
     ]
     dr_cfg.motor_tau_scale_range = [
-        round(max(0.3, best_tau - tau_margin), 3),
-        round(min(3.0, best_tau + tau_margin), 3),
+        round(max(0.3, best_tau - tau_margin) / best_tau, 3),
+        round(min(3.0, best_tau + tau_margin) / best_tau, 3),
     ]
     dr_cfg.action_delay_ms_range = [
         round(max(0.0, est_delay_ms - 10.0), 2),
-        round(min(150.0, est_delay_ms + 15.0), 2),
+        round(est_delay_ms + 15.0, 2),
     ]
 
     # Sim2Real Gap Breakdown (0 = huge gap, 100 = tight alignment)
@@ -594,6 +674,17 @@ def fit_sysid_from_transitions(
         1,
     )
 
+    if held_out:
+        val_baseline = _evaluate_params(robot, env, held_out, 1.0, 1.0, 1.0, baseline_delay)
+        val_fitted = _evaluate_params(robot, env, held_out, best_drag, best_thrust, best_tau, best_delay)
+        reduction = val_baseline - val_fitted
+        validation.update({
+            "status": "improved" if reduction > 1e-6 and baseline_rmse - best_rmse > 1e-6 else "no_improvement",
+            "baseline_rmse_vel": round(val_baseline, 7),
+            "fitted_rmse_vel": round(val_fitted, 7),
+            "improvement_pct": round(100.0 * reduction / val_baseline, 2) if val_baseline > 1e-8 else None,
+        })
+
     return {
         "sim2real_score": sim2real_score,
         "baseline_rmse_vel": round(baseline_rmse, 5),
@@ -615,7 +706,9 @@ def fit_sysid_from_transitions(
             "sensor_noise": sensor_score,
             "control_authority": authority_score,
         },
-        "sample_count": len(transitions),
+        "sample_count": len(all_transitions),
+        "fit_sample_count": len(transitions),
+        "validation": validation,
     }
 
 

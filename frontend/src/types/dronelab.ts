@@ -74,6 +74,7 @@ export interface ActuatorSpec {
   max_current_a: number
   motor_time_constant_s: number
   motor_tau_down_s?: number | null
+  pwm_speed_exponent?: number | null
   coaxial_efficiency?: number
   blade_flapping_coeff?: number
   rotor_inertia_kgm2: number
@@ -299,6 +300,8 @@ export interface RobotSpec {
     [number, number, number],
   ]
   drag_coeffs: [number, number, number]
+  linear_drag_n_per_mps?: [number, number, number] | null
+  angular_drag_nm_per_radps?: [number, number, number] | null
   frontal_areas_m2: [number, number, number]
   restitution: number
   ground_friction: number
@@ -1471,12 +1474,25 @@ export interface SysIDFitResponse {
   fitted_rmse_vel: number
   improvement_pct: number
   estimated_delay_ms: number
+  sample_count?: number
+  fit_sample_count?: number
+  validation?: {
+    status: 'improved' | 'no_improvement' | 'insufficient_data'
+    split: 'held_out_segments' | 'held_out_tail' | null
+    sample_count: number
+    baseline_rmse_vel?: number
+    fitted_rmse_vel?: number
+    improvement_pct?: number | null
+  }
   fitted_params: Record<string, number>
   recommended_robot_patch?: Record<string, unknown>
   recommended_dr_config?: Partial<DomainRandomizationConfig>
   gap_breakdown: Record<string, number | string> | SysIDGapItem[]
   robot?: RobotSpec
   patched_robot?: RobotSpec
+  applied_to_robot?: boolean
+  applied_robot?: RobotSpec
+  applied_environment?: EnvironmentSpec
   [key: string]: unknown
 }
 

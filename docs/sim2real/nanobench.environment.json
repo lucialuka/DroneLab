@@ -1,0 +1,89 @@
+{
+  "id": "nanobench_lab",
+  "name": "NanoBench motion-capture lab",
+  "source": "preset",
+  "description": "Still-air simulation for the instrumented brushed Crazyflie 2.1.",
+  "bounds_m": [
+    200.0,
+    200.0,
+    80.0
+  ],
+  "geo_bbox": null,
+  "physics": {
+    "gravity_mps2": 9.80665,
+    "air_density_kgm3": 1.225,
+    "temperature_c": 15.0,
+    "pressure_hpa": 1013.25,
+    "humidity_pct": 0.0,
+    "wind_mps": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "turbulence_intensity": 0.0,
+    "ground_friction_static": 0.85,
+    "ground_friction_dynamic": 0.65,
+    "ground_material": "asphalt",
+    "water_enabled": false,
+    "water_level_m": 0.0,
+    "water_density_kgm3": 1025.0,
+    "water_current_mps": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ground_effect_enabled": false,
+    "vortex_ring_enabled": false,
+    "physics_hz": 240,
+    "sim2real_enabled": false,
+    "action_delay_ms": 0.0,
+    "obs_delay_ms": 0.0,
+    "use_noisy_obs": false,
+    "rotor_gyro_enabled": true,
+    "air_density_thrust_scaling": true,
+    "asymmetric_motor_lag": true
+  },
+  "terrain": {
+    "grid_size": 65,
+    "size_m": 200.0,
+    "min_height_m": 0.0,
+    "max_height_m": 0.0,
+    "heights": []
+  },
+  "buildings": [],
+  "trees": [],
+  "water_zones": [],
+  "waypoints": [
+    [
+      0.0,
+      0.0,
+      5.0
+    ],
+    [
+      18.0,
+      12.0,
+      8.0
+    ],
+    [
+      35.0,
+      -8.0,
+      10.0
+    ],
+    [
+      10.0,
+      -20.0,
+      7.0
+    ]
+  ],
+  "spawn_position": [
+    0.0,
+    0.0,
+    2.5
+  ],
+  "incidents": [],
+  "world_asset_url": null,
+  "real_world_scene_id": null,
+  "weather": "clear",
+  "earth_thermal": null,
+  "source_metadata": {}
+}

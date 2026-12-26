@@ -119,7 +119,7 @@ flowchart LR
   Mac[Open the Mac app] --> Device
   Device --> World[Set up the world]
   World --> Train[Fly or train]
-  Train --> Export[Export datasets or policies]
+  Train --> Export[Export datasets or trained model]
 ```
 
 ---

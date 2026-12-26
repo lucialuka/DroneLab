@@ -27,6 +27,7 @@ from backend.physics.constants import (
     MAX_ANG_VEL_RADS,
     MAX_LIN_VEL_MPS,
     MIN_MOTOR_TAU_S,
+    MIN_ROBOT_MASS_KG,
     RHO_STD,
 )
 from backend.physics.control_mixer import (
@@ -40,6 +41,7 @@ from backend.gis.realworld.collision import RealWorldCollisionWorld
 from backend.gis.realworld.terrain import TerrainSampler
 from backend.physics.battery import BatteryManagementSystem
 from backend.physics.incidents import IncidentManager
+from backend.physics.propulsion import motor_target_speed
 from backend.physics.sensors import SensorSuite
 from backend.physics.thermal import ThermalModel
 from backend.schemas.battery_thermal import (
@@ -94,24 +96,20 @@ def compute_air_density(temp_c: float, pressure_hpa: float, humidity_pct: float)
 
 
 def _ensure_pd_inertia(matrix_like: List[List[float]], mass_kg: float, dims: List[float]) -> np.ndarray:
-    """Symmetrize and regularize 3x3 inertia tensor so I^-1 is always well-conditioned."""
+    """Keep valid measured inertias and use the box estimate for a singular or invalid tensor."""
     try:
         mat = np.array(matrix_like, dtype=np.float64)
-        if mat.shape != (3, 3) or not np.all(np.isfinite(mat)):
-            raise ValueError("Invalid inertia")
-    except Exception:
-        dx, dy, dz = max(0.05, dims[0]), max(0.05, dims[1]), max(0.05, dims[2])
-        mat = np.diag(
-            [
-                mass_kg * (dy * dy + dz * dz) / 12.0,
-                mass_kg * (dx * dx + dz * dz) / 12.0,
-                mass_kg * (dx * dx + dy * dy) / 12.0,
-            ]
-        )
-    mat = 0.5 * (mat + mat.T)
-    eigvals, eigvecs = np.linalg.eigh(mat)
-    eigvals = np.maximum(eigvals, 1e-4)
-    return eigvecs @ np.diag(eigvals) @ eigvecs.T
+        if mat.shape == (3, 3) and np.all(np.isfinite(mat)):
+            mat = 0.5 * mat + 0.5 * mat.T
+            eigvals = np.linalg.eigvalsh(mat)
+            if eigvals[0] >= max(1e-10, eigvals[-1] * 1e-6):
+                return mat
+    except (TypeError, ValueError, np.linalg.LinAlgError):
+        pass
+
+    dx, dy, dz = np.maximum(dims[:3], 0.01)
+    inertia = mass_kg / 12.0 * np.array([dy * dy + dz * dz, dx * dx + dz * dz, dx * dx + dy * dy])
+    return np.diag(np.maximum(inertia, 1e-10))
 
 
 class PhysicsEngine:
@@ -158,12 +156,13 @@ class PhysicsEngine:
         self.contact_count: int = 0
         self.contact_impulse_n_s: float = 0.0
 
-        # Sim2Real overrides & transport latency ring buffers
+        # Sim2Real overrides and transport latency
         self._hide_wind_in_obs: bool = False
         self._action_delay_ms_override: Optional[float] = None
         self._obs_delay_ms_override: Optional[float] = None
         self._sensor_noise_scale: float = 1.0
-        self._action_queue: Deque[np.ndarray] = deque()
+        self._action_queue: Deque[Tuple[float, np.ndarray]] = deque()
+        self._applied_action = np.zeros(self.action_dim, dtype=np.float64)
         self._obs_queue: Deque[np.ndarray] = deque()
         self._latest_obs: np.ndarray = np.zeros(self.obs_dim, dtype=np.float32)
         self._delayed_obs: np.ndarray = np.zeros(self.obs_dim, dtype=np.float32)
@@ -250,7 +249,7 @@ class PhysicsEngine:
     @property
     def total_mass(self) -> float:
         delta = self.bms.mass_delta_kg if hasattr(self, "bms") else 0.0
-        return max(0.05, float(self.robot.mass_kg) + float(self.robot.payload_kg) + float(delta))
+        return max(MIN_ROBOT_MASS_KG, float(self.robot.mass_kg) + float(self.robot.payload_kg) + float(delta))
 
     @property
     def body_radius(self) -> float:
@@ -574,6 +573,7 @@ class PhysicsEngine:
         self.last_jerk = 0.0
         self.last_action_accel = 0.0
         self._action_queue.clear()
+        self._applied_action = np.zeros(self.action_dim, dtype=np.float64)
         self._obs_queue.clear()
         self.last_action_delay_ms = self._effective_action_delay_ms()
         self.last_obs_delay_ms = self._effective_obs_delay_ms()
@@ -872,10 +872,15 @@ class PhysicsEngine:
         cd = np.array(self.robot.drag_coeffs[:3], dtype=np.float64)
         area = np.array(self.robot.frontal_areas_m2[:3], dtype=np.float64)
         f_drag_body = -0.5 * rho * cd * area * np.abs(v_air_body) * v_air_body
+        if self.robot.linear_drag_n_per_mps is not None:
+            f_drag_body -= np.asarray(self.robot.linear_drag_n_per_mps) * v_air_body
         F_world += R @ f_drag_body
 
         # Angular damping (rotational aero drag)
-        tau_body -= (0.04 + 0.02 * self.body_radius) * self.mass_scale() * omega * (1.0 + np.abs(omega))
+        if self.robot.angular_drag_nm_per_radps is not None:
+            tau_body -= np.asarray(self.robot.angular_drag_nm_per_radps) * omega
+        else:
+            tau_body -= (0.04 + 0.02 * self.body_radius) * self.mass_scale() * omega * (1.0 + np.abs(omega))
 
         # Fixed-wing / VTOL aerodynamic lift-drag polar
         if self.robot.category in ("fixed_wing", "vtol_tiltrotor"):
@@ -1009,33 +1014,23 @@ class PhysicsEngine:
 
     def _rk4_substep(self, dt: float, wind_world: np.ndarray, motor_cmds: np.ndarray) -> float:
         """Advance rigid body + motor lag by one RK4 substep."""
-        mass = self.total_mass
-        I = self._I
-        I_inv = self._I_inv
-
-        # Update BLDC motors first-order lag tau_m * dw/dt = w_cmd - w
-        # Peak-RPM voltage sag ceiling (strictly <= 1.0 so SoC=1.0 hover calibration is unchanged)
-        # coupled with per-motor thermal winding derating & battery hot current limit
-        sag_ratio = float(
-            np.clip(
-                self.battery_voltage_v / max(1.0, float(self.bms.nominal_voltage_v)),
-                0.65,
-                1.0,
-            )
-        )
+        # Update motors with asymmetric first-order lag and battery/thermal speed limits.
+        voltage_v = self.battery_voltage_v
+        nominal_voltage_v = self.bms.nominal_voltage_v
+        full_voltage_v = self.bms.max_voltage_v
         batt_cutoff = self.battery_soc <= 0.005 or self.bms.failsafe_state == "cutoff"
         batt_hot_lim = self.bms.hot_current_limit_factor(self.thermal.battery_temp_c)
         for i, act in enumerate(self.robot.actuators):
             if i in self.failed_motors or i in self.thermal.burned_out_motors or batt_cutoff:
                 target_w = 0.0
             else:
-                omega_max = act.max_rpm * (2.0 * math.pi / 60.0)
-                raw_w = float(motor_cmds[i]) * omega_max
                 m_derate = float(self.thermal.motor_derating_factors[i]) if i < self.thermal.motor_derating_factors.size else 1.0
                 # Thrust ~ omega^2, so torque/thrust derating scales peak omega by sqrt(derate)
                 thermal_omega_cap = math.sqrt(max(0.0, min(1.0, m_derate * batt_hot_lim)))
-                cap_w = omega_max * sag_ratio * thermal_omega_cap
-                target_w = math.copysign(min(abs(raw_w), cap_w), raw_w)
+                target_w = motor_target_speed(
+                    act, float(motor_cmds[i]), voltage_v, nominal_voltage_v, full_voltage_v,
+                    thermal_speed_limit=thermal_omega_cap,
+                )
             tau_up = max(MIN_MOTOR_TAU_S, float(act.motor_time_constant_s))
             if bool(getattr(self.env.physics, "asymmetric_motor_lag", True)) and abs(target_w) < abs(self.motor_omegas[i]):
                 tau_down_raw = getattr(act, "motor_tau_down_s", None)
@@ -1047,6 +1042,14 @@ class PhysicsEngine:
                 tau_m = tau_up
             alpha = 1.0 - math.exp(-dt / tau_m)
             self.motor_omegas[i] += alpha * (target_w - self.motor_omegas[i])
+
+        return self._integrate_rigid_body(dt, wind_world)
+
+    def _integrate_rigid_body(self, dt: float, wind_world: np.ndarray) -> float:
+        """Advance the rigid body with the current rotor speeds."""
+        mass = self.total_mass
+        I = self._I
+        I_inv = self._I_inv
 
         def deriv(pos: np.ndarray, vel: np.ndarray, quat: np.ndarray, omega: np.ndarray):
             F_w, tau_b, pwr = self._compute_forces_and_torques(pos, vel, quat, omega, self.motor_omegas, wind_world)
@@ -1747,22 +1750,18 @@ class PhysicsEngine:
         self.prev_prev_action = self.prev_action.copy()
         self.prev_action = act_vec.copy()
 
-        # Action transport latency ring buffer (exact 0-delay bypass when disabled)
+        # Timestamp commands so short transport delays are visible within a control step.
         act_delay_ms = self._effective_action_delay_ms()
         self.last_action_delay_ms = act_delay_ms
-        use_act_delay = bool(getattr(self.env.physics, "sim2real_enabled", False) or act_delay_ms > 0.0)
-        act_delay_steps = int(round(act_delay_ms / max(1e-3, step_dt * 1000.0))) if use_act_delay else 0
-        if act_delay_steps > 0:
-            while len(self._action_queue) < act_delay_steps:
-                self._action_queue.append(np.zeros(self.action_dim, dtype=np.float64))
-            self._action_queue.append(act_vec.copy())
-            while len(self._action_queue) > act_delay_steps + 1:
-                self._action_queue.popleft()
-            applied_act = self._action_queue.popleft()
-        else:
+        if act_delay_ms > 0.0:
+            arrives_at = self.t + act_delay_ms * 0.001
             if self._action_queue:
-                self._action_queue.clear()
-            applied_act = act_vec
+                # Preserve command order if compute or transport latency changes in flight.
+                arrives_at = max(arrives_at, self._action_queue[-1][0])
+            self._action_queue.append((arrives_at, act_vec))
+        else:
+            self._action_queue.clear()
+            self._applied_action = act_vec
 
         # Wind + Dryden turbulence + boundary-layer wind shear near terrain surface
         base_wind = np.array(self.env.physics.wind_mps[:3], dtype=np.float64)
@@ -1791,8 +1790,11 @@ class PhysicsEngine:
         pos_before = self.pos.copy()
         prev_vel_step = self.vel.copy()
         total_prop_power = 0.0
-        for _ in range(substeps):
-            cmds = self.mixer.mix(applied_act, self.quat, self.omega, sub_dt)
+        for i in range(substeps):
+            substep_t = self.t + i * sub_dt
+            while self._action_queue and self._action_queue[0][0] <= substep_t + 1e-10:
+                _, self._applied_action = self._action_queue.popleft()
+            cmds = self.mixer.mix(self._applied_action, self.quat, self.omega, sub_dt)
             for idx in self.failed_motors:
                 if 0 <= idx < len(cmds):
                     cmds[idx] = 0.0

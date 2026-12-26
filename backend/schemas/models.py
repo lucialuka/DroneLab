@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -87,6 +87,7 @@ class ActuatorSpec(BaseModel):
     max_current_a: float = 25.0
     motor_time_constant_s: float = 0.03
     motor_tau_down_s: Optional[float] = None
+    pwm_speed_exponent: Annotated[Optional[float], Field(gt=0, allow_inf_nan=False)] = None
     coaxial_efficiency: float = 1.0
     blade_flapping_coeff: float = 0.015
     rotor_inertia_kgm2: float = 1.5e-5
@@ -191,6 +192,9 @@ class RobotMeshSource(BaseModel):
     has_baked_rotors: bool = False
 
 
+_DragCoefficient = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class RobotSpec(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -218,6 +222,8 @@ class RobotSpec(BaseModel):
         ]
     )
     drag_coeffs: List[float] = Field(default_factory=lambda: [0.35, 0.35, 0.65])
+    linear_drag_n_per_mps: Optional[tuple[_DragCoefficient, _DragCoefficient, _DragCoefficient]] = None
+    angular_drag_nm_per_radps: Optional[tuple[_DragCoefficient, _DragCoefficient, _DragCoefficient]] = None
     frontal_areas_m2: List[float] = Field(default_factory=lambda: [0.06, 0.06, 0.14])
     restitution: float = 0.2
     ground_friction: float = 0.7

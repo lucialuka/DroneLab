@@ -20,11 +20,13 @@ from backend.control.adaptive_control import derive_context_control_config
 from backend.physics.constants import FIXED_CONTROL_DT, G0, RHO_STD
 from backend.physics.control_mixer import ControlMixer
 from backend.physics.engine import PhysicsEngine
+from backend.physics.propulsion import motor_target_speed
 from backend.physics.sensors import SensorSuite
 from backend.rl.domain_rand import DomainRandomizer
 from backend.rl.reward import compute_reward
 from backend.rl.sysid import fit_sysid_from_transitions
 from backend.schemas.models import (
+    ActuatorSpec,
     DomainRandomizationConfig,
     EnvironmentSpec,
     PhysicsParams,
@@ -82,6 +84,97 @@ def _quat_from_euler(roll: float, pitch: float, yaw: float) -> np.ndarray:
         ],
         dtype=np.float64,
     )
+
+
+def test_nanobench_rollout_fit_matches_production_dynamics() -> None:
+    from backend.schemas.models import RobotSpec
+    from backend.scripts.benchmark_nanobench import HORIZONS, SUBSTEPS, WIND, lab_environment
+    from backend.scripts.refine_nanobench import SUBSTEP, BatchReplay, ReplayBatch, apply_parameters
+
+    profile = ROOT / "docs/sim2real/nanobench.robotspec.json"
+    reference = RobotSpec.model_validate_json(profile.read_text())
+    params = np.array([0.2, -0.3, 0.3, 0.2, 0.4, 0.5, 0.6])
+    env = lab_environment()
+    refined = apply_parameters(reference, params)
+    assert refined.actuators == reference.actuators
+    assert refined.inertia_matrix[2] == reference.inertia_matrix[2]
+
+    engine = PhysicsEngine(refined, env)
+    engine.pos = np.array([0.3, -0.2, 2.5])
+    engine.vel = np.array([0.18, -0.22, 0.08])
+    engine.quat = _quat_from_euler(0.1, -0.12, 0.55)
+    engine.omega = np.array([0.24, -0.37, 0.18])
+    initial = np.concatenate((engine.pos, engine.vel, engine.quat, engine.omega))
+    ticks = np.arange(max(HORIZONS) * SUBSTEPS)
+    rotor_speeds = 1640.0 + 45.0 * np.sin(0.07 * ticks[:, None] + np.arange(4))
+    observed = []
+    sample_ticks = {step * SUBSTEPS for step in HORIZONS}
+    for tick, speeds in enumerate(rotor_speeds, start=1):
+        engine.motor_omegas[:] = speeds
+        engine._integrate_rigid_body(SUBSTEP, WIND)
+        if tick in sample_ticks:
+            observed.append(np.concatenate((engine.pos, engine.vel, engine.quat, engine.omega)))
+
+    batch = ReplayBatch(initial[None], np.array([observed]), rotor_speeds[:, None])
+    errors = BatchReplay(batch, PhysicsEngine(reference, env))(params)
+    assert np.linalg.norm(errors[..., :3], axis=-1).max() < 1e-3
+    assert np.linalg.norm(errors[..., 3:9], axis=-1).max() < 2e-3
+    assert np.linalg.norm(errors[..., 9:], axis=-1).max() < 2e-3
+
+
+def test_nanodrone_mass_inertia_and_linear_drag_survive_simulation_and_randomization() -> None:
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    robot.linear_drag_n_per_mps = (0.01, 0.0, 0.02)
+    env = _flat_env()
+    engine = PhysicsEngine(robot, env)
+    assert engine.total_mass == pytest.approx(0.042)
+    np.testing.assert_allclose(engine._I, robot.inertia_matrix)
+
+    wind = np.array([1.0, 0.0, 0.0])
+    velocity = np.array([3.0, 0.0, -4.0])
+    at_rest = np.zeros(len(robot.actuators))
+    force, _, _ = engine._compute_forces_and_torques(engine.pos, velocity, engine.quat, engine.omega, at_rest, wind)
+    robot.linear_drag_n_per_mps = None
+    quadratic_force, _, _ = engine._compute_forces_and_torques(
+        engine.pos, velocity, engine.quat, engine.omega, at_rest, wind,
+    )
+    np.testing.assert_allclose(force - quadratic_force, [-0.02, 0.0, 0.08])
+
+    robot.linear_drag_n_per_mps = (0.01, 0.0, 0.02)
+    config = DomainRandomizationConfig(
+        enabled=True, mass_scale_range=[0.75, 0.75], drag_scale_range=[1.2, 1.2], motor_kt_scale_range=[0.8, 0.8],
+    )
+    randomized, randomized_env, _ = DomainRandomizer().randomize_instance(robot, env, config)
+    assert PhysicsEngine(randomized, randomized_env).total_mass == pytest.approx(0.0315)
+    assert randomized.linear_drag_n_per_mps == pytest.approx((0.012, 0.0, 0.024))
+    assert randomized.actuators[0].torque_coeff_kq == pytest.approx(
+        0.8 * robot.actuators[0].torque_coeff_kq, rel=1e-9, abs=1e-16,
+    )
+
+
+def test_calibrated_pwm_uses_terminal_voltage_at_partial_duty() -> None:
+    motor = ActuatorSpec(max_rpm=12000, pwm_speed_exponent=0.85)
+    rated_speed = 12000 * 2.0 * math.pi / 60.0
+    voltage_fraction = 3.36 / 4.2
+    half_pwm = motor_target_speed(motor, 0.5, 3.36, 3.7, 4.2, raw_pwm=True)
+    assert half_pwm == pytest.approx(rated_speed * (0.5 * voltage_fraction) ** 0.85)
+    assert half_pwm < motor_target_speed(motor, 0.5, 4.2, 3.7, 4.2, raw_pwm=True)
+    assert motor_target_speed(motor, 0.5, 3.36, 3.7, 4.2) == pytest.approx(0.5 * rated_speed)
+    assert motor_target_speed(motor, 1.0, 3.36, 3.7, 4.2) == pytest.approx(rated_speed * voltage_fraction ** 0.85)
+
+
+def test_calibrated_rotational_drag_opposes_body_rates() -> None:
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    robot.angular_drag_nm_per_radps = (0.001, 0.002, 0.003)
+    engine = PhysicsEngine(robot, _flat_env())
+    zero = np.zeros(3)
+    omega = np.array([1.0, -2.0, 3.0])
+    _, torque, _ = engine._compute_forces_and_torques(
+        engine.pos, zero, engine.quat, omega, np.zeros(len(robot.actuators)), zero,
+    )
+    assert torque == pytest.approx([-0.001, 0.004, -0.009])
 
 
 def test_air_density_thrust_and_torque_scaling() -> None:
@@ -317,6 +410,20 @@ def test_fixed_wing_rate_damping_and_weathervane_yaw() -> None:
     assert tau_slip[2] > 0.1
 
 
+def test_short_action_delay_reaches_the_mixer_at_a_physics_tick(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = PhysicsEngine(get_default_robot(), _flat_env(action_delay_ms=12.0))
+    applied = []
+    mix = engine.mixer.mix
+
+    def record_action(action, quat, omega, dt):
+        applied.append(float(action[0]))
+        return mix(action, quat, omega, dt)
+
+    monkeypatch.setattr(engine.mixer, "mix", record_action)
+    engine.step([1.0, 0.0, 0.0, 0.0], dt=FIXED_CONTROL_DT)
+    assert applied == [0.0] * 3 + [1.0] * 5
+
+
 def test_action_and_obs_latency_ring_buffers_and_wind_masking() -> None:
     robot = get_default_robot()
     # 2 control steps at 30 Hz = 66.67 ms
@@ -509,11 +616,10 @@ def test_reward_includes_optional_action_accel_softly() -> None:
     assert (r_base - r_acc) == pytest.approx(0.2 * 0.25 * 0.8, abs=1e-4)
 
 
-def test_sysid_recovers_injected_drag_and_delay_and_handles_byod() -> None:
+@pytest.mark.parametrize("true_delay_ms", [12.0, 2.0 * FIXED_CONTROL_DT * 1000.0])
+def test_sysid_recovers_injected_drag_and_delay_and_handles_byod(true_delay_ms: float) -> None:
     nominal_robot = get_default_robot()
     true_drag_scale = 2.4
-    true_delay_steps = 2
-    true_delay_ms = true_delay_steps * FIXED_CONTROL_DT * 1000.0
 
     true_robot = nominal_robot.model_copy(
         update={"drag_coeffs": [c * true_drag_scale for c in nominal_robot.drag_coeffs]}
@@ -552,8 +658,12 @@ def test_sysid_recovers_injected_drag_and_delay_and_handles_byod() -> None:
     assert 0.0 <= audit["sim2real_score"] <= 100.0
     assert audit["fitted_rmse_vel"] < audit["baseline_rmse_vel"]
     assert audit["improvement_pct"] > 30.0
-    assert audit["estimated_delay_ms"] == pytest.approx(true_delay_ms, abs=10.0)
+    assert audit["estimated_delay_ms"] == pytest.approx(true_delay_ms, abs=1000 / 240 + 0.01)
     assert audit["fitted_params"]["drag_scale"] > 1.7
+    assert audit["fit_sample_count"] + audit["validation"]["sample_count"] < audit["sample_count"]
+    assert audit["validation"]["split"] == "held_out_tail"
+    assert audit["validation"]["status"] == "improved"
+    assert audit["validation"]["fitted_rmse_vel"] < audit["validation"]["baseline_rmse_vel"]
     assert set(audit["gap_breakdown"].keys()) == {
         "aerodynamics",
         "actuator_lag",
@@ -579,3 +689,4 @@ def test_sysid_recovers_injected_drag_and_delay_and_handles_byod() -> None:
     empty_audit = fit_sysid_from_transitions(nominal_robot, nominal_env, [])
     assert empty_audit["sample_count"] == 0
     assert empty_audit["improvement_pct"] == 0.0
+    assert empty_audit["validation"]["status"] == "insufficient_data"

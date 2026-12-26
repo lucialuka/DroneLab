@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from backend.physics.constants import G0, RHO_STD
+from backend.physics.constants import G0, MIN_ROBOT_MASS_KG, RHO_STD
 from backend.schemas.models import DerivedMetrics, RobotSpec
 
 
@@ -123,7 +123,7 @@ def compute_derived_metrics(robot: RobotSpec) -> DerivedMetrics:
     """Compute derived propulsion, authority, rank, and endurance metrics for a RobotSpec."""
     B, rank = compute_allocation_matrix(robot)
     n = len(robot.actuators)
-    total_mass = max(0.05, float(robot.mass_kg) + float(robot.payload_kg))
+    total_mass = max(MIN_ROBOT_MASS_KG, float(robot.mass_kg) + float(robot.payload_kg))
     weight_n = total_mass * G0
 
     rotor_thrust_z = 0.0
@@ -260,7 +260,7 @@ class ControlMixer:
         self._hover_norm = self._estimate_hover_throttle()
 
     def _estimate_hover_throttle(self) -> float:
-        total_mass = max(0.05, self.robot.mass_kg + self.robot.payload_kg)
+        total_mass = max(MIN_ROBOT_MASS_KG, self.robot.mass_kg + self.robot.payload_kg)
         weight_n = total_mass * G0
         max_z = float(np.sum(np.maximum(0.0, self.B[2, :]))) if self.n_actuators > 0 else 0.0
         if max_z <= 1e-3:
@@ -424,7 +424,7 @@ class ControlMixer:
 
         if mode == "ctbr":
             # a4 = [collective_throttle (-1..1), roll_rate (-1..1), pitch_rate (-1..1), yaw_rate (-1..1)]
-            total_mass = max(0.05, self.robot.mass_kg + self.robot.payload_kg)
+            total_mass = max(MIN_ROBOT_MASS_KG, self.robot.mass_kg + self.robot.payload_kg)
             weight_n = total_mass * G0
             max_z = max(weight_n * 1.2, float(np.sum(np.maximum(0.0, self.B[2, :]))))
             # Tilt-compensated hover baseline so banking/pitching does not drop altitude; level hover equals weight_n
@@ -442,7 +442,7 @@ class ControlMixer:
 
         if mode == "attitude":
             # a4 = [throttle (-1..1), roll_angle (-1..1), pitch_angle (-1..1), yaw_rate (-1..1)]
-            total_mass = max(0.05, self.robot.mass_kg + self.robot.payload_kg)
+            total_mass = max(MIN_ROBOT_MASS_KG, self.robot.mass_kg + self.robot.payload_kg)
             weight_n = total_mass * G0
             max_z = max(weight_n * 1.2, float(np.sum(np.maximum(0.0, self.B[2, :]))))
             roll, pitch, _ = _quat_to_euler(quat)

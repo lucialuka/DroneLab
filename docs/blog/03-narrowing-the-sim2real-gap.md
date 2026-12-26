@@ -135,6 +135,8 @@ It returns a structured **Sim2Real Gap Audit** — computed straight from your u
 - `gap_breakdown` across five axes: `aerodynamics`, `actuator_lag`, `latency`, `sensor_noise`, and `control_authority`
 - `recommended_robot_patch` (ready to apply to your `RobotSpec`) and `recommended_dr_config` (tightened around the real residuals!)
 
+Studio uses the held-out velocity RMSE to decide whether the patch reduced error. See the [reproducible Crazyflie flight benchmark](../SIM2REAL.md) for the measured results, test split, and simulator profile.
+
 > [!TIP]
 > Notice the healthy loop: run a short hover/step flight outdoors, upload the CSV/Parquet log, run SysID to measure your real delay and drag, patch your `RobotSpec`, and narrow your DR ranges around the true hardware instead of training blindly across huge worst-case bounds.
 

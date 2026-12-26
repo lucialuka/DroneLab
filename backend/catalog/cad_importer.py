@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from backend.config import ROBOT_ASSETS_DIR
+from backend.physics.constants import MIN_ROBOT_MASS_KG
 from backend.physics.control_mixer import compute_derived_metrics
 from backend.schemas.models import ActuatorSpec, BatterySpec, RobotSpec
 
@@ -149,12 +150,12 @@ def _parse_urdf(raw_text: str, stem: str) -> Tuple[RobotSpec, List[str]]:
         manufacturer="Imported URDF",
         category=category,  # type: ignore[arg-type]
         description=f"Imported from URDF/Xacro ({len(actuators)} actuators, {links_parsed} inertial links).",
-        mass_kg=round(max(0.05, total_mass), 4),
+        mass_kg=max(MIN_ROBOT_MASS_KG, total_mass),
         payload_kg=0.0,
         dimensions_m=[round(span, 3), round(span, 3), round(max(0.12, span * 0.35), 3)],
         wheelbase_m=round(span, 3),
         com_offset_m=[round(float(x), 4) for x in weighted_com],
-        inertia_matrix=[[round(float(v), 6) for v in row] for row in total_I],
+        inertia_matrix=total_I.tolist(),
         control_mode=ctrl_mode,  # type: ignore[arg-type]
         actuators=actuators,
         procedural_style="quad_custom_modular" if n_rotors > 0 else "ugv_husky",
@@ -204,8 +205,8 @@ def _parse_sdf(raw_text: str, stem: str) -> Tuple[RobotSpec, List[str]]:
         manufacturer="Imported SDF",
         category="quadrotor_x",
         description=f"Imported Gazebo SDF model '{name}'.",
-        mass_kg=round(total_mass, 4),
-        inertia_matrix=[[round(ixx, 6), 0.0, 0.0], [0.0, round(iyy, 6), 0.0], [0.0, 0.0, round(izz, 6)]],
+        mass_kg=total_mass,
+        inertia_matrix=np.diag([ixx, iyy, izz]).tolist(),
         actuators=actuators,
         procedural_style="quad_custom_modular",
     )
@@ -381,7 +382,7 @@ def _parse_usd(raw_text: str, stem: str) -> Tuple[RobotSpec, List[str]]:
         manufacturer="Imported USD",
         category="custom",
         description=f"Imported OpenUSD descriptor with {len(prims)} prims.",
-        mass_kg=round(max(0.05, mass), 3),
+        mass_kg=max(MIN_ROBOT_MASS_KG, mass),
         actuators=_default_quad_actuators(),
         model_format="usda",
         procedural_style="quad_custom_modular",
@@ -497,8 +498,8 @@ def export_urdf(robot: RobotSpec) -> str:
         '  <link name="base_link">',
         '    <inertial>',
         f'      <origin xyz="{com[0]:.5f} {com[1]:.5f} {com[2]:.5f}" rpy="0 0 0"/>',
-        f'      <mass value="{robot.mass_kg + robot.payload_kg:.5f}"/>',
-        f'      <inertia ixx="{I[0][0]:.6f}" ixy="{I[0][1]:.6f}" ixz="{I[0][2]:.6f}" iyy="{I[1][1]:.6f}" iyz="{I[1][2]:.6f}" izz="{I[2][2]:.6f}"/>',
+        f'      <mass value="{robot.mass_kg + robot.payload_kg:.12g}"/>',
+        f'      <inertia ixx="{I[0][0]:.12g}" ixy="{I[0][1]:.12g}" ixz="{I[0][2]:.12g}" iyy="{I[1][1]:.12g}" iyz="{I[1][2]:.12g}" izz="{I[2][2]:.12g}"/>',
         '    </inertial>',
         '    <visual>',
         '      <geometry>',

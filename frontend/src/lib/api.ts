@@ -614,7 +614,7 @@ export const api = {
     requestJson<SysIDFitResponse>('/api/rl/sysid/fit', {
       method: 'POST',
       body: JSON.stringify(req),
-      timeoutMs: 30000,
+      timeoutMs: 120000,
     }),
 
   exportDataset: (cfg: ExportConfig) =>
