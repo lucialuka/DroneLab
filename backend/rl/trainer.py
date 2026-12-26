@@ -44,6 +44,7 @@ from backend.rl.compute_budget import (
     extract_thermal_throttle_multiplier,
     validate_hardware_model_realism,
 )
+from backend.rl.readiness import TrainingReadinessError, validate_training_readiness
 from backend.rl.dataset import DatasetPipeline
 from backend.rl.external_data import ExternalDatasetManager, UserSchemaCoTrainer
 from backend.rl.hardware_selector import (
@@ -1110,6 +1111,7 @@ class OnlineRLManager:
                     "waypoints_completed": int(state_dict.get("waypoints_completed", 0) or 0),
                     "total_waypoints": int(state_dict.get("total_waypoints", 0) or 0),
                     "dt_s": float(dt),
+                    "domain_context": dict(state_dict.get("domain_context") or {}),
                 })
                 if self.step_count % 5 == 0 or done or len(self._metrics_curve) < 20:
                     self._metrics_curve.append({
@@ -1558,18 +1560,29 @@ class OnlineRLManager:
                 if v is not None and k != "resume":
                     merged[k] = v
             candidate_cfg = RLConfig.model_validate(merged)
-        if candidate_cfg.execution_target == "remote_ssh" and not self.is_remote_ssh_active():
-            raise ValueError("Connect an SSH training host before starting remote training.")
-
-        # Req #8: Strictly reject unrealistic hardware/model settings BEFORE starting training
+        # Fix #1 & Fix #2: Enforce pre-flight readiness & 3-level model fit (allowing barely_fit, rejecting not_fit)
         if self.engine is not None:
+            exec_mode = "remote_ssh" if self.is_remote_ssh_active() else "local"
             val = validate_hardware_model_realism(
                 robot=self.engine.robot,
                 rl_config=candidate_cfg,
-                execution_mode="remote_ssh" if self.is_remote_ssh_active() else "local",
+                execution_mode=exec_mode,
             )
-            if not val.valid:
+            if val.fit_level == "not_fit":
                 raise UnrealisticHardwareConfigError(val)
+            readiness = validate_training_readiness(
+                robot=self.engine.robot,
+                env=self.engine.env,
+                rl_config=candidate_cfg,
+                ssh_connected=self.is_remote_ssh_active(),
+                ssh_config=get_ssh_runner().get_active_config(),
+                real_world_scene=getattr(self.engine, "_rw_scene", None),
+                execution_mode=exec_mode,
+            )
+            if not readiness.ready:
+                raise TrainingReadinessError(readiness)
+        elif candidate_cfg.execution_target == "remote_ssh" and not self.is_remote_ssh_active():
+            raise ValueError("Connect an SSH training host before starting remote training.")
 
         if override_cfg:
             self.update_config(candidate_cfg)

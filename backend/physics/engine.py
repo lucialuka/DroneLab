@@ -518,6 +518,133 @@ class PhysicsEngine:
         n = np.array([-dhdx, -dhdy, 1.0], dtype=np.float64)
         return n / max(1e-9, float(np.linalg.norm(n)))
 
+    def _surface_height_at(self, x: float, y: float, current_z: Optional[float] = None) -> float:
+        """Return traversable surface height (bridge deck if available, else terrain height)."""
+        if self._rw_collision is not None and hasattr(self._rw_collision, "surface_height_at"):
+            try:
+                val = (
+                    self._rw_collision.surface_height_at(x, y)
+                    if current_z is None
+                    else self._rw_collision.surface_height_at(x, y, current_z)
+                )
+            except TypeError:
+                val = self._rw_collision.surface_height_at(x, y)
+            if val is not None and math.isfinite(float(val)):
+                return float(val)
+        return self.terrain_height(x, y)
+
+    def _is_amphibious(self) -> bool:
+        sp = self.robot.structure_profile if isinstance(self.robot.structure_profile, dict) else {}
+        return bool(sp.get("amphibious")) or ("amphibious" in str(self.robot.name or "").lower())
+
+    def _compute_domain_context(self) -> Dict[str, Any]:
+        """Compute multi-domain marine/urban/surface telemetry without changing obs_dim."""
+        cat = self.robot.category
+        if cat == "auv_underwater":
+            robot_domain = "marine"
+        elif cat == "humanoid":
+            robot_domain = "humanoid"
+        elif cat == "quadruped":
+            robot_domain = "quadruped"
+        elif cat == "ugv_rover":
+            robot_domain = "av_ground"
+        else:
+            robot_domain = "aerial"
+
+        px, py, pz = float(self.pos[0]), float(self.pos[1]), float(self.pos[2])
+        th = self.terrain_height(px, py)
+        over_w, w_lvl, _ = self.water_level_at(px, py)
+        rho_w = float(self.env.physics.water_density_kgm3)
+        g_mps2 = float(self.env.physics.gravity_mps2)
+        if over_w and pz < w_lvl:
+            depth_m = max(0.0, w_lvl - pz)
+            hydrostatic_pressure_bar = 1.01325 + (rho_w * g_mps2 * depth_m) / 1e5
+            altitude_above_seabed_m = max(0.0, pz - th)
+        else:
+            depth_m = 0.0
+            hydrostatic_pressure_bar = 1.01325
+            altitude_above_seabed_m = max(0.0, pz - th)
+
+        on_road = False
+        on_sidewalk = False
+        on_bridge = False
+        road_offset_m = 0.0
+        road_class = ""
+        env_domain = ""
+
+        if self._rw_collision is not None and hasattr(self._rw_collision, "road_context_at"):
+            try:
+                rctx = self._rw_collision.road_context_at(px, py)
+            except Exception:
+                rctx = None
+            if isinstance(rctx, dict):
+                on_road = bool(rctx.get("on_road", False))
+                on_sidewalk = bool(rctx.get("on_sidewalk", False))
+                on_bridge = bool(rctx.get("on_bridge", False))
+                road_offset_m = float(rctx.get("road_offset_m", 0.0) or 0.0)
+                road_class = str(rctx.get("road_class", "") or "")
+                if not env_domain and rctx.get("env_domain"):
+                    env_domain = str(rctx["env_domain"])
+
+        if self._rw_collision is not None and hasattr(self._rw_collision, "marine_context_at"):
+            try:
+                mctx = self._rw_collision.marine_context_at(px, py, pz)
+            except TypeError:
+                try:
+                    mctx = self._rw_collision.marine_context_at(px, py)
+                except Exception:
+                    mctx = None
+            except Exception:
+                mctx = None
+            if isinstance(mctx, dict):
+                if mctx.get("env_domain"):
+                    env_domain = str(mctx["env_domain"])
+                elif mctx.get("domain"):
+                    env_domain = str(mctx["domain"])
+
+        if not env_domain:
+            meta = self.env.source_metadata if isinstance(self.env.source_metadata, dict) else {}
+            rw_bathy = (self._rw_scene or {}).get("bathymetry") if isinstance(self._rw_scene, dict) else None
+            rw_urban = (self._rw_scene or {}).get("urban_profile") if isinstance(self._rw_scene, dict) else None
+            meta_domain = str(meta.get("domain", "") or "").strip()
+            if meta_domain:
+                env_domain = meta_domain
+            elif isinstance(rw_bathy, dict) and (rw_bathy.get("has_marine") or float(rw_bathy.get("ocean_fraction", 0.0) or 0.0) >= 0.5):
+                env_domain = "marine"
+            elif isinstance(rw_urban, dict) and int(rw_urban.get("building_count", 0) or 0) >= 8:
+                env_domain = "urban"
+            elif self.env.physics.water_enabled or any(str(wz.kind).lower() in ("ocean", "sea", "marine", "trench") for wz in self.env.water_zones):
+                env_domain = "marine"
+            elif len(self.env.buildings) >= 8 or on_road or on_sidewalk:
+                env_domain = "urban"
+            else:
+                env_domain = "terrain"
+
+        if on_bridge:
+            eps = 0.5
+            dhdx = (self._surface_height_at(px + eps, py, pz) - self._surface_height_at(px - eps, py, pz)) / (2.0 * eps)
+            dhdy = (self._surface_height_at(px, py + eps, pz) - self._surface_height_at(px, py - eps, pz)) / (2.0 * eps)
+            n_surf = np.array([-dhdx, -dhdy, 1.0], dtype=np.float64)
+            n_surf /= max(1e-9, float(np.linalg.norm(n_surf)))
+            surface_slope_deg = math.degrees(math.acos(float(np.clip(n_surf[2], -1.0, 1.0))))
+        else:
+            n_ter = self.terrain_normal(px, py)
+            surface_slope_deg = math.degrees(math.acos(float(np.clip(n_ter[2], -1.0, 1.0))))
+
+        return {
+            "robot_domain": robot_domain,
+            "env_domain": env_domain,
+            "depth_m": round(depth_m, 3),
+            "altitude_above_seabed_m": round(altitude_above_seabed_m, 3),
+            "hydrostatic_pressure_bar": round(hydrostatic_pressure_bar, 4),
+            "surface_slope_deg": round(surface_slope_deg, 2),
+            "on_road": on_road,
+            "on_sidewalk": on_sidewalk,
+            "on_bridge": on_bridge,
+            "road_offset_m": round(road_offset_m, 3),
+            "road_class": road_class,
+        }
+
     def water_level_at(self, x: float, y: float) -> Tuple[bool, float, np.ndarray]:
         """Return (is_over_water, water_level_z, flow_mps) at world (x, y)."""
         p = self.env.physics
@@ -543,10 +670,20 @@ class PhysicsEngine:
         th = self.terrain_height(sp[0], sp[1])
 
         if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
-            spawn_z = th + self.body_half_height + 0.04
+            surf_z = self._surface_height_at(sp[0], sp[1], sp[2])
+            spawn_z = surf_z + self.body_half_height + 0.04
         elif self.robot.category == "auv_underwater":
             over_w, w_lvl, _ = self.water_level_at(sp[0], sp[1])
-            spawn_z = (w_lvl - 1.5) if over_w else max(th + 0.5, sp[2])
+            if over_w:
+                raw_z = min(w_lvl - 2.0, th + 6.0) if float(sp[2]) >= w_lvl else float(sp[2])
+                lo_z = th + self.body_half_height + 1.0
+                hi_z = w_lvl - max(1.2, self.body_half_height * 2.0)
+                if lo_z <= hi_z:
+                    spawn_z = float(np.clip(raw_z, lo_z, hi_z))
+                else:
+                    spawn_z = float(min(w_lvl - 0.5 * self.body_half_height, max(th + self.body_half_height, 0.5 * (th + w_lvl))))
+            else:
+                spawn_z = max(th + 0.5, float(sp[2]))
         else:
             spawn_z = max(th + self.body_half_height + 0.5, float(sp[2]))
 
@@ -660,7 +797,19 @@ class PhysicsEngine:
             return np.array([15.0, 10.0, 6.0], dtype=np.float64)
         wp = self.env.waypoints[self.goal_index % len(self.env.waypoints)]
         goal = np.array([float(wp[0]), float(wp[1]), float(wp[2])], dtype=np.float64)
-        if self.robot.category not in ("ugv_rover", "quadruped", "humanoid", "auv_underwater"):
+        if self.robot.category == "auv_underwater":
+            over_w, w_lvl, _ = self.water_level_at(float(goal[0]), float(goal[1]))
+            if over_w:
+                th = self.terrain_height(float(goal[0]), float(goal[1]))
+                lo_z = th + 1.5
+                hi_z = w_lvl - 1.0
+                if lo_z <= hi_z:
+                    goal[2] = float(np.clip(goal[2], lo_z, hi_z))
+                else:
+                    goal[2] = float(0.5 * (th + w_lvl))
+        elif self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
+            goal[2] = self._surface_height_at(float(goal[0]), float(goal[1]), float(goal[2])) + self.body_half_height
+        else:
             th = self.terrain_height(float(goal[0]), float(goal[1]))
             if goal[2] < th + 0.4:
                 goal[2] = th + max(1.0, self.body_half_height + 0.5)
@@ -1125,11 +1274,20 @@ class PhysicsEngine:
             self.contact_count += 1
             self.contact_impulse_n_s += float(np.linalg.norm(dv_n)) * self.total_mass
 
-        # 1. Terrain contact with Coulomb static/dynamic friction
-        th = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
+        # 1. Terrain / bridge deck contact with Coulomb static/dynamic friction
+        px, py, pz = float(self.pos[0]), float(self.pos[1]), float(self.pos[2])
+        raw_th = self.terrain_height(px, py)
+        th = self._surface_height_at(px, py, pz)
         min_z = th + self.body_half_height
         if self.pos[2] <= min_z:
-            n = self.terrain_normal(float(self.pos[0]), float(self.pos[1]))
+            if abs(th - raw_th) > 0.25:
+                eps = 0.5
+                dhdx = (self._surface_height_at(px + eps, py, pz) - self._surface_height_at(px - eps, py, pz)) / (2.0 * eps)
+                dhdy = (self._surface_height_at(px, py + eps, pz) - self._surface_height_at(px, py - eps, pz)) / (2.0 * eps)
+                n = np.array([-dhdx, -dhdy, 1.0], dtype=np.float64)
+                n /= max(1e-9, float(np.linalg.norm(n)))
+            else:
+                n = self.terrain_normal(px, py)
             vn = float(np.dot(self.vel, n))
             self.pos[2] = min_z
             self.grounded = True
@@ -1156,12 +1314,19 @@ class PhysicsEngine:
         else:
             self.grounded = False
 
-        # 2. Water immersion flag
+        # 2. Water immersion flag & non-amphibious ground submersion hazard
         over_w, w_lvl, _ = self.water_level_at(float(self.pos[0]), float(self.pos[1]))
         self.in_water = bool(over_w and (self.pos[2] < w_lvl))
         if self.in_water and self.robot.category not in ("auv_underwater", "custom"):
-            # Aerial drone splashing into water logs warning / crash at high speed
-            if float(np.linalg.norm(self.vel)) > 6.0 and not self.crashed:
+            if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
+                if not self._is_amphibious():
+                    sub_depth = float(w_lvl - self.pos[2])
+                    if sub_depth > 0.55 * max(0.1, float(self.robot.dimensions_m[2])) and not self.crashed:
+                        self.crashed = True
+                        self.crash_reason = "water_submersion"
+                        events.append({"kind": "crash", "reason": self.crash_reason})
+            elif float(np.linalg.norm(self.vel)) > 6.0 and not self.crashed:
+                # Aerial drone splashing into water logs warning / crash at high speed
                 self.crashed = True
                 self.crash_reason = "water_impact"
                 events.append({"kind": "crash", "reason": self.crash_reason})
@@ -2061,6 +2226,7 @@ class PhysicsEngine:
             "jerk": round(self.last_jerk, 4),
             "action_accel": round(self.last_action_accel, 4),
             "events": list(self._last_events),
+            "domain_context": self._compute_domain_context(),
         }
 
     def get_frame(

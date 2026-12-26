@@ -19,7 +19,15 @@ import os
 import threading
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
+
+FitLevel = Literal["fit", "barely_fit", "not_fit"]
+
+_FIT_LABELS: Dict[str, str] = {
+    "fit": "Fit",
+    "barely_fit": "Barely Fit",
+    "not_fit": "Not Fit",
+}
 
 import torch
 
@@ -172,12 +180,18 @@ class RealismValidationResult:
     compatible_models: List[Dict[str, Any]] = field(default_factory=list)
     suggestions: List[str] = field(default_factory=list)
     budget: Optional[OnboardComputeBudget] = None
+    fit_level: FitLevel = "fit"
+    fit_label: str = "Fit"
+    fit_ratios: Dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {
             "valid": self.valid,
             "ok": self.valid,
             "rejected": not self.valid,
+            "fit_level": self.fit_level,
+            "fit_label": self.fit_label,
+            "fit_ratios": dict(self.fit_ratios),
             "model_id": self.model_id,
             "device_name": self.device_name,
             "reason": self.reason,
@@ -372,6 +386,9 @@ def validate_hardware_model_realism(
             bottleneck_metric={"max_allowed": MAX_MODEL_PARAMS},
             violations=[{"code": "param_cap_exceeded", "metric": "param_count", "message": str(exc)}],
             suggestions=["Select a model within the 2B parameter cap (e.g. decision_transformer, edge_gru, or edge_mlp)."],
+            fit_level="not_fit",
+            fit_label=_FIT_LABELS["not_fit"],
+            fit_ratios={},
         )
 
     budget = derive_onboard_compute_budget(
@@ -384,50 +401,64 @@ def validate_hardware_model_realism(
         tdp_override_w=tdp_override_w,
         execution_mode=execution_mode,
     )
-    _, _, _, _, _, min_tops_req, _ = _resolve_model_metrics(resolved_mid, budget.precision)
+    family, param_count, _, _, _, min_tops_req, _ = _resolve_model_metrics(resolved_mid, budget.precision)
+
+    # HuggingFace-style 3-level fit ratios
+    effective_rated_tops = round(budget.rated_tops * budget.thermal_throttle_multiplier, 3)
+    vram_ratio = budget.model_memory_mb / max(1.0, budget.vram_cap_mb)
+    tops_ratio = min_tops_req / max(0.01, effective_rated_tops)
+    latency_ratio = budget.simulated_inference_latency_ms / max(0.1, budget.control_period_ms)
+    tdp_ratio = budget.tdp_w / max(0.5, budget.power_budget_w)
+    fit_ratios: Dict[str, float] = {
+        "vram_ratio": round(vram_ratio, 4),
+        "tops_ratio": round(tops_ratio, 4),
+        "latency_ratio": round(latency_ratio, 4),
+        "tdp_ratio": round(tdp_ratio, 4),
+    }
 
     violations: List[Dict[str, Any]] = []
     warnings: List[str] = []
 
-    if cap_params is not None and cap_params > MAX_MODEL_PARAMS:
+    if (cap_params is not None and cap_params > MAX_MODEL_PARAMS) or param_count > MAX_MODEL_PARAMS:
+        over_params = cap_params if (cap_params is not None and cap_params > MAX_MODEL_PARAMS) else param_count
         violations.append({
             "code": "param_cap_exceeded",
             "metric": "param_count",
-            "required": cap_params,
+            "required": over_params,
             "available": MAX_MODEL_PARAMS,
             "message": f"Model '{resolved_mid}' exceeds the 2B parameter cap.",
         })
 
-    # 2. VRAM / memory capacity check
-    if budget.model_memory_mb > budget.usable_vram_mb:
+    # 2. VRAM / memory capacity check (not_fit only if > 105% of total VRAM)
+    if vram_ratio > 1.05:
         violations.append({
             "code": "insufficient_vram",
             "metric": "vram_mb",
             "required": budget.model_memory_mb,
-            "available": budget.usable_vram_mb,
+            "available": round(budget.vram_cap_mb * 1.05, 2),
             "message": (
                 f"Model '{resolved_mid}' ({budget.size_label}, {budget.precision}) requires "
-                f"{budget.model_memory_mb:.1f} MB VRAM/RAM, exceeding {budget.device_name}'s "
-                f"usable onboard budget of {budget.usable_vram_mb:.1f} MB ({budget.vram_cap_mb:.0f} MB total)."
+                f"{budget.model_memory_mb:.1f} MB VRAM/RAM ({vram_ratio * 100:.0f}% of {budget.vram_cap_mb:.0f} MB), "
+                f"exceeding {budget.device_name}'s hard limit (105%)."
             ),
         })
 
-    # 3. Minimum onboard TOPS check
-    effective_rated_tops = round(budget.rated_tops * budget.thermal_throttle_multiplier, 3)
-    if effective_rated_tops < min_tops_req:
+    # 3. Minimum onboard TOPS check (not_fit only if > 1.85x rated TOPS)
+    if tops_ratio > 1.85:
         violations.append({
             "code": "insufficient_tops",
             "metric": "tops",
             "required": min_tops_req,
             "available": effective_rated_tops,
             "message": (
-                f"Model '{resolved_mid}' ({budget.size_label}) requires at least {min_tops_req:.2f} TOPS, "
-                f"but {budget.device_name} provides only {effective_rated_tops:.2f} TOPS."
+                f"Model '{resolved_mid}' ({budget.size_label}) requires {min_tops_req:.2f} TOPS "
+                f"({tops_ratio:.2f}x {budget.device_name}'s {effective_rated_tops:.2f} TOPS), exceeding 1.85x hard limit."
             ),
         })
 
-    # 4. Control-loop inference latency check
-    if budget.simulated_inference_latency_ms > budget.control_period_ms:
+    # 4. Control-loop inference latency check (relaxed per model family)
+    hard_lat_ratio = 15.0 if family == "hf_llm" else 2.5
+    if latency_ratio > hard_lat_ratio:
         violations.append({
             "code": "latency_exceeds_control_period",
             "metric": "inference_latency_ms",
@@ -435,12 +466,12 @@ def validate_hardware_model_realism(
             "available": budget.simulated_inference_latency_ms,
             "message": (
                 f"Estimated onboard inference latency ({budget.simulated_inference_latency_ms:.2f} ms, "
-                f"max {budget.max_control_hz:.1f} Hz) exceeds the {budget.configured_control_hz} Hz "
-                f"control-loop period ({budget.control_period_ms:.2f} ms) on {budget.device_name}."
+                f"max {budget.max_control_hz:.1f} Hz) is {latency_ratio:.2f}x the {budget.configured_control_hz} Hz "
+                f"control period ({budget.control_period_ms:.2f} ms) on {budget.device_name} (hard limit {hard_lat_ratio:.1f}x)."
             ),
         })
 
-    # 5. Compute TDP vs drone power/airframe budget check
+    # 5. Compute TDP vs drone power/airframe budget check (not_fit only if > 1.35x or > 85% batt peak)
     batt = robot.battery
     batt_max_w = (
         max(1.0, float(batt.nominal_voltage_v))
@@ -448,7 +479,7 @@ def validate_hardware_model_realism(
         * max(1.0, float(batt.c_rating))
     )
     avionics_w = float(getattr(batt, "avionics_power_w", 8.0) or 8.0)
-    if budget.tdp_w > budget.power_budget_w or (budget.tdp_w + avionics_w) > (batt_max_w * 0.70):
+    if tdp_ratio > 1.35 or (budget.tdp_w + avionics_w) > (batt_max_w * 0.85):
         violations.append({
             "code": "tdp_exceeds_power_budget",
             "metric": "tdp_w",
@@ -456,7 +487,8 @@ def validate_hardware_model_realism(
             "available": budget.power_budget_w,
             "message": (
                 f"Onboard compute TDP ({budget.tdp_w:.1f} W for {budget.device_name}) exceeds "
-                f"{robot.name}'s realistic onboard compute power budget ({budget.power_budget_w:.1f} W)."
+                f"{robot.name}'s realistic onboard compute power budget ({budget.power_budget_w:.1f} W, "
+                f"{tdp_ratio:.2f}x ratio)."
             ),
         })
 
@@ -464,6 +496,36 @@ def validate_hardware_model_realism(
         warnings.append(
             f"Thermal throttling active ({int(round(budget.thermal_throttle_multiplier * 100))}% compute capacity)."
         )
+
+    # Determine HuggingFace-style 3-level fit classification
+    comfort_lat_ratio = 4.0 if family == "hf_llm" else 1.0
+    if violations:
+        fit_level: FitLevel = "not_fit"
+    elif (
+        vram_ratio <= 0.70
+        and tops_ratio <= 0.85
+        and latency_ratio <= comfort_lat_ratio
+        and tdp_ratio <= 1.0
+    ):
+        fit_level = "fit"
+    else:
+        fit_level = "barely_fit"
+        tight_parts: List[str] = []
+        if vram_ratio > 0.70:
+            tight_parts.append(f"VRAM {vram_ratio * 100:.0f}% (comfort <=70%)")
+        if tops_ratio > 0.85:
+            tight_parts.append(f"TOPS {tops_ratio:.2f}x (comfort <=0.85x)")
+        if latency_ratio > comfort_lat_ratio:
+            tight_parts.append(f"latency {latency_ratio:.2f}x period (comfort <={comfort_lat_ratio:.1f}x)")
+        if tdp_ratio > 1.0:
+            tight_parts.append(f"TDP {tdp_ratio:.2f}x budget (comfort <=1.0x)")
+        if tight_parts:
+            warnings.append(
+                f"Barely Fit on {budget.device_name}: tight resources — " + ", ".join(tight_parts) + ". "
+                "Training is allowed but may run slower or require quantization / lower Hz."
+            )
+
+    fit_label = _FIT_LABELS[fit_level]
 
     compatible: List[Dict[str, Any]] = []
     suggestions: List[str] = []
@@ -482,18 +544,23 @@ def validate_hardware_model_realism(
                 execution_mode=execution_mode,
                 include_suggestions=False,
             )
-            if check.valid and check.budget is not None:
+            if check.fit_level != "not_fit" and check.budget is not None:
                 compatible.append({
                     "model_id": cand.model_id,
                     "display_name": cand.display_name,
                     "size_label": cand.size_label,
                     "param_count": cand.param_count,
+                    "fit_level": check.fit_level,
+                    "fit_label": check.fit_label,
                     "est_latency_ms": check.budget.simulated_inference_latency_ms,
                     "memory_mb": check.budget.model_memory_mb,
                     "description": cand.description,
                 })
+        compatible.sort(key=lambda c: 0 if c["fit_level"] == "fit" else 1)
         if compatible:
-            top_names = ", ".join(c["model_id"] for c in compatible[:3])
+            top_names = ", ".join(
+                f"{c['model_id']} ({c['fit_label']})" for c in compatible[:4]
+            )
             suggestions.append(f"Compatible models for {budget.device_name} at {cfg_hz} Hz: {top_names}.")
         codes = {v["code"] for v in violations}
         if "latency_exceeds_control_period" in codes and budget.max_control_hz >= 1.0:
@@ -507,14 +574,22 @@ def validate_hardware_model_realism(
                 f"Select an edge NPU/SoC within {budget.power_budget_w:.1f} W TDP (e.g. Coral, Hailo-8, or Orin Nano)."
             )
 
-    if not violations:
+    if fit_level != "not_fit":
+        summary_msg = (
+            f"Configuration valid ({fit_label}): '{resolved_mid}' ({budget.size_label}) fits {budget.device_name} at {cfg_hz} Hz."
+            if fit_level == "fit"
+            else f"Barely Fit: '{resolved_mid}' ({budget.size_label}) can run on {budget.device_name} at {cfg_hz} Hz with tight headroom."
+        )
         return RealismValidationResult(
             valid=True,
             model_id=resolved_mid,
             device_name=budget.device_name,
-            reason=f"Configuration valid: '{resolved_mid}' ({budget.size_label}) fits {budget.device_name} at {cfg_hz} Hz.",
+            reason=summary_msg,
             warnings=warnings,
             budget=budget,
+            fit_level=fit_level,
+            fit_label=fit_label,
+            fit_ratios=fit_ratios,
         )
 
     primary = violations[0]
@@ -532,9 +607,12 @@ def validate_hardware_model_realism(
         },
         violations=violations,
         warnings=warnings,
-        compatible_models=compatible[:5],
+        compatible_models=compatible[:8],
         suggestions=suggestions,
         budget=budget,
+        fit_level="not_fit",
+        fit_label=fit_label,
+        fit_ratios=fit_ratios,
     )
 
 
@@ -667,6 +745,7 @@ class ComputeBudgetEnforcer:
 
 __all__ = [
     "ComputeBudgetEnforcer",
+    "FitLevel",
     "OnboardComputeBudget",
     "RealismValidationResult",
     "UnrealisticHardwareConfigError",

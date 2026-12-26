@@ -78,26 +78,35 @@ def test_api_rl_models_endpoint_sorted_and_annotated() -> None:
         assert counts == sorted(counts, reverse=True)
         assert all(m.get("one_line_description") and "\n" not in m["one_line_description"] for m in models)
         assert all("compatible" in m for m in models)
+        assert all(m.get("fit_level") in ("fit", "barely_fit", "not_fit") for m in models)
+        assert all(m.get("fit_label") in ("Fit", "Barely Fit", "Not Fit") for m in models)
+        assert all(isinstance(m.get("fit_ratios"), dict) for m in models)
+        assert all(isinstance(m.get("warnings"), list) for m in models)
+        assert all(m["compatible"] == (m["fit_level"] != "not_fit") for m in models)
 
 
 # ---------------------------------------------------------------------------
-# Requirement #8: Realism Validation Rejection & Per-Task Compute Budget
+# Requirement #8 + Fix #2: 3-Level HuggingFace Fit (fit / barely_fit / not_fit)
 # ---------------------------------------------------------------------------
 
-def test_realism_validator_rejects_unrealistic_hardware_model_pairings() -> None:
-    # 1. Low-TOPS micro-drone (Crazyflie 0.1 TOPS) + 1.5B LLM -> REJECTED
+def test_realism_validator_three_level_fit_and_hard_rejections() -> None:
+    # 1. Low-TOPS micro-drone (Crazyflie 0.15 TOPS) + 1.5B LLM -> NOT FIT
     cf = get_robot_by_id("crazyflie_21") or get_default_robot().model_copy(
         update={"mass_kg": 0.03, "edge_target": EdgeHardwareTarget(device_name="GAP8 RISC-V", tops=0.1, vram_mb=512, target_hz=100, precision="int8")}
     )
     res_llm = validate_hardware_model_realism(robot=cf, model_id="Qwen/Qwen2.5-1.5B-Instruct", control_hz=30)
     assert res_llm.valid is False
+    assert res_llm.fit_level == "not_fit"
+    assert res_llm.fit_label == "Not Fit"
     assert res_llm.bottleneck in ("vram_mb", "tops", "inference_latency_ms")
     assert len(res_llm.violations) >= 2
     assert len(res_llm.compatible_models) >= 1
     assert any(c["model_id"] == "edge_mlp" for c in res_llm.compatible_models)
+    assert all(c.get("fit_level") in ("fit", "barely_fit") for c in res_llm.compatible_models)
     assert len(res_llm.suggestions) >= 1
+    assert res_llm.fit_ratios["vram_ratio"] > 1.05
 
-    # 2. Crazyflie 0.03kg + 250W RTX 4090 -> REJECTED on TDP power budget
+    # 2. Crazyflie 0.027kg + 250W RTX 4090 -> NOT FIT on TDP power budget
     res_tdp = validate_hardware_model_realism(
         robot=cf,
         model_id="edge_mlp",
@@ -105,28 +114,41 @@ def test_realism_validator_rejects_unrealistic_hardware_model_pairings() -> None
         control_hz=50,
     )
     assert res_tdp.valid is False
+    assert res_tdp.fit_level == "not_fit"
     assert any(v["code"] == "tdp_exceeds_power_budget" for v in res_tdp.violations)
 
-    # 3. Default Jetson Orin Nano (40 TOPS, 8GB) + Qwen2.5-1.5B at 50 Hz -> REJECTED (latency & TOPS)
+    # 3. Default Jetson Orin Nano (40 TOPS, 8GB) + Qwen2.5-1.5B at 50 Hz -> NOT FIT (latency ratio > 15x)
     x500 = get_default_robot()
     res_hz = validate_hardware_model_realism(robot=x500, model_id="Qwen/Qwen2.5-1.5B-Instruct", control_hz=50)
     assert res_hz.valid is False
+    assert res_hz.fit_level == "not_fit"
     assert any(v["code"] == "latency_exceeds_control_period" for v in res_hz.violations)
 
-    # 4. Realistic pairings PASS cleanly
-    assert validate_hardware_model_realism(robot=cf, model_id="edge_mlp", control_hz=50).valid is True
-    assert validate_hardware_model_realism(robot=x500, model_id="decision_transformer", control_hz=30).valid is True
+    # 4. Barely Fit tier: Orin Nano + Qwen2.5-1.5B at 10 Hz -> valid=True, barely_fit, warnings populated
+    res_barely = validate_hardware_model_realism(robot=x500, model_id="Qwen/Qwen2.5-1.5B-Instruct", control_hz=10)
+    assert res_barely.valid is True
+    assert res_barely.fit_level == "barely_fit"
+    assert res_barely.fit_label == "Barely Fit"
+    assert res_barely.warnings
+    assert res_barely.to_dict()["rejected"] is False
+
+    # 5. Comfortable Fit pairings PASS cleanly as fit
+    res_cf_ok = validate_hardware_model_realism(robot=cf, model_id="edge_mlp", control_hz=50)
+    assert res_cf_ok.valid is True and res_cf_ok.fit_level == "fit" and res_cf_ok.fit_label == "Fit"
+    res_x500_ok = validate_hardware_model_realism(robot=x500, model_id="decision_transformer", control_hz=30)
+    assert res_x500_ok.valid is True and res_x500_ok.fit_level == "fit"
     agx = get_robot_by_id("dji_matrice_350_rtk") or x500.model_copy(
         update={"mass_kg": 6.4, "edge_target": EdgeHardwareTarget(device_name="Jetson AGX Orin", tops=275.0, vram_mb=32768, target_hz=50, precision="fp16")}
     )
-    assert validate_hardware_model_realism(robot=agx, model_id="Qwen/Qwen2.5-1.5B-Instruct", control_hz=3).valid is True
+    res_agx_ok = validate_hardware_model_realism(robot=agx, model_id="Qwen/Qwen2.5-1.5B-Instruct", control_hz=3)
+    assert res_agx_ok.valid is True and res_agx_ok.fit_level == "fit"
 
 
-def test_http_realism_rejection_422_and_compute_budget_endpoint() -> None:
+def test_http_realism_rejection_422_barely_fit_200_and_compute_budget_endpoint() -> None:
     from backend.main import app
 
     with TestClient(app) as client:
-        # Invalid config -> HTTP 422 with structured rejection payload
+        # NOT FIT config (RK3588 2GB + Qwen3-1.7B) -> HTTP 422 with structured rejection payload
         bad_val = client.post(
             "/api/rl/validate-config",
             json={
@@ -139,21 +161,50 @@ def test_http_realism_rejection_422_and_compute_budget_endpoint() -> None:
         body = bad_val.json()
         assert body["valid"] is False
         assert body["rejected"] is True
+        assert body["fit_level"] == "not_fit"
+        assert body["fit_label"] == "Not Fit"
+        assert isinstance(body["fit_ratios"], dict)
         assert body["bottleneck"] is not None
         assert body["violations"]
         assert body["suggestions"]
 
-        # Valid config -> HTTP 200
+        # BARELY FIT config -> HTTP 200 and allowed to start training
+        barely_val = client.post(
+            "/api/rl/validate-config",
+            json={"model_id": "Qwen/Qwen2.5-1.5B-Instruct", "control_hz": 10},
+        )
+        assert barely_val.status_code == 200
+        bv = barely_val.json()
+        assert bv["valid"] is True
+        assert bv["fit_level"] == "barely_fit"
+        assert bv["fit_label"] == "Barely Fit"
+        assert bv["warnings"]
+
+        # Start training with barely_fit model -> HTTP 200, then immediately stop & restore config
+        prev_cfg = client.get("/api/rl/config").json()
+        barely_start = client.post(
+            "/api/rl/start",
+            json={"model_selection_mode": "explicit", "selected_model_id": "Qwen/Qwen2.5-1.5B-Instruct", "target_sim_hz": 10},
+        )
+        try:
+            assert barely_start.status_code == 200, barely_start.text
+        finally:
+            client.post("/api/rl/stop")
+            client.put("/api/rl/config", json=prev_cfg)
+
+        # FIT config -> HTTP 200
         ok_val = client.post("/api/rl/validate-config", json={"model_id": "edge_mlp", "control_hz": 30})
         assert ok_val.status_code == 200
         assert ok_val.json()["valid"] is True
+        assert ok_val.json()["fit_level"] == "fit"
 
-        # Start training with unrealistic model -> HTTP 422
+        # Start training with NOT FIT model -> HTTP 422
         bad_start = client.post(
             "/api/rl/start",
             json={"model_selection_mode": "explicit", "selected_model_id": "Qwen/Qwen3-1.7B", "target_sim_hz": 50},
         )
         assert bad_start.status_code == 422
+        assert bad_start.json()["fit_level"] == "not_fit"
 
         # Compute budget endpoint returns per-task caps
         cb_res = client.get("/api/rl/compute-budget")

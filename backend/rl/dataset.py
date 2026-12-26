@@ -277,6 +277,9 @@ def validate_dataset_integrity(
                 if not ok_v:
                     errors.append(f"Row {idx}: invalid or non-finite '{vec_k}'")
 
+        if "domain_context" in rec and rec["domain_context"] is not None and not isinstance(rec["domain_context"], dict):
+            errors.append(f"Row {idx}: 'domain_context' must be a dict when present")
+
         env_id = int(rec.get("env_id", 0))
         ep = int(rec.get("episode", 0))
         groups[(env_id, ep)].append(rec)
@@ -538,6 +541,7 @@ class DatasetPipeline:
                 "index", "step", "episode", "episode_step", "timestamp", "control_source",
                 "reward", "action", "obs", "position", "velocity", "quaternion",
                 "angular_velocity", "lidar_ranges", "min_lidar_m", "crashed", "in_water", "power_w",
+                "domain_context",
             ]
             current = dict(episodes[-1]) if episodes else None
             n_ep = max(1, len(episodes))

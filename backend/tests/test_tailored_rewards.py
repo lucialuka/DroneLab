@@ -13,9 +13,22 @@ def test_each_profile_produces_its_configured_terms():
         "velocity": [3.0, 0.0, 0.0], "position": [2.0, 0.0, 4.0], "goal_position": [5.0, 0.0, 4.0],
         "battery": {"soc_pct": 30.0, "c_rate": 2.0, "voltage_sag_v": 0.8},
         "thermal": {"motor_temp_c": 110.0, "battery_temp_c": 60.0, "compute_junction_temp_c": 91.0, "added_latency_ms": 8.0},
+        "domain_context": {
+            "robot_domain": "marine",
+            "env_domain": "marine",
+            "depth_m": 12.0,
+            "altitude_above_seabed_m": 1.2,
+            "hydrostatic_pressure_bar": 2.22,
+            "surface_slope_deg": 4.0,
+            "on_road": True,
+            "on_sidewalk": False,
+            "on_bridge": False,
+            "road_offset_m": 0.4,
+            "road_class": "primary",
+        },
     }
     profiles = list_reward_profiles()
-    assert len(profiles) == 8
+    assert len(profiles) == 11
     for profile in profiles:
         config = build_reward_config_for_case(profile.id)
         total, breakdown = compute_reward(config, 3.1, state)
@@ -30,12 +43,24 @@ def test_each_profile_produces_its_configured_terms():
     _, endurance = compute_reward(build_reward_config_for_case("endurance_energy"), 3.1, state)
     assert endurance["multi_node_thermal"] < 0
     assert endurance["c_rate_sag"] < 0
+    # Verify 3 new multi-domain profiles respond to domain_context
+    _, marine = compute_reward(build_reward_config_for_case("marine_bathymetry_nav"), 3.1, state)
+    assert marine["depth_envelope"] == 0.0
+    assert marine["seabed_clearance"] < 0.0
+    _, humanoid = compute_reward(build_reward_config_for_case("humanoid_urban_locomotion"), 3.1, state)
+    assert humanoid["upright_balance"] > 0.0
+    assert humanoid["pedestrian_clearance"] > 0.0
+    _, av_on_road = compute_reward(build_reward_config_for_case("av_urban_driving"), 3.1, state)
+    off_road_state = {**state, "domain_context": {**state["domain_context"], "on_road": False, "on_sidewalk": True, "road_offset_m": 3.0}}
+    _, av_off_road = compute_reward(build_reward_config_for_case("av_urban_driving"), 3.1, off_road_state)
+    assert av_on_road["lane_adherence"] > av_off_road["lane_adherence"]
+    assert av_on_road["urban_clearance"] > av_off_road["urban_clearance"]
 
 
 def test_reward_api_config_preview_and_invalid_expression():
     with TestClient(app) as client:
         profiles = client.get("/api/rl/reward-profiles").json()["profiles"]
-        assert len(profiles) == 8
+        assert len(profiles) == 11
         assert client.get("/api/rl/reward-profiles/unknown").status_code == 404
         payload = {"case_id": "hover_stabilize", "component_enabled": {"position_hold": False}}
         preview = client.post("/api/rl/reward-preview", json=payload)

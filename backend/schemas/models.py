@@ -67,8 +67,17 @@ ModelFamily = Literal["hf_llm", "neural_policy", "decision_model"]
 ModelSelectionMode = Literal["auto", "explicit"]
 ControlSource = Literal["ai_policy", "human_override", "idle"]
 TrainingCaseId = Literal[
-    "hover_stabilize", "racing_slalom", "waypoint_nav", "payload_delivery",
-    "inspection_orbit", "obstacle_avoidance", "fault_wind_recovery", "endurance_energy",
+    "hover_stabilize",
+    "racing_slalom",
+    "waypoint_nav",
+    "payload_delivery",
+    "inspection_orbit",
+    "obstacle_avoidance",
+    "fault_wind_recovery",
+    "endurance_energy",
+    "marine_bathymetry_nav",
+    "humanoid_urban_locomotion",
+    "av_urban_driving",
 ]
 
 
@@ -240,6 +249,8 @@ class RobotSpec(BaseModel):
     procedural_style: Optional[str] = "quad_x_carbon"
     structure_profile: Dict[str, Any] = Field(default_factory=dict)
     control_profile: Dict[str, Any] = Field(default_factory=dict)
+    base_robot_id: Optional[str] = None
+    component_overrides: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     derived_metrics: Optional[DerivedMetrics] = None
 
 
@@ -538,6 +549,7 @@ class SimStateSnapshot(BaseModel):
     contact_impulse_n_s: float = 0.0
     min_incident_dist_m: float = 999.0
     jerk: float = 0.0
+    domain_context: Dict[str, Any] = Field(default_factory=dict)
 
 
 class SimFrame(BaseModel):
