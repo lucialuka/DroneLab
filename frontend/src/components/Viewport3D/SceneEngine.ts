@@ -79,6 +79,7 @@ export class SceneEngine {
   private height = 600
   private disposed = false
   private pausedRendering = false
+  private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   // Lighting & studio rig
   private studioGroup: THREE.Group
@@ -911,15 +912,16 @@ export class SceneEngine {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000))
     this.lastTime = now
     this.elapsed += dt
+    const animateIdle = !this.reducedMotion.matches
 
     if (this.stage === 'device') {
       this.studioFloorMat.uniforms.uTime.value = this.elapsed
       if (this.robotRig) {
-        if (!this.isUserDragging) {
+        if (animateIdle && !this.isUserDragging) {
           this.robotRig.root.rotation.y += dt * 0.28
         }
-        this.robotRig.root.position.y = 0.08 + Math.sin(this.elapsed * 1.9) * 0.018
-        this.robotRig.update(dt, this.elapsed, { previewSpin: true })
+        this.robotRig.root.position.y = 0.08 + (animateIdle ? Math.sin(this.elapsed * 1.9) * 0.018 : 0)
+        this.robotRig.update(dt, this.elapsed, { previewSpin: animateIdle })
       }
       this.updateCamera(dt)
     } else {
@@ -942,9 +944,9 @@ export class SceneEngine {
       } else if (this.robotRig) {
         const sp = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5], this.tmpRight)
         this.currentPos.copy(sp)
-        this.robotRig.root.position.set(sp.x, sp.y + Math.sin(this.elapsed * 2.0) * 0.14, sp.z)
+        this.robotRig.root.position.set(sp.x, sp.y + (animateIdle ? Math.sin(this.elapsed * 2.0) * 0.14 : 0), sp.z)
         this.robotRig.root.quaternion.identity()
-        this.robotRig.update(dt, this.elapsed, { previewSpin: true })
+        this.robotRig.update(dt, this.elapsed, { previewSpin: animateIdle })
       }
 
       this.updateCamera(dt)

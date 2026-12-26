@@ -12,18 +12,20 @@ Requirement #3:
 
 from __future__ import annotations
 
+import base64
 import json
 import posixpath
 import shlex
 import threading
 import time
-from io import StringIO
+import zipfile
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
 import paramiko
 
-from backend.config import MODELS_DIR, RUNS_DIR
+from backend.config import ENV_ASSETS_DIR, MODELS_DIR, REALWORLD_SCENES_DIR, RUNS_DIR
 from backend.rl.compute_budget import (
     ComputeBudgetEnforcer,
     UnrealisticHardwareConfigError,
@@ -64,256 +66,51 @@ def _load_private_key_from_text(raw: str) -> paramiko.PKey:
     raise ValueError("Could not parse the pasted SSH private key.") from last_error
 
 
-_REMOTE_WORKER_SCRIPT = '''"""Standalone DroneLab pure-remote simulation + RL training worker.
-
-Runs 100% of 6-DoF drone physics simulation and PyTorch RL training on the remote SSH host,
-enforcing the per-task onboard NPU/GPU compute budget and streaming canonical SimFrames,
-metrics, and rollout transitions back to DroneLab via JSONL files.
-"""
-import json
-import math
+_REMOTE_WORKER_SCRIPT = '''import base64
+import io
 import os
-import signal
-import sys
-import time
+import zipfile
 from pathlib import Path
 
-STOP_REQUESTED = False
+if __name__ == '__main__':
+    run = Path(__file__).resolve().parent
+    if os.getpid() != os.getpgrp():
+        os.setsid()
+    archive = base64.b64decode((run / 'runtime.b64').read_bytes())
+    with zipfile.ZipFile(io.BytesIO(archive)) as runtime:
+        runtime.extractall(run)
 
-def _handle_stop(signum, frame):
-    global STOP_REQUESTED
-    STOP_REQUESTED = True
+    os.environ['DRONELAB_HOME'] = str(run / 'workspace')
+    from backend.rl.remote_worker import run_training
 
-signal.signal(signal.SIGTERM, _handle_stop)
-signal.signal(signal.SIGINT, _handle_stop)
-
-try:
-    import torch
-    import torch.nn as nn
-    HAS_TORCH = True
-except Exception:
-    HAS_TORCH = False
-
-run_dir = Path(__file__).resolve().parent
-spec_path = run_dir / "job_spec.json"
-cfg_path = run_dir / "rl_config.json"
-metrics_path = run_dir / "metrics.jsonl"
-frames_path = run_dir / "frames.jsonl"
-dataset_path = run_dir / "dataset_rollout.jsonl"
-
-spec = json.loads(spec_path.read_text(encoding="utf-8")) if spec_path.exists() else {}
-cfg = spec.get("rl_config") or (json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {})
-robot = spec.get("robot") or {}
-env = spec.get("env") or {}
-budget = spec.get("compute_budget") or {}
-run_id = str(spec.get("run_id") or f"ssh_{int(time.time())}")
-
-# Enforce per-task onboard NPU/GPU compute budget quotas remotely
-per_task_threads = max(1, int(budget.get("per_task_torch_threads", os.getenv("TORCH_NUM_THREADS", "2"))))
-vram_cap_mb = float(budget.get("vram_cap_mb", 8192.0))
-latency_floor_ms = float(budget.get("simulated_inference_latency_ms", 1.0))
-control_hz = max(1, int(budget.get("configured_control_hz", cfg.get("target_sim_hz", 30))))
-dt = 1.0 / float(control_hz)
-
-if HAS_TORCH:
-    try:
-        torch.set_num_threads(per_task_threads)
-    except Exception:
-        pass
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device == "cuda":
-        try:
-            total_mb = float(torch.cuda.get_device_properties(0).total_memory) / (1024.0 * 1024.0)
-            if total_mb > 0:
-                frac = max(0.02, min(1.0, vram_cap_mb / total_mb))
-                torch.cuda.set_per_process_memory_fraction(frac, device=0)
-        except Exception:
-            pass
-else:
-    device = "cpu"
-
-spawn = env.get("spawn_position") or [0.0, 0.0, 2.5]
-waypoints = env.get("waypoints") or [[0.0, 0.0, 5.0], [18.0, 12.0, 8.0]]
-goal = waypoints[1] if len(waypoints) > 1 else waypoints[0]
-mass_kg = max(0.05, float(robot.get("mass_kg", 1.65)))
-batt_cfg = robot.get("battery") or {}
-batt_v_max = float(batt_cfg.get("max_voltage_v", 16.8))
-batt_v_cut = float(batt_cfg.get("cutoff_voltage_v", 13.2))
-batt_cap_wh = max(1.0, float(batt_cfg.get("nominal_voltage_v", 14.8)) * float(batt_cfg.get("capacity_mah", 5000.0)) / 1000.0)
-
-max_steps = min(int(cfg.get("num_episodes", 200)) * 5, 2000)
-lr = float(cfg.get("learning_rate", 3e-4))
-obs_dim = 50
-act_dim = 4
-
-if HAS_TORCH:
-    net = nn.Sequential(
-        nn.Linear(obs_dim, 128), nn.Tanh(),
-        nn.Linear(128, 128), nn.Tanh(),
-        nn.Linear(128, act_dim),
-    ).to(device)
-    opt = torch.optim.Adam(net.parameters(), lr=lr)
-
-pos = [float(spawn[0]), float(spawn[1]), float(spawn[2])]
-vel = [0.0, 0.0, 0.0]
-soc = 1.0
-episode = 0
-ep_step = 0
-ep_reward = 0.0
-traj = [list(pos)]
-
-with (
-    metrics_path.open("w", encoding="utf-8") as mf,
-    frames_path.open("w", encoding="utf-8") as ff,
-    dataset_path.open("w", encoding="utf-8") as df,
-):
-    for step in range(1, max_steps + 1):
-        if STOP_REQUESTED:
-            break
-        rel = [goal[0] - pos[0], goal[1] - pos[1], goal[2] - pos[2]]
-        dist = math.sqrt(rel[0] ** 2 + rel[1] ** 2 + rel[2] ** 2)
-        obs = [rel[0] / 25.0, rel[1] / 25.0, rel[2] / 25.0, vel[0] / 15.0, vel[1] / 15.0, vel[2] / 15.0] + [0.0] * (obs_dim - 6)
-
-        t0 = time.perf_counter()
-        loss_val = 0.0
-        if HAS_TORCH:
-            x = torch.tensor([obs], dtype=torch.float32, device=device)
-            pred = torch.tanh(net(x))
-            target = torch.tensor([[max(-1.0, min(1.0, rel[0] / 10.0)), max(-1.0, min(1.0, rel[1] / 10.0)), max(-1.0, min(1.0, rel[2] / 10.0)), 0.0]], dtype=torch.float32, device=device)
-            loss = ((pred - target) ** 2).mean()
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
-            loss_val = float(loss.item())
-            act = [float(v) for v in pred[0].detach().cpu().tolist()]
-        else:
-            act = [max(-1.0, min(1.0, rel[i] / 10.0)) for i in range(3)] + [0.0]
-        infer_ms = (time.perf_counter() - t0) * 1000.0
-        eff_latency_ms = max(infer_ms, latency_floor_ms)
-
-        # Remote 3D dynamics integration
-        for i in range(3):
-            acc = (act[i] * 6.0 - 0.35 * vel[i]) / max(0.3, mass_kg * 0.5)
-            vel[i] = max(-15.0, min(15.0, vel[i] + acc * dt))
-            pos[i] = pos[i] + vel[i] * dt
-        pos[2] = max(0.2, pos[2])
-        power_w = 18.0 + 110.0 * mass_kg + 15.0 * sum(abs(a) for a in act)
-        soc = max(0.0, soc - (power_w * (dt / 3600.0)) / batt_cap_wh)
-        batt_v = batt_v_cut + (batt_v_max - batt_v_cut) * soc
-        new_dist = math.sqrt((goal[0] - pos[0]) ** 2 + (goal[1] - pos[1]) ** 2 + (goal[2] - pos[2]) ** 2)
-        reward = round((dist - new_dist) * 4.0 - 0.01 * sum(a * a for a in act), 5)
-        ep_step += 1
-        ep_reward += reward
-        traj.append([round(pos[0], 3), round(pos[1], 3), round(pos[2], 3)])
-        if len(traj) > 120:
-            traj = traj[-120:]
-
-        now_ts = time.time()
-        cb_snap = {
-            **budget,
-            "measured_infer_ms": round(infer_ms, 3),
-            "effective_latency_ms": round(eff_latency_ms, 3),
-            "latency_ms": round(eff_latency_ms, 3),
-            "execution_mode": "remote_ssh",
-            "local_compute_pct": 0.0,
-        }
-        row = {
-            "run_id": run_id,
-            "step": step,
-            "episode": episode,
-            "episode_step": ep_step,
-            "device": device,
-            "algorithm": cfg.get("algorithm", "ppo"),
-            "loss": round(loss_val, 6),
-            "policy_loss": round(loss_val, 6),
-            "reward": reward,
-            "episode_reward": round(ep_reward, 4),
-            "execution_mode": "remote_ssh",
-            "local_compute_pct": 0.0,
-            "compute_budget": cb_snap,
-            "timestamp": now_ts,
-        }
-        mf.write(json.dumps(row) + "\\n")
-        mf.flush()
-
-        frame = {
-            "type": "sim_frame",
-            "mode": "training",
-            "control_source": "ai_policy",
-            "execution_mode": "remote_ssh",
-            "local_compute_pct": 0.0,
-            "is_training": True,
-            "step": step,
-            "episode": episode,
-            "episode_step": ep_step,
-            "reward": reward,
-            "episode_reward": round(ep_reward, 4),
-            "policy_loss": round(loss_val, 6),
-            "value_loss": 0.0,
-            "bc_loss": 0.0,
-            "sim2real_latency_ms": round(eff_latency_ms, 3),
-            "compute_budget": cb_snap,
-            "state": {
-                "t": round(step * dt, 4),
-                "position": [round(p, 4) for p in pos],
-                "velocity": [round(v, 4) for v in vel],
-                "acceleration": [0.0, 0.0, 0.0],
-                "quaternion": [1.0, 0.0, 0.0, 0.0],
-                "angular_velocity": [0.0, 0.0, 0.0],
-                "battery_voltage_v": round(batt_v, 3),
-                "battery_soc": round(soc, 4),
-                "power_w": round(power_w, 2),
-                "dist_goal_m": round(new_dist, 3),
-                "goal_position": [round(float(g), 3) for g in goal],
-                "crashed": False,
-                "task_completed": new_dist < 1.5,
-            },
-            "trajectory": traj[-60:],
-            "fps": float(control_hz),
-            "timestamp": now_ts,
-        }
-        ff.write(json.dumps(frame) + "\\n")
-        ff.flush()
-
-        trans = {
-            "run_id": run_id,
-            "step": step,
-            "episode": episode,
-            "episode_step": ep_step,
-            "timestamp": round(now_ts, 4),
-            "control_source": "ai_policy",
-            "execution_mode": "remote_ssh",
-            "reward": reward,
-            "episode_reward": round(ep_reward, 4),
-            "policy_loss": round(loss_val, 6),
-            "action": [round(a, 4) for a in act],
-            "obs": [round(o, 4) for o in obs],
-            "position": [round(p, 4) for p in pos],
-            "velocity": [round(v, 4) for v in vel],
-            "dist_goal_m": round(new_dist, 3),
-            "power_w": round(power_w, 2),
-            "crashed": False,
-            "task_completed": new_dist < 1.5,
-            "dt_s": dt,
-        }
-        df.write(json.dumps(trans) + "\\n")
-        df.flush()
-
-        if new_dist < 1.5 or ep_step >= int(cfg.get("max_episode_steps", 200)):
-            episode += 1
-            ep_step = 0
-            ep_reward = 0.0
-            pos = [float(spawn[0]), float(spawn[1]), float(spawn[2])]
-            vel = [0.0, 0.0, 0.0]
-            traj = [list(pos)]
-
-        if step % 25 == 0 and HAS_TORCH:
-            torch.save({"policy_state_dict": net.state_dict(), "step": step, "run_id": run_id, "compute_budget": budget}, str(run_dir / "remote_policy.pt"))
-        time.sleep(min(0.05, dt))
-
-if HAS_TORCH:
-    torch.save({"policy_state_dict": net.state_dict(), "step": step if "step" in locals() else 0, "run_id": run_id, "compute_budget": budget}, str(run_dir / "remote_policy.pt"))
+    run_training(run)
 '''
+
+
+def _runtime_archive(env: Optional[EnvironmentSpec]) -> str:
+    backend = Path(__file__).resolve().parents[1]
+    package_bases = [p for p in backend.iterdir() if p.is_dir() and (p / "__init__.py").is_file() and p.name != "tests"]
+    files = list(backend.glob("*.py"))
+    for package in package_bases:
+        files.extend(package.rglob("*.py"))
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(files):
+            if not path.is_symlink():
+                archive.write(path, path.relative_to(backend.parent))
+        if env and env.real_world_scene_id:
+            scene_root = (REALWORLD_SCENES_DIR / env.real_world_scene_id).resolve()
+            if not scene_root.is_relative_to(REALWORLD_SCENES_DIR.resolve()):
+                raise ValueError("Invalid real-world scene ID.")
+            for name in ("scene.json", "terrain.f32"):
+                path = scene_root / name
+                archive.write(path, f"workspace/assets/environments/realworld/{scene_root.name}/{name}")
+        if env and env.world_asset_url and env.world_asset_url.startswith("/api/assets/environments/"):
+            name = Path(env.world_asset_url).name
+            path = (ENV_ASSETS_DIR / name).resolve()
+            if path.is_relative_to(ENV_ASSETS_DIR.resolve()) and path.is_file():
+                archive.write(path, f"workspace/assets/environments/{name}")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 class SSHRunner:
@@ -362,6 +159,7 @@ class SSHRunner:
         if not cfg.host or not cfg.username:
             raise ValueError("SSH host and username are required.")
         client = paramiko.SSHClient()
+        client.load_system_host_keys()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         kwargs: Dict[str, Any] = {
             "hostname": cfg.host.strip(),
@@ -449,6 +247,8 @@ class SSHRunner:
     def disconnect_remote_mode(self) -> Dict[str, Any]:
         """Stop any running remote job and return to local execution mode."""
         stop_res = self.stop_remote()
+        if not stop_res.get("ok"):
+            return stop_res
         with self._lock:
             self._remote_mode_active = False
             self._connected = False
@@ -463,8 +263,12 @@ class SSHRunner:
             "message": "Disconnected from remote SSH mode.",
         }
 
-    def _emit_remote_frame(self, frame: Dict[str, Any]) -> None:
+    def _emit_remote_frame(self, frame: Dict[str, Any], remote_dir: str) -> bool:
         with self._lock:
+            if self._remote_dir != remote_dir or self._status_state not in ("running", "started"):
+                return False
+            if self._last_frame and int(frame.get("step", 0)) <= int(self._last_frame.get("step", 0)):
+                return False
             self._last_frame = frame
             self._streamed_frames += 1
             cbs = list(self._frame_callbacks)
@@ -473,6 +277,7 @@ class SSHRunner:
                 cb(frame)
             except Exception:
                 continue
+        return True
 
     def _ingest_remote_transition(self, row: Dict[str, Any]) -> bool:
         key = f"{row.get('run_id', self._run_id)}:{row.get('step', '')}"
@@ -488,6 +293,8 @@ class SSHRunner:
                     self._imported_transitions += 1
                 return True
             except Exception:
+                with self._lock:
+                    self._imported_keys.discard(key)
                 return False
         with self._lock:
             self._imported_transitions += 1
@@ -498,9 +305,10 @@ class SSHRunner:
         if self._stream_thread is not None and self._stream_thread.is_alive():
             self._stream_thread.join(timeout=0.3)
         self._stream_stop_event = threading.Event()
+        stop_event = self._stream_stop_event
 
         def _poll() -> None:
-            while not self._stream_stop_event.is_set():
+            while not stop_event.is_set():
                 with self._lock:
                     cfg = self._active_cfg
                     rdir = self._remote_dir
@@ -511,7 +319,7 @@ class SSHRunner:
                     self.poll_remote_stream()
                 except Exception:
                     pass
-                self._stream_stop_event.wait(0.35)
+                stop_event.wait(0.35)
 
         t = threading.Thread(target=_poll, daemon=True)
         self._stream_thread = t
@@ -540,8 +348,7 @@ class SSHRunner:
                     continue
                 try:
                     fr = json.loads(line)
-                    if isinstance(fr, dict):
-                        self._emit_remote_frame(fr)
+                    if isinstance(fr, dict) and self._emit_remote_frame(fr, rdir):
                         frames_read += 1
                 except Exception:
                     continue
@@ -576,6 +383,7 @@ class SSHRunner:
         robot: Optional[RobotSpec] = None,
         env: Optional[EnvironmentSpec] = None,
         enforce_realism: bool = True,
+        headless: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         effective_rl = rl_config or RLConfig()
         budget_dict: Dict[str, Any] = {}
@@ -605,13 +413,17 @@ class SSHRunner:
                 env_vars = ComputeBudgetEnforcer(budget).to_remote_env_vars()
 
         client: Optional[paramiko.SSHClient] = None
-        run_id = f"ssh_{int(time.time())}"
+        run_id = f"ssh_{time.time_ns()}"
         try:
             client = self._connect(cfg, timeout=12.0)
             rdir = (cfg.remote_dir or "~/dronelab_runs").strip()
             if rdir.startswith("~/"):
                 _, home_out, _ = self._exec(client, "echo $HOME")
                 rdir = posixpath.join(home_out.strip() or "/tmp", rdir[2:])
+            if not rdir.startswith("/"):
+                _, home_out, _ = self._exec(client, "echo $HOME")
+                rdir = posixpath.join(home_out.strip(), rdir)
+            rdir = posixpath.join(rdir, run_id)
             self._exec(client, f"mkdir -p {shlex.quote(rdir)}")
 
             job_spec = {
@@ -621,6 +433,7 @@ class SSHRunner:
                 "env": env.model_dump() if env is not None else {},
                 "compute_budget": budget_dict,
                 "execution_mode": "remote_ssh",
+                "headless": headless,
             }
 
             sftp = client.open_sftp()
@@ -630,6 +443,8 @@ class SSHRunner:
                 spec_remote = posixpath.join(rdir, "job_spec.json")
                 with sftp.open(worker_remote, "w") as f:
                     f.write(_REMOTE_WORKER_SCRIPT)
+                with sftp.open(posixpath.join(rdir, "runtime.b64"), "w") as f:
+                    f.write(_runtime_archive(env))
                 with sftp.open(cfg_remote, "w") as f:
                     f.write(json.dumps(effective_rl.model_dump(), indent=2))
                 with sftp.open(spec_remote, "w") as f:
@@ -646,12 +461,16 @@ class SSHRunner:
                     env_prefix_parts.append(f"{ek}={shlex.quote(ev)}")
             env_prefix = (" ".join(env_prefix_parts) + " ") if env_prefix_parts else ""
             launch_cmd = (
-                f"cd {shlex.quote(rdir)} && "
-                f"{env_prefix}nohup {py_bin} remote_train_worker.py > train.log 2>&1 < /dev/null & "
-                f"echo $! > train.pid && cat train.pid"
+                f"cd {shlex.quote(rdir)} || exit 1\n"
+                f"{env_prefix}nohup {py_bin} remote_train_worker.py > train.log 2>&1 < /dev/null &\n"
+                "pid=$!\n"
+                "printf '%s\\n' \"$pid\" > train.pid\n"
+                "cat train.pid"
             )
-            _, pid_out, err_out = self._exec(client, launch_cmd)
+            exit_code, pid_out, err_out = self._exec(client, launch_cmd)
             pid = int(pid_out.strip().splitlines()[-1]) if pid_out.strip() and pid_out.strip().splitlines()[-1].isdigit() else None
+            if exit_code or pid is None:
+                raise RuntimeError("Remote worker could not be launched.")
 
             with self._lock:
                 self._active_cfg = cfg
@@ -662,6 +481,7 @@ class SSHRunner:
                 self._run_id = run_id
                 self._status_state = "running" if pid else "started"
                 self._last_error = err_out
+                self._last_frame = None
                 self._remote_compute_budget = budget_dict or None
                 self._imported_keys.clear()
 
@@ -690,6 +510,10 @@ class SSHRunner:
         finally:
             if client:
                 client.close()
+
+    def latest_frame(self) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            return self._last_frame
 
     def get_status(self) -> Dict[str, Any]:
         with self._lock:
@@ -789,7 +613,8 @@ class SSHRunner:
             # Immediate SIGTERM then SIGKILL fallback on process / process group
             self._exec(
                 client,
-                f"kill -TERM {int(pid)} 2>/dev/null || true; sleep 0.1; kill -KILL {int(pid)} 2>/dev/null || true",
+                f"/bin/kill -TERM -- -{int(pid)} 2>/dev/null || kill -TERM {int(pid)} 2>/dev/null || true; "
+                f"sleep 0.1; /bin/kill -KILL -- -{int(pid)} 2>/dev/null || true",
                 timeout=8.0,
             )
             with self._lock:

@@ -264,7 +264,7 @@ def config_from_battery_spec(spec: BatterySpec, robot: Optional[RobotSpec] = Non
     return BatteryConfig(
         chemistry=chem,
         cells_s=max(1, int(spec.cells_s)),
-        cells_p=1,
+        cells_p=int(np.clip(spec.cells_p or 1, 1, 16)),
         capacity_mah=max(50.0, float(spec.capacity_mah)),
         c_rating=max(1.0, float(spec.c_rating)),
         burst_c_rating=max(2.0, float(spec.c_rating) * 1.5),
@@ -276,6 +276,15 @@ def config_from_battery_spec(spec: BatterySpec, robot: Optional[RobotSpec] = Non
         max_voltage_v=float(spec.max_voltage_v),
         cutoff_voltage_v=float(spec.cutoff_voltage_v),
         include_mass_in_dynamics=False,
+        soh=np.clip((spec.soh_pct if spec.soh_pct is not None else 100) / 100, 0.5, 1.0),
+        initial_soc=np.clip(spec.initial_soc if spec.initial_soc is not None else 1.0, 0.0, 1.0),
+        peukert_exponent=np.clip(spec.peukert_exponent, 1.0, 1.35) if spec.peukert_exponent is not None else None,
+        low_warning_soc=np.clip((spec.low_soc_warning_pct or 25) / 100, 0.05, 0.60),
+        critical_rtl_soc=np.clip((spec.rtl_soc_pct or 15) / 100, 0.02, 0.45),
+        forced_land_soc=np.clip((spec.critical_soc_pct or 8) / 100, 0.01, 0.30),
+        battery_mass_kg=np.clip(spec.battery_mass_kg, 0.006, 100) if spec.battery_mass_kg is not None else None,
+        max_temp_c=np.clip(spec.thermal_max_c or 60, 35, 90),
+        cold_derate_temp_c=np.clip(spec.thermal_min_c if spec.thermal_min_c is not None else 10, -20, 25),
     )
 
 

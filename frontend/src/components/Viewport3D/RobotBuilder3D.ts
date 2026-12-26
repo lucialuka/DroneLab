@@ -14,6 +14,7 @@ import {
 } from './Shaders'
 
 interface PropSpinner {
+  actuatorIndex: number
   group: THREE.Group
   blurDisc: THREE.Mesh
   spinDir: number
@@ -376,6 +377,7 @@ function addRotorAssembly(
   }
 
   propSpinners.push({
+    actuatorIndex: idx,
     group: spinner,
     blurDisc,
     spinDir: act.spin_direction || 1,
@@ -409,6 +411,7 @@ function addRotorAssembly(
 
 function buildProceduralRobot(
   robot: RobotSpec,
+  propulsionRoot: THREE.Group,
   propSpinners: PropSpinner[],
   thrustArrows: ThrustArrowRef[],
   wheelRefs: WheelRef[],
@@ -622,7 +625,7 @@ function buildProceduralRobot(
         col.length >= 2 && isUpper ? Math.max(pairSpanY + propR * 0.32, propR * 0.55) : undefined
       const ductOffsetY = col.length >= 2 && isUpper ? -pairSpanY * 0.5 : undefined
 
-      addRotorAssembly(g, act, idx, s, propSpinners, thrustArrows, failedMarkers, true, {
+      addRotorAssembly(propulsionRoot, act, idx, s, propSpinners, thrustArrows, failedMarkers, true, {
         isCoaxialPair: isCoax,
         isCoaxialLower: col.length >= 2 && isLower,
         withPropGuard: shouldDrawGuard,
@@ -688,7 +691,7 @@ function buildProceduralRobot(
 
     robot.actuators.forEach((act, idx) => {
       if (act.type === 'rotor' || act.type === 'thruster') {
-        addRotorAssembly(g, act, idx, s, propSpinners, thrustArrows, failedMarkers, false)
+        addRotorAssembly(propulsionRoot, act, idx, s, propSpinners, thrustArrows, failedMarkers, false)
       }
     })
   }
@@ -726,7 +729,7 @@ function buildProceduralRobot(
 
     robot.actuators.forEach((act, idx) => {
       if (act.type === 'rotor' || act.type === 'thruster') {
-        addRotorAssembly(g, act, idx, s, propSpinners, thrustArrows, failedMarkers, true)
+        addRotorAssembly(propulsionRoot, act, idx, s, propSpinners, thrustArrows, failedMarkers, true)
       }
     })
   }
@@ -918,7 +921,7 @@ function buildProceduralRobot(
       shroud.position.copy(tp)
       shroud.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), enuToThree(act.axis).normalize())
       g.add(shroud)
-      addRotorAssembly(g, act, idx, s, propSpinners, thrustArrows, failedMarkers, false)
+      addRotorAssembly(propulsionRoot, act, idx, s, propSpinners, thrustArrows, failedMarkers, false)
     })
   }
 
@@ -1043,18 +1046,19 @@ function loadCustomAsset(
   const normalize = (raw: THREE.Object3D) => {
     const box = new THREE.Box3().setFromObject(raw)
     if (box.isEmpty()) {
+      disposeObject3D(raw)
       onFailed()
       return
     }
-    const size = new THREE.Vector3()
-    const center = new THREE.Vector3()
-    box.getSize(size)
-    box.getCenter(center)
-    const maxDim = Math.max(size.x, size.y, size.z, 1e-4)
-    const targetMax = Math.max(0.25, ...robot.dimensions_m.map(Math.abs))
-    const scale = targetMax / maxDim
-    raw.position.sub(center).multiplyScalar(scale)
-    raw.scale.setScalar(scale)
+    if (!robot.model_asset_source) {
+      const size = box.getSize(new THREE.Vector3())
+      const center = box.getCenter(new THREE.Vector3())
+      const maxDim = Math.max(size.x, size.y, size.z, 1e-4)
+      const targetMax = Math.max(0.25, ...robot.dimensions_m.map(Math.abs))
+      const scale = targetMax / maxDim
+      raw.position.sub(center).multiplyScalar(scale)
+      raw.scale.setScalar(scale)
+    }
     raw.traverse((c) => {
       if ((c as THREE.Mesh).isMesh) {
         c.castShadow = true
@@ -1111,8 +1115,9 @@ export function buildRobotRig(robot: RobotSpec, initialGizmos: DebugGizmos): Rob
   const navLeds: { mesh: THREE.Mesh; baseColor: number; blink?: boolean }[] = []
 
   // Procedural model immediately renders with zero loading flash
-  const procedural = buildProceduralRobot(robot, propSpinners, thrustArrows, wheelRefs, failedMarkers, navLeds)
-  modelRoot.add(procedural)
+  const propulsion = new THREE.Group()
+  const procedural = buildProceduralRobot(robot, propulsion, propSpinners, thrustArrows, wheelRefs, failedMarkers, navLeds)
+  modelRoot.add(procedural, propulsion)
 
   let loadedAsset: THREE.Object3D | null = null
   let disposed = false
@@ -1132,6 +1137,7 @@ export function buildRobotRig(robot: RobotSpec, initialGizmos: DebugGizmos): Rob
           return
         }
         procedural.visible = false
+        propulsion.visible = robot.model_asset_source?.has_baked_rotors === false
         loadedAsset = obj
         modelRoot.add(obj)
         applyShaderMode(currentShaderMode)
@@ -1207,7 +1213,8 @@ export function buildRobotRig(robot: RobotSpec, initialGizmos: DebugGizmos): Rob
     const failed = opts.failedMotors ?? []
 
     // Spin rotors & modulate thrust vectors
-    propSpinners.forEach((p, idx) => {
+    propSpinners.forEach((p, propIndex) => {
+      const idx = p.actuatorIndex
       const isFailed = failed.includes(idx)
       if (failedMarkers[idx]) {
         failedMarkers[idx].visible = isFailed
@@ -1220,27 +1227,27 @@ export function buildRobotRig(robot: RobotSpec, initialGizmos: DebugGizmos): Rob
       const norm = isFailed
         ? 0
         : outs && outs[idx] !== undefined
-          ? THREE.MathUtils.clamp(outs[idx], 0, 1)
+          ? THREE.MathUtils.clamp(Math.abs(outs[idx]), 0, 1)
           : preview
             ? 0.46 + 0.06 * Math.sin(elapsed * 2.4 + idx)
-            : 0.14
+            : 0
       const rpm = isFailed
         ? 0
         : rpms && rpms[idx] !== undefined
           ? rpms[idx]
           : norm * p.maxRpm
-      const visualRadPerSec = THREE.MathUtils.clamp((rpm / 60) * 0.28, 0, 48)
+      const visualRadPerSec = THREE.MathUtils.clamp((rpm / 60) * 0.28, -48, 48)
       p.group.rotation.y += p.spinDir * visualRadPerSec * dt
 
       const blurMat = p.blurDisc.material as THREE.MeshBasicMaterial
-      blurMat.opacity = isFailed ? 0 : THREE.MathUtils.clamp(norm * 0.28, 0.02, 0.28)
+      blurMat.opacity = norm * 0.28
       if (p.downwashMat && p.downwash) {
         p.downwash.visible = !isFailed && norm > 0.08
         p.downwashMat.uniforms.uTime.value = elapsed
         p.downwashMat.uniforms.uPower.value = norm
       }
 
-      const ta = thrustArrows[idx]
+      const ta = thrustArrows[propIndex]
       if (ta) {
         ta.arrow.visible = activeGizmos.thrust && !isFailed && norm > 0.02
         const len = Math.max(0.06, ta.maxForce * norm)

@@ -1,4 +1,4 @@
-"""Catalog of 63 realistic real-world robots across 23 multi-size families.
+"""Warehouse presets and upstream simulator airframes for DroneLab.
 
 Spans air (micro whoops, FPV, cinewhoops, research, consumer, enterprise,
 agricultural coaxial, heavy cinema, VTOL, fixed-wing), ground (ROS 2, field UGVs,
@@ -12,12 +12,15 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional
 
+from backend.catalog.mesh_airframes import OMNICOPTER_LAYOUT, ROTOR_AIRFRAMES, ROTOR_LAYOUTS, WING_AIRFRAMES
+from backend.catalog.mesh_sources import MESH_ASSET_SPECS
 from backend.physics.control_mixer import compute_derived_metrics
 from backend.schemas.models import (
     ActuatorSpec,
     BatterySpec,
     EdgeHardwareTarget,
     RobotCategory,
+    RobotMeshSource,
     RobotSpec,
     SensorSuiteSpec,
 )
@@ -969,7 +972,7 @@ def _make_auv(
     return robot.model_copy(update={"derived_metrics": compute_derived_metrics(robot)})
 
 
-def _build_catalog() -> List[RobotSpec]:
+def _build_warehouse_catalog() -> List[RobotSpec]:
     items: List[RobotSpec] = [
         # ------------------------------------------------------------------
         # 1. openfpv_quad — OpenFPV Freestyle / LR / Cinelifter (4 variants)
@@ -1829,7 +1832,127 @@ def _build_catalog() -> List[RobotSpec]:
             flight_stack="ArduSub",
         ),
     ]
-    return items
+    return [robot.model_copy(update={"in_warehouse": True}) for robot in items]
+
+
+def _build_mesh_rotorcraft(mesh: Dict[str, Any]) -> RobotSpec:
+    mesh_id = mesh["id"]
+    airframe = ROTOR_AIRFRAMES[mesh_id]
+    prop_d = airframe.prop_inches * 0.0254
+    micro = airframe.mass_kg < 0.1
+    battery_chemistry = "Li-Ion" if mesh_id in {"dji_mavic_2_pro", "skydio_x2"} else "LiPo"
+    robot = _make_quad(
+        mesh_id, mesh["name"], airframe.manufacturer, airframe.category,
+        f"{mesh['name']} with an upstream airframe mesh and editable simulation parameters.",
+        mesh["source_url"], airframe.mass_kg, 0.0, airframe.wheelbase_m, airframe.height_m,
+        airframe.inertia[0], airframe.inertia[2], airframe.rotors, airframe.motor_kv,
+        airframe.max_rpm, prop_d, prop_d * 0.48, 2.3, airframe.cells,
+        airframe.capacity_mah, 4.0 if micro else 30.0, "quad_x_carbon",
+        family_id=mesh_id, family_name=mesh["name"], size_label=f"{airframe.rotors} rotors", size_rank=1,
+        edge_name="Flight controller", edge_tops=0.1 if micro else 1.0,
+        phase_offset=airframe.phase_deg, batt_chem=battery_chemistry,
+        tau_m=0.012 if micro else 0.032, flight_stack=airframe.manufacturer,
+        acro=mesh_id == "cvar_racing_quad",
+    )
+    rotor_positions = ROTOR_LAYOUTS.get(mesh_id)
+    for i, actuator in enumerate(robot.actuators):
+        if rotor_positions:
+            actuator.position = list(rotor_positions[i])
+        if airframe.thrust_coefficient is not None:
+            actuator.thrust_coeff_kt = airframe.thrust_coefficient
+            actuator.torque_coeff_kq = airframe.thrust_coefficient * prop_d * 0.075
+
+    if mesh_id == "px4_omnicopter":
+        robot.control_mode = "direct_motor"
+        for actuator, (position, (roll, pitch, yaw), _) in zip(robot.actuators, OMNICOPTER_LAYOUT):
+            actuator.position = list(position)
+            actuator.axis = [
+                math.cos(yaw) * math.sin(pitch) * math.cos(roll) + math.sin(yaw) * math.sin(roll),
+                math.sin(yaw) * math.sin(pitch) * math.cos(roll) - math.cos(yaw) * math.sin(roll),
+                math.cos(pitch) * math.cos(roll),
+            ]
+            actuator.spin_direction = 1
+            actuator.min_cmd = -1.0
+            actuator.torque_coeff_kq = actuator.thrust_coeff_kt * 0.06
+
+    robot.inertia_matrix = _diag_inertia(*airframe.inertia)
+    return robot
+
+
+def _build_mesh_wing(mesh: Dict[str, Any]) -> RobotSpec:
+    mesh_id = mesh["id"]
+    airframe = WING_AIRFRAMES[mesh_id]
+    prop_d = airframe.prop_inches * 0.0254
+    vtol = airframe.layout != "fixed_wing"
+    robot = _make_fixed_wing(
+        mesh_id, mesh["name"], airframe.manufacturer,
+        f"{mesh['name']} with an upstream airframe mesh and editable simulation parameters.",
+        mesh["source_url"], airframe.mass_kg, 0.0, airframe.span_m, airframe.length_m,
+        airframe.motor_kv, airframe.max_rpm, prop_d, airframe.cells, airframe.capacity_mah,
+        "vtol_tiltrotor" if vtol else "fixed_wing",
+        family_id=mesh_id, family_name=mesh["name"], size_label=f"{airframe.span_m:g} m span", size_rank=1,
+        vtol=vtol, vtol_type=airframe.layout, flight_stack=airframe.manufacturer,
+    )
+    surfaces = [act for act in robot.actuators if act.type == "control_surface"]
+    if vtol:
+        positions = ROTOR_LAYOUTS[mesh_id]
+        rotors = _make_multirotor_actuators(
+            len(positions), airframe.span_m * 0.3, airframe.motor_kv, airframe.max_rpm,
+            prop_d, prop_d * 0.48,
+            _make_hover_kt(airframe.mass_kg, len(positions), airframe.max_rpm, target_twr=2.15),
+            2.2e-7, 38.0,
+        )
+        for actuator, position in zip(rotors, positions):
+            actuator.position = list(position)
+            actuator.torque_coeff_kq = actuator.thrust_coeff_kt * prop_d * 0.08
+        robot.actuators = rotors + surfaces
+    elif mesh_id == "px4_believer_twin":
+        motor = robot.actuators[0]
+        robot.actuators = [
+            motor.model_copy(update={
+                "id": f"tractor_{side}", "name": f"{side.title()} tractor prop",
+                "position": [0.05, offset, 0.05], "spin_direction": spin,
+                "thrust_coeff_kt": motor.thrust_coeff_kt / 2,
+                "torque_coeff_kq": motor.torque_coeff_kq / 2,
+            })
+            for side, offset, spin in [("left", 0.25, 1), ("right", -0.25, -1)]
+        ] + surfaces
+    elif mesh_id == "px4_rc_cessna":
+        tractor = robot.actuators[0]
+        tractor.id = "tractor"
+        tractor.name = "Nose propeller"
+        tractor.position = [airframe.length_m * 0.5, 0, 0]
+
+    robot.inertia_matrix = _diag_inertia(*airframe.inertia)
+    robot.edge_target = EdgeHardwareTarget(device_name="Flight controller", tops=1.0, vram_mb=512, target_hz=50)
+    return robot
+
+
+_MESH_CATALOG_IDS = {
+    "3dr_iris": "3dr_iris_plus",
+    "ardu_mini_talon": "mini_talon_fw",
+    "asctec_pelican": "rotors_pelican",
+    "px4_bluerov2_heavy": "bluerov2_heavy",
+}
+
+
+def _build_catalog() -> List[RobotSpec]:
+    catalog = {robot.id: robot for robot in _build_warehouse_catalog()}
+    for mesh in MESH_ASSET_SPECS:
+        mesh_id = mesh["id"]
+        robot_id = _MESH_CATALOG_IDS.get(mesh_id, mesh_id)
+        robot = catalog.get(robot_id)
+        if robot is None:
+            robot = _build_mesh_rotorcraft(mesh) if mesh_id in ROTOR_AIRFRAMES else _build_mesh_wing(mesh)
+            robot.derived_metrics = compute_derived_metrics(robot)
+        robot.model_asset_url = f"/models/drones/{mesh_id}.glb"
+        robot.model_format = "glb"
+        robot.model_asset_source = RobotMeshSource(
+            id=mesh_id, url=mesh["source_url"], license=mesh["license"],
+            has_baked_rotors=mesh.get("has_baked_rotors", False),
+        )
+        catalog[robot_id] = robot
+    return list(catalog.values())
 
 
 _CATALOG: List[RobotSpec] = _build_catalog()
@@ -1849,29 +1972,32 @@ def _flatten_profile_tokens(profile: Dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def list_robots() -> List[RobotSpec]:
-    return [r.model_copy(deep=True) for r in _CATALOG]
+def list_robots(*, warehouse_only: bool = False) -> List[RobotSpec]:
+    return [r.model_copy(deep=True) for r in _CATALOG if not warehouse_only or r.in_warehouse]
 
 
-def search_robots(query: str = "") -> List[RobotSpec]:
+def search_robots(query: str = "", *, warehouse_only: bool = False) -> List[RobotSpec]:
     q = (query or "").strip().lower()
     if not q:
-        return list_robots()
+        return list_robots(warehouse_only=warehouse_only)
     results = []
     for r in _CATALOG:
+        if warehouse_only and not r.in_warehouse:
+            continue
         struct_text = _flatten_profile_tokens(r.structure_profile)
         haystack = (
             f"{r.id} {r.name} {r.manufacturer} {r.category} {r.description} {r.control_mode} "
-            f"{r.family_id or ''} {r.family_name or ''} {r.size_label or ''} {struct_text}"
+            f"{r.family_id or ''} {r.family_name or ''} {r.size_label or ''} {struct_text} "
+            f"{r.model_asset_source.id if r.model_asset_source else ''}"
         ).lower()
         if all(tok in haystack for tok in q.split()):
             results.append(r.model_copy(deep=True))
     return results
 
 
-def list_robot_families(query: str = "") -> List[Dict[str, Any]]:
+def list_robot_families(query: str = "", *, warehouse_only: bool = False) -> List[Dict[str, Any]]:
     """Group catalog robots by family_id with variants sorted by size_rank."""
-    matched = search_robots(query)
+    matched = search_robots(query, warehouse_only=warehouse_only)
     grouped: Dict[str, List[RobotSpec]] = {}
     order: List[str] = []
     for r in matched:
@@ -1899,7 +2025,7 @@ def list_robot_families(query: str = "") -> List[Dict[str, Any]]:
 
 
 def get_robot_by_id(robot_id: str) -> Optional[RobotSpec]:
-    r = _CATALOG_MAP.get(robot_id)
+    r = _CATALOG_MAP.get(_MESH_CATALOG_IDS.get(robot_id, robot_id))
     return r.model_copy(deep=True) if r else None
 
 

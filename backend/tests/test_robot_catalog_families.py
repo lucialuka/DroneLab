@@ -1,7 +1,9 @@
-"""Verification tests for the expanded 63-robot, 23-family DroneLab catalog."""
+"""Verification of Warehouse designs and upstream mesh airframes."""
 
 from __future__ import annotations
 
+import json
+import struct
 import sys
 from pathlib import Path
 
@@ -126,8 +128,8 @@ def _make_test_env(water_enabled: bool = False) -> EnvironmentSpec:
 
 def test_catalog_size_uniqueness_and_legacy_ids():
     robots = list_robots()
-    assert len(robots) >= 55
-    assert len(robots) == 63
+    assert len(robots) == 92
+    assert len(list_robots(warehouse_only=True)) == 63
 
     ids = [r.id for r in robots]
     assert len(ids) == len(set(ids)), "Duplicate robot IDs detected"
@@ -135,7 +137,7 @@ def test_catalog_size_uniqueness_and_legacy_ids():
 
 
 def test_families_grouping_sorting_and_filtering():
-    families = list_robot_families()
+    families = list_robot_families(warehouse_only=True)
     family_ids = {f["family_id"] for f in families}
     assert EXPECTED_FAMILIES == family_ids
 
@@ -177,7 +179,7 @@ def test_search_matches_family_size_and_structure_profile():
 
 
 def test_profiles_and_propulsion_physics():
-    robots = list_robots()
+    robots = list_robots(warehouse_only=True)
     for r in robots:
         assert r.family_id in EXPECTED_FAMILIES
         assert r.family_name
@@ -260,3 +262,43 @@ def test_every_robot_simulates_30_steps_cleanly(robot):
         assert np.all(np.isfinite(eng.omega)), f"{robot.id} produced non-finite omega at step {step_idx}"
         assert np.isfinite(snap["battery_voltage_v"]), f"{robot.id} non-finite voltage at step {step_idx}"
         assert np.isfinite(snap["power_w"]), f"{robot.id} non-finite power at step {step_idx}"
+
+
+def test_meshes_match_catalog_and_glb_manifest():
+    directory = ROOT / "frontend/public/models/drones"
+    manifest = json.loads((directory / "manifest.json").read_text())
+    assets = {row["id"]: row for row in manifest["models"]}
+    linked = {robot.model_asset_source.id: robot for robot in list_robots() if robot.model_asset_source}
+    assert len(assets) == len(linked) == manifest["model_count"] == 36
+    assert set(assets) == set(linked)
+    assert len([robot for robot in linked.values() if robot.in_warehouse]) == 7
+
+    for model_id, row in assets.items():
+        robot = linked[model_id]
+        assert get_robot_by_id(model_id).id == robot.id
+        assert robot.model_asset_url == row["url"]
+        assert robot.model_format == "glb"
+        assert robot.model_asset_source.license == row["license"]
+        assert np.linalg.eigvalsh(robot.inertia_matrix).min() > 0
+        contents = (directory / row["filename"]).read_bytes()
+        assert struct.unpack_from("<4sII", contents) == (b"glTF", 2, len(contents))
+        chunk_size, chunk_type = struct.unpack_from("<I4s", contents, 12)
+        assert chunk_type == b"JSON"
+        model = json.loads(contents[20:20 + chunk_size])
+        assert model["meshes"] and model["scenes"]
+        assert len(contents) == row["size_bytes"]
+
+
+def test_warehouse_design_specs_match_catalog():
+    inventory_path = ROOT / "warehouse/catalog_inventory.json"
+    if not inventory_path.is_file():
+        pytest.skip("Local Warehouse exports are optional in a clean checkout")
+    from backend.schemas.models import RobotSpec
+
+    inventory = json.loads(inventory_path.read_text())["robots"]
+    warehouse = {robot.id: robot for robot in list_robots(warehouse_only=True)}
+    assert set(warehouse) == {record["id"] for record in inventory}
+    exclusions = {"in_warehouse", "model_asset_source", "model_asset_url", "model_format"}
+    for record in inventory:
+        original = RobotSpec.model_validate_json((ROOT / record["warehouse_robotspec_json"]).read_text())
+        assert original.model_dump(exclude=exclusions) == warehouse[record["id"]].model_dump(exclude=exclusions)

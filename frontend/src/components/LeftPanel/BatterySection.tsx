@@ -81,8 +81,10 @@ const CHEMISTRY_SPECS: ChemistrySpec[] = [
 ]
 
 function getChemSpec(chemistry: string): ChemistrySpec {
+  const key = chemistry.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const normalized = key === 'liion' ? 'liionnmc' : key
   return (
-    CHEMISTRY_SPECS.find((c) => c.value.toLowerCase() === chemistry.toLowerCase()) ??
+    CHEMISTRY_SPECS.find((c) => c.value.toLowerCase().replace(/[^a-z0-9]/g, '') === normalized) ??
     CHEMISTRY_SPECS[0]
   )
 }
@@ -109,8 +111,8 @@ export function BatterySection({
   const cellsP = Math.max(1, Math.round(battery.cells_p ?? 1))
   const sohPct = battery.soh_pct ?? 100
   const lowWarnPct = battery.low_soc_warning_pct ?? 25
-  const rtlReservePct = battery.rtl_soc_pct ?? 18
-  const criticalPct = battery.critical_soc_pct ?? 10
+  const rtlReservePct = battery.rtl_soc_pct ?? 15
+  const criticalPct = battery.critical_soc_pct ?? 8
 
   const effectiveMah = (battery.capacity_mah * sohPct) / 100
   const energyWh = (effectiveMah / 1000) * battery.nominal_voltage_v
@@ -146,7 +148,7 @@ export function BatterySection({
 
   const socPct =
     telemetry?.soc_pct ?? (typeof liveSoc === 'number' ? Math.round(liveSoc * 100) : null)
-  const voltageV = telemetry?.voltage_v ?? liveVoltageV ?? null
+  const voltageV = telemetry?.terminal_voltage_v ?? liveVoltageV ?? null
   const powerW = telemetry?.power_w ?? livePowerW ?? null
   const failsafe = telemetry?.failsafe_state ?? (socPct !== null && socPct <= rtlReservePct ? 'critical_rtl' : socPct !== null && socPct <= lowWarnPct ? 'low_warning' : 'nominal')
 

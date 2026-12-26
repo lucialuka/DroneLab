@@ -11,7 +11,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Literal, Optional, Set
 
 import numpy as np
 import torch
@@ -53,6 +53,8 @@ from backend.gis.realworld.builder import load_realworld_scene, scene_to_environ
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.control_mixer import compute_derived_metrics
 from backend.physics.engine import PhysicsEngine
+from backend.physics.thermo_router import thermo_router
+from backend.rl.reward_router import reward_router
 from backend.schemas.models import (
     BuildingSpec,
     CourseBuildRequest,
@@ -88,6 +90,7 @@ class WSConnectionHub:
 
     def __init__(self) -> None:
         self.clients: Set[WebSocket] = set()
+        self.latest_frame: Optional[Dict[str, Any]] = None
         self.manual_state: Dict[str, Any] = {
             "active": False,
             "sticky": False,
@@ -108,6 +111,8 @@ class WSConnectionHub:
             self.clients.discard(ws)
 
     async def broadcast_json(self, payload: Dict[str, Any]) -> None:
+        if payload.get("type") == "sim_frame":
+            self.latest_frame = payload
         if not self.clients:
             return
         text = json.dumps(payload)
@@ -162,17 +167,28 @@ async def lifespan(app: FastAPI):
     app.state.active_env = env
     app.state.physics_engine = engine
     app.state.hub = hub
+    hub.latest_frame = None
+    hub.manual_state.update(active=False, sticky=False)
     app.state.rl_manager = _try_load_rl_manager(engine)
+    if app.state.rl_manager is not None:
+        app.state.rl_manager.mode = "stopped"
+        app.state.rl_manager._stop_event.clear()
 
     # Register WS broadcaster callback if RL manager supports it
-    ws_cb = lambda frame: asyncio.create_task(hub.broadcast_json(frame))  # noqa: E731
+    loop = asyncio.get_running_loop()
+
+    def ws_cb(frame: Dict[str, Any]) -> None:
+        def broadcast() -> None:
+            asyncio.create_task(hub.broadcast_json(frame))
+
+        loop.call_soon_threadsafe(broadcast)
     if app.state.rl_manager is not None and hasattr(app.state.rl_manager, "register_ws_callback"):
         try:
             app.state.rl_manager.register_ws_callback(ws_cb)
         except Exception as exc:
             logger.warning("Could not register ws callback on RL manager: %s", exc)
 
-    # Fallback preview broadcaster when RL manager is absent or stopped
+    # Preview fallback for a new session or an engine without an RL manager.
     stop_event = asyncio.Event()
 
     async def fallback_loop() -> None:
@@ -186,17 +202,14 @@ async def lifespan(app: FastAPI):
                 await asyncio.sleep(FIXED_CONTROL_DT)
                 continue
             mgr = app.state.rl_manager
-            # Skip stepping here when RL manager is actively running training/preview loop
-            if mgr is not None and hasattr(mgr, "get_status"):
-                try:
-                    st = mgr.get_status()
-                    if isinstance(st, dict) and st.get("mode") in ("training", "preview"):
-                        last_t = time.perf_counter()
-                        accumulator = 0.0
-                        await asyncio.sleep(FIXED_CONTROL_DT)
-                        continue
-                except Exception:
-                    pass
+            if mgr is not None and (
+                mgr.is_remote_ssh_active() or mgr._stop_event.is_set()
+                or mgr.mode in {"training", "preview", "paused"}
+            ):
+                last_t = time.perf_counter()
+                accumulator = 0.0
+                await asyncio.sleep(FIXED_CONTROL_DT)
+                continue
 
             now = time.perf_counter()
             frame_dt = min(0.1, max(0.0, now - last_t))
@@ -248,6 +261,8 @@ async def lifespan(app: FastAPI):
     yield
     stop_event.set()
     bg_task.cancel()
+    if app.state.rl_manager is not None:
+        app.state.rl_manager.unregister_ws_callback(ws_cb)
     if app.state.rl_manager is not None and hasattr(app.state.rl_manager, "unregister_ws_callback"):
         try:
             app.state.rl_manager.unregister_ws_callback(ws_cb)
@@ -360,12 +375,15 @@ def _fallback_group_robot_families(items: List[RobotSpec]) -> List[Dict[str, Any
 
 
 @app.get("/api/robots/catalog")
-async def get_robot_catalog(q: str = Query(default="")) -> Dict[str, Any]:
-    items = search_robots(q)
+async def get_robot_catalog(
+    q: str = Query(default=""), collection: Literal["all", "warehouse"] = "all",
+) -> Dict[str, Any]:
+    warehouse_only = collection == "warehouse"
+    items = search_robots(q, warehouse_only=warehouse_only)
     try:
         from backend.catalog.robot_catalog import list_robot_families  # type: ignore[attr-defined]
 
-        families = list_robot_families(q)
+        families = list_robot_families(q, warehouse_only=warehouse_only)
     except (ImportError, AttributeError):
         families = _fallback_group_robot_families(items)
     return {
@@ -395,6 +413,47 @@ async def set_active_robot(payload: Dict[str, Any]) -> Dict[str, Any]:
     app.state.physics_engine.set_robot(robot)
     sync_rl_robot(app.state.rl_manager, robot, app.state.physics_engine)
     return robot.model_dump()
+
+
+class SimStepRequest(BaseModel):
+    steps: int = Field(default=1, ge=1, le=200)
+    manual_override: Optional[Dict[str, float]] = None
+
+
+@app.get("/api/sim/telemetry")
+async def get_simulation_telemetry() -> Dict[str, Any]:
+    engine = app.state.physics_engine
+    manager = app.state.rl_manager
+    if manager and manager.is_remote_ssh_active():
+        from backend.rl.ssh_runner import get_ssh_runner
+
+        frame = get_ssh_runner().latest_frame()
+        if frame is not None:
+            return frame
+        return {"mode": "stopped", "execution_mode": "remote_ssh", "local_compute_pct": 0.0}
+    frame = hub.latest_frame
+    if frame and frame.get("execution_mode") != "remote_ssh" and frame.get("mode") in {"training", "preview"}:
+        if (manager is None or manager.mode == frame["mode"]) and abs(frame["state"]["t"] - engine.t) <= 0.001:
+            return frame
+    return engine.get_frame(mode=manager.mode if manager else "preview")
+
+
+@app.post("/api/sim/step")
+async def step_simulation(payload: SimStepRequest) -> Dict[str, Any]:
+    engine = app.state.physics_engine
+    manager = app.state.rl_manager
+    if manager and manager.is_remote_ssh_active():
+        raise HTTPException(status_code=409, detail="Simulation steps run on the connected SSH host.")
+    if manager and manager.mode in {"training", "preview"}:
+        raise HTTPException(status_code=409, detail="Pause the simulation before stepping it manually.")
+    if manager:
+        manager.mode = "paused"
+    action = np.zeros(engine.action_dim, dtype=np.float32)
+    for _ in range(payload.steps):
+        engine.step(action, dt=FIXED_CONTROL_DT, manual_override=payload.manual_override, fixed_step=True)
+    frame = engine.get_frame(mode="paused", control_source="human_override" if payload.manual_override else "idle")
+    await hub.broadcast_json(frame)
+    return {"steps_executed": payload.steps, "frame": frame}
 
 
 @app.post("/api/robots/upload-cad")
@@ -854,8 +913,7 @@ async def ws_sim(websocket: WebSocket) -> None:
     await hub.connect(websocket)
     # Send an immediate snapshot so the 3D scene populates without waiting
     try:
-        eng: PhysicsEngine = app.state.physics_engine
-        await websocket.send_text(json.dumps(eng.get_frame(mode="preview", control_source="idle")))
+        await websocket.send_text(json.dumps(await get_simulation_telemetry()))
     except Exception:
         pass
 
@@ -897,6 +955,8 @@ async def ws_sim(websocket: WebSocket) -> None:
                         )
                     except TypeError:
                         mgr.set_manual_control(active, throttle, pitch, roll, yaw)
+                    if (active or sticky) and mgr.mode in {"stopped", "paused"}:
+                        mgr.start_preview()
             elif mtype == "trigger_incident":
                 inc_id = msg.get("incident_id")
                 inc_type = msg.get("incident_type")
@@ -938,6 +998,8 @@ from backend.ai.relay import relay_router
 
 app.include_router(lucia_router)
 app.include_router(relay_router)
+app.include_router(thermo_router)
+app.include_router(reward_router)
 
 try:
     from backend.gis.realworld.router import realworld_router
@@ -952,3 +1014,7 @@ except Exception as exc:
 _ui_dir = os.getenv("DRONELAB_UI_DIR", "").strip()
 if _ui_dir and (Path(_ui_dir) / "index.html").is_file():
     app.mount("/", StaticFiles(directory=_ui_dir, html=True), name="ui")
+else:
+    _catalog_mesh_dir = Path(__file__).resolve().parents[1] / "frontend/public/models/drones"
+    if _catalog_mesh_dir.is_dir():
+        app.mount("/models/drones", StaticFiles(directory=_catalog_mesh_dir), name="catalog-meshes")

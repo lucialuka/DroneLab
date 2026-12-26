@@ -572,6 +572,8 @@ def run_local_1b_experiment(
     dataset_pipeline: Optional[DatasetPipeline] = None,
     model_runner: Optional[LocalLLMRunnerProtocol] = None,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    robot: Optional[RobotSpec] = None,
+    reward_config: Optional[RewardConfig] = None,
 ) -> Dict[str, Any]:
     """Run closed-loop DroneLab experiment with a local <=2B causal LM and write JSON report."""
     from backend.catalog import get_default_robot
@@ -618,10 +620,10 @@ def run_local_1b_experiment(
     rss_peak_mb = max(rss_peak_mb, rss_after_load_mb)
     mps_alloc_mb, mps_driver_mb = get_mps_memory_mb()
 
-    robot = get_default_robot()
+    robot = robot.model_copy(deep=True) if robot is not None else get_default_robot()
     env = get_preset_by_id(preset_id) or get_default_environment()
     engine = PhysicsEngine(robot, env)
-    reward_cfg: RewardConfig = _default_reward_for_task("obstacle_avoidance")
+    reward_cfg = reward_config or _default_reward_for_task("obstacle_avoidance")
     bridge = (
         StructuredLLMControlBridge(control_mode=robot.control_mode, config=control_config)
         if use_control_bridge
@@ -656,6 +658,7 @@ def run_local_1b_experiment(
     agl_samples: List[float] = []
     min_clearance = float(sd.get("min_lidar_m", 25.0))
     total_reward = 0.0
+    reward_components: Dict[str, float] = {}
     collisions = 0
     waypoints_reached = 0
     sim_steps = 0
@@ -745,7 +748,7 @@ def run_local_1b_experiment(
         )
         next_agl = max(0.0, float(engine.pos[2]) - engine.terrain_height(float(engine.pos[0]), float(engine.pos[1])))
         agl_samples.append(next_agl)
-        rew, _ = compute_reward(
+        rew, components = compute_reward(
             reward_cfg,
             prev_dist_goal=prev_dist_goal,
             state_dict=next_sd,
@@ -756,6 +759,8 @@ def run_local_1b_experiment(
         prev_dist_goal = float(next_sd.get("dist_goal_m", 0.0))
         dist_goals.append(prev_dist_goal)
         total_reward += float(rew)
+        for component, value in components.items():
+            reward_components[component] = reward_components.get(component, 0.0) + value
         sim_steps += 1
 
         min_clearance = min(min_clearance, float(next_sd.get("min_lidar_m", 25.0)))
@@ -868,6 +873,7 @@ def run_local_1b_experiment(
         "sim_steps": int(sim_steps),
         "sim_time_s": round(sim_steps * FIXED_CONTROL_DT, 4),
         "total_reward": round(total_reward, 4),
+        "reward_components": {key: round(value, 4) for key, value in reward_components.items()},
         "mean_dist_goal_m": round(float(np.mean(dist_goals)) if dist_goals else prev_dist_goal, 3),
         "final_dist_goal_m": round(final_dist_val, 3),
         "goal_progress_m": round(init_dist_goal - final_dist_val, 3),

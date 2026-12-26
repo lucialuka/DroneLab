@@ -150,6 +150,7 @@ class _EnvSlot:
         reward_cfg: RewardConfig,
         dr_cfg: DomainRandomizationConfig,
         base_seed: int,
+        compute_workload: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.env_id = int(env_id)
         self.base_robot = base_robot.model_copy(deep=True)
@@ -158,6 +159,7 @@ class _EnvSlot:
         self.reward_cfg = reward_cfg
         self.dr_cfg = dr_cfg
         self.base_seed = int(base_seed)
+        self.compute_workload = compute_workload
         self.randomizer = DomainRandomizer(dr_cfg)
 
         self.episode_idx: int = 0
@@ -185,18 +187,12 @@ class _EnvSlot:
                 env_id=self.env_id,
                 episode_idx=self.episode_idx,
             )
+            r_inst.battery.initial_soc = float(dr_params.get("initial_soc", 1.0))
             self.engine.robot = r_inst
             self.engine.env = e_inst
             self.engine._rebuild_robot_cache()
             self.engine._rebuild_env_cache()
             obs = self.engine.reset(seed=use_seed)
-            init_soc = float(dr_params.get("initial_soc", 1.0))
-            self.engine.battery_soc = init_soc
-            batt = self.engine.robot.battery
-            self.engine.battery_voltage_v = float(
-                batt.cutoff_voltage_v + (batt.max_voltage_v - batt.cutoff_voltage_v) * init_soc
-            )
-            obs = self.engine.get_obs()
             self.dr_params = dr_params
         else:
             obs = self.engine.reset(seed=use_seed)
@@ -207,6 +203,10 @@ class _EnvSlot:
                 "episode_idx": self.episode_idx,
             }
 
+        if self.compute_workload is not None:
+            self.engine.set_compute_thermal_input(
+                self.engine.thermal.config.compute_input.model_copy(update=self.compute_workload),
+            )
         state_dict = self.engine.get_state_dict()
         self.prev_dist_goal = float(state_dict.get("dist_goal_m", 10.0))
         info: Dict[str, Any] = {
@@ -264,6 +264,7 @@ class _EnvSlot:
             "state": state_dict,
             "sensors": state_dict.get("sensors", {}),
             "reward_breakdown": breakdown,
+            "reward_components": breakdown,
             "domain_randomization": step_dr,
         }
         if frame_rgb is not None:
@@ -280,6 +281,7 @@ class _EnvSlot:
                 "state": state_dict,
                 "sensors": state_dict.get("sensors", {}),
                 "reward_breakdown": breakdown,
+                "reward_components": breakdown,
                 "terminated": terminated,
                 "truncated": truncated,
                 "domain_randomization": step_dr,
@@ -320,6 +322,7 @@ def _worker_main(conn: Any, init_payload: Dict[str, Any]) -> None:
                 reward_cfg=reward_cfg,
                 dr_cfg=dr_cfg,
                 base_seed=base_seed,
+                compute_workload=init_payload.get("compute_workload"),
             )
             for eid in env_ids
         ]
@@ -427,6 +430,7 @@ class VectorizedDroneEnv:
         base_seed: int = 42,
         backend: Literal["auto", "serial", "multiprocess"] = "auto",
         render_vision: bool = False,
+        compute_workload: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.base_robot = robot.model_copy(deep=True)
         self.base_env = env.model_copy(deep=True)
@@ -437,6 +441,7 @@ class VectorizedDroneEnv:
         self.domain_rand = domain_rand.model_copy(deep=True) if domain_rand is not None else DomainRandomizationConfig()
         self.base_seed = int(base_seed)
         self.render_vision = bool(render_vision)
+        self.compute_workload = compute_workload
 
         # Fixed physics constants contract
         self.dt = FIXED_CONTROL_DT
@@ -493,6 +498,7 @@ class VectorizedDroneEnv:
                     reward_cfg=self.reward_cfg,
                     dr_cfg=self.domain_rand,
                     base_seed=self.base_seed,
+                    compute_workload=compute_workload,
                 )
                 for i in range(self.num_envs)
             ]
@@ -520,6 +526,7 @@ class VectorizedDroneEnv:
                 "env_dict": env_dict,
                 "reward_cfg_dict": reward_cfg_dict,
                 "dr_cfg_dict": dr_cfg_dict,
+                "compute_workload": self.compute_workload,
                 "env_ids": env_ids,
                 "max_episode_steps": self.max_episode_steps,
                 "base_seed": self.base_seed,

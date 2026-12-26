@@ -25,6 +25,7 @@ import { formatNum } from '@/lib/utils'
 import { DEFAULT_DOMAIN_RANDOMIZATION, useDroneLabStore } from '@/store/useDroneLabStore'
 import type {
   DomainRandomizationConfig,
+  ComputeExecutionTarget,
   JobStatusResponse,
   ModelCatalogEntry,
   PolicyType,
@@ -211,7 +212,9 @@ export function RLModelPanel() {
   }
 
   const handlePreviewReward = async () => {
-    const caseId = rlConfig.reward.case_id || rlConfig.reward.preset_name || 'obstacle_avoidance'
+    const caseId = rlConfig.reward.case_id
+      ?? rewardProfiles.find((profile) => profile.id === rlConfig.reward.preset_name)?.id
+      ?? 'obstacle_avoidance'
     try {
       const res = await api.previewReward({
         case_id: caseId,
@@ -222,8 +225,8 @@ export function RLModelPanel() {
       })
       setRewardPreview(res)
       setNotice({ kind: 'success', text: `Reward formula validated · ${formatNum(res.total_reward, 2)}/step` })
-    } catch {
-      setNotice({ kind: 'success', text: 'Client reward formula preview updated' })
+    } catch (error) {
+      setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not preview the reward.' })
     }
   }
 
@@ -264,12 +267,12 @@ export function RLModelPanel() {
     setSshBusy(true)
     setNotice(null)
     try {
-      const res = await api.sshTest(sshConfig)
+      const res = await api.sshConnect(sshConfig)
       const ok = Boolean(res.ok || res.connected)
       setSshRemoteStatus({
         connected: ok,
-        pure_remote: true,
-        zero_local_compute: true,
+        pure_remote: ok,
+        zero_local_compute: ok,
         host: sshConfig.host,
         remote_gpu: res.gpu || res.uname || 'Remote GPU',
         message: ok
@@ -290,11 +293,31 @@ export function RLModelPanel() {
     }
   }
 
+  const handleComputeTargetChange = async (target: ComputeExecutionTarget) => {
+    if (target === 'local' && sshRemoteStatus.connected) {
+      setSshBusy(true)
+      try {
+        const result = await api.sshDisconnect()
+        if (result.ok === false) throw new Error(String(result.error ?? 'Could not disconnect the SSH host.'))
+        setSshRemoteStatus({ connected: false, running: false, pure_remote: false, zero_local_compute: false })
+        useDroneLabStore.setState({ simFrame: null })
+        await refreshControlStatus()
+      } catch (error) {
+        setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Could not disconnect the SSH host.' })
+        return
+      } finally {
+        setSshBusy(false)
+      }
+    }
+    setComputeTarget(target)
+  }
+
   const handleSSHPull = async () => {
     setSshBusy(true)
     setNotice(null)
     try {
-      await api.sshPull()
+      const result = await api.sshPull()
+      if (result.ok === false) throw new Error(String(result.error ?? result.message ?? 'SSH import failed.'))
       await refreshDatasetSummary()
       setSshRemoteStatus({
         last_sync_at: Date.now() / 1000,
@@ -334,7 +357,8 @@ export function RLModelPanel() {
       await saveRLConfig(cfgToStart).catch(() => {})
 
       if (computeTarget === 'remote_ssh') {
-        await api.sshSyncAndRun({ ssh: sshConfig, rl_config: cfgToStart })
+        const result = await api.sshSyncAndRun({ ssh: sshConfig, rl_config: cfgToStart })
+        if (result.ok === false) throw new Error(String(result.error ?? result.message ?? 'Remote training failed to start.'))
         setSshRemoteStatus({
           connected: true,
           running: true,
@@ -453,7 +477,7 @@ export function RLModelPanel() {
           {/* STEP 1: COMPUTE EXECUTION TARGET (Req #3) */}
           <ComputeTargetCard
             target={computeTarget}
-            onTargetChange={setComputeTarget}
+            onTargetChange={(target) => void handleComputeTargetChange(target)}
             health={health}
             sshConfig={sshConfig}
             onSshConfigChange={setSshConfig}
@@ -468,7 +492,7 @@ export function RLModelPanel() {
           <RewardBuilder
             profiles={rewardProfiles}
             reward={rlConfig.reward}
-            liveBreakdown={simFrame?.state?.reward_components ?? null}
+            liveBreakdown={simFrame?.reward_components ?? simFrame?.state?.reward_components ?? null}
             preview={rewardPreview}
             onSelectCase={handleSelectCase}
             onUpdateReward={(reward) => setRLConfig({ ...rlConfig, reward })}

@@ -34,6 +34,7 @@ import type {
 } from '@/types/dronelab'
 
 type DeviceTab = 'fleet' | 'airframe' | 'power' | 'compute'
+type CatalogView = 'all' | 'warehouse'
 type CategoryFilterId = 'all' | 'multirotor' | 'vtol_wing' | 'legged' | 'rover' | 'marine'
 
 const CATEGORY_FILTERS: { id: CategoryFilterId; label: string }[] = [
@@ -83,6 +84,7 @@ export function DevicePanel() {
 
   const [tab, setTab] = useState<DeviceTab>('fleet')
   const [query, setQuery] = useState('')
+  const [catalogView, setCatalogView] = useState<CatalogView>('all')
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterId>('all')
   const [saving, setSaving] = useState(false)
   const [importingCad, setImportingCad] = useState(false)
@@ -91,9 +93,10 @@ export function DevicePanel() {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
   const manualInputRef = useRef<HTMLInputElement>(null)
+  const latestSave = useRef(0)
 
   const filteredFamilies = useMemo<RobotFamily[]>(() => {
-    const q = query.trim().toLowerCase()
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
     const source: RobotFamily[] =
       robotFamilies.length > 0
         ? robotFamilies
@@ -121,26 +124,19 @@ export function DevicePanel() {
             })
           })()
 
-    return source
-      .filter((fam) => matchesCategoryFilter(fam.category, categoryFilter))
-      .map((fam) => {
-        if (!q) return fam
-        const famMatch =
-          fam.family_name.toLowerCase().includes(q) ||
-          fam.manufacturer.toLowerCase().includes(q) ||
-          fam.category.toLowerCase().includes(q)
-        if (famMatch) return fam
-        const matchedVars = fam.variants.filter(
-          (v) =>
-            v.name.toLowerCase().includes(q) ||
-            (v.size_label ?? '').toLowerCase().includes(q) ||
-            v.description.toLowerCase().includes(q),
-        )
-        if (matchedVars.length === 0) return null
-        return { ...fam, variants: matchedVars, variant_count: matchedVars.length }
+    return source.flatMap((family) => {
+      const variants = family.variants.filter((variant) => {
+        if (catalogView === 'warehouse' && !variant.in_warehouse) return false
+        if (!matchesCategoryFilter(variant.category, categoryFilter)) return false
+        const searchable = [
+          variant.id, variant.model_asset_source?.id, variant.name, variant.manufacturer, variant.category,
+          family.family_name, variant.size_label, variant.description,
+        ].join(' ').toLowerCase()
+        return terms.every((term) => searchable.includes(term))
       })
-      .filter((fam): fam is RobotFamily => fam !== null)
-  }, [catalog, robotFamilies, query, categoryFilter])
+      return variants.length ? [{ ...family, variants, variant_count: variants.length }] : []
+    })
+  }, [catalog, robotFamilies, query, categoryFilter, catalogView])
 
   const filteredVariantCount = useMemo(
     () => filteredFamilies.reduce((sum, f) => sum + f.variants.length, 0),
@@ -148,20 +144,23 @@ export function DevicePanel() {
   )
 
   const commitRobot = async (next: RobotSpec, label?: string, silent = false) => {
+    const saveAttempt = ++latestSave.current
     setRobot(next)
     setSaving(true)
     if (!silent) setNotice(null)
     try {
       await saveRobot(next)
+      if (saveAttempt !== latestSave.current) return
       validateHardwareRealism().catch(() => {})
       if (!silent) setNotice({ kind: 'success', text: label || `Saved · ${next.name}` })
     } catch (err) {
+      if (saveAttempt !== latestSave.current) return
       setNotice({
         kind: 'error',
         text: `Failed to save drone: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
-      setSaving(false)
+      if (saveAttempt === latestSave.current) setSaving(false)
     }
   }
 
@@ -244,6 +243,16 @@ export function DevicePanel() {
           <p className="mt-0.5 truncate text-[11.5px] text-muted">
             {robot.manufacturer} · {robot.category.replace(/_/g, ' ')} · {robot.actuators.length} act
           </p>
+          {robot.model_asset_source && (
+            <a
+              href={robot.model_asset_source.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 inline-block text-[11px] text-accent hover:underline"
+            >
+              Mesh source{robot.model_asset_source.license !== 'NOASSERTION' && ` · ${robot.model_asset_source.license}`}
+            </a>
+          )}
         </div>
         <GlassButton
           size="sm"
@@ -320,9 +329,19 @@ export function DevicePanel() {
               title="Drone Catalog"
               badge={
                 <span className="font-mono text-[10px] text-faint">
-                  {filteredFamilies.length} families · {filteredVariantCount}
+                  {filteredFamilies.length} {filteredFamilies.length === 1 ? 'family' : 'families'} · {filteredVariantCount}
                 </span>
               }
+            />
+
+            <SegmentedBar<CatalogView>
+              ariaLabel="Design collection"
+              value={catalogView}
+              onChange={setCatalogView}
+              options={[
+                { id: 'all', label: 'All designs' },
+                { id: 'warehouse', label: 'Warehouse' },
+              ]}
             />
 
             <div className="flex flex-wrap gap-1">
@@ -330,10 +349,11 @@ export function DevicePanel() {
                 <button
                   key={f.id}
                   type="button"
+                  aria-pressed={categoryFilter === f.id}
                   onClick={() => setCategoryFilter(f.id)}
-                  className={`cursor-pointer rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                  className={`min-h-7 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors active:opacity-75 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                     categoryFilter === f.id
-                      ? 'border-ink bg-ink text-black'
+                      ? 'border-ink bg-ink text-canvas'
                       : 'border-white/10 bg-white/[0.03] text-muted hover:text-ink'
                   }`}
                 >
@@ -348,7 +368,8 @@ export function DevicePanel() {
                 className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint"
               />
               <input
-                type="text"
+                type="search"
+                aria-label="Search designs"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search Crazyflie, X500, DJI, FPV, VTOL..."
@@ -372,8 +393,10 @@ export function DevicePanel() {
                   >
                     <button
                       type="button"
+                      aria-label={fam.variants.length === 1 ? `Load ${preview.name}` : `Load ${preview.name} from ${fam.family_name}`}
+                      aria-pressed={isSelected}
                       onClick={() => void commitRobot(preview)}
-                      className="flex w-full cursor-pointer items-start justify-between gap-2 text-left"
+                      className="flex min-h-8 w-full cursor-pointer items-start justify-between gap-2 rounded-md text-left active:opacity-75 focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -382,7 +405,7 @@ export function DevicePanel() {
                             className={`size-3.5 shrink-0 ${isSelected ? 'text-accent' : 'text-faint'}`}
                           />
                           <span className="truncate text-[12px] font-semibold text-ink">
-                            {fam.family_name}
+                            {fam.variants.length === 1 ? preview.name : fam.family_name}
                           </span>
                         </div>
                         <div className="mt-0.5 truncate text-[10.5px] text-muted">
@@ -409,8 +432,11 @@ export function DevicePanel() {
                             <button
                               key={variant.id}
                               type="button"
+                              aria-label={`Load ${variant.name}`}
+                              aria-pressed={isVarActive}
+                              title={variant.name}
                               onClick={() => void commitRobot(variant)}
-                              className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
+                              className={`min-h-7 cursor-pointer rounded-md border px-2 py-0.5 text-[11px] transition-colors active:opacity-75 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
                                 isVarActive
                                   ? 'border-accent bg-accent text-[#fff]'
                                   : 'border-white/10 bg-white/[0.04] text-muted hover:border-white/25 hover:text-ink'
@@ -426,8 +452,8 @@ export function DevicePanel() {
                 )
               })}
               {filteredFamilies.length === 0 && (
-                <div className="py-5 text-center text-[11.5px] text-faint">
-                  No drones matched &ldquo;{query}&rdquo;
+                <div role="status" className="py-5 text-center text-[11.5px] text-muted">
+                  {query.trim() ? `No designs match “${query.trim()}”.` : 'No designs in this category.'}
                 </div>
               )}
             </div>
@@ -805,7 +831,7 @@ export function DevicePanel() {
         <div className="flex flex-col gap-3">
           <BatterySection
             battery={robot.battery}
-            telemetry={simFrame?.state?.battery}
+            telemetry={simFrame?.battery ?? simFrame?.state?.battery}
             liveVoltageV={simFrame?.state?.battery_voltage_v}
             liveSoc={simFrame?.state?.battery_soc}
             livePowerW={simFrame?.state?.power_w}
@@ -830,23 +856,25 @@ export function DevicePanel() {
             edgeTarget={robot.edge_target}
             thermal={robot.thermal}
             computePowerW={robot.battery.compute_power_w}
-            telemetry={simFrame?.state?.thermal}
+            telemetry={simFrame?.thermal ?? simFrame?.state?.thermal}
             onChangeEdge={(edge_target, computeTdpW) => {
+              const draft = useDroneLabStore.getState().robot
               const next: RobotSpec = {
-                ...robot,
+                ...draft,
                 edge_target,
                 battery:
                   computeTdpW !== undefined
-                    ? { ...robot.battery, compute_power_w: computeTdpW }
-                    : robot.battery,
+                    ? { ...draft.battery, compute_power_w: computeTdpW }
+                    : draft.battery,
               }
               setRobot(next)
             }}
             onChangeThermal={(thermal) => {
+              const draft = useDroneLabStore.getState().robot
               setRobot({
-                ...robot,
+                ...draft,
                 thermal,
-                battery: { ...robot.battery, compute_power_w: thermal.compute_tdp_w },
+                battery: { ...draft.battery, compute_power_w: thermal.compute_tdp_w },
               })
             }}
           />

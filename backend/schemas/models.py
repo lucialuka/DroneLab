@@ -6,6 +6,15 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.schemas.battery_thermal import (
+    BatteryConfig,
+    BatteryTelemetry,
+    EarthThermalConditions,
+    OnboardComputeThermalInput,
+    ThermalConfig,
+    ThermalTelemetry,
+)
+
 
 ActuatorType = Literal[
     "rotor", "thruster", "wheel", "steering", "control_surface", "joint"
@@ -57,6 +66,10 @@ PolicyType = Literal[
 ModelFamily = Literal["hf_llm", "neural_policy", "decision_model"]
 ModelSelectionMode = Literal["auto", "explicit"]
 ControlSource = Literal["ai_policy", "human_override", "idle"]
+TrainingCaseId = Literal[
+    "hover_stabilize", "racing_slalom", "waypoint_nav", "payload_delivery",
+    "inspection_orbit", "obstacle_avoidance", "fault_wind_recovery", "endurance_energy",
+]
 
 
 class ActuatorSpec(BaseModel):
@@ -101,6 +114,32 @@ class BatterySpec(BaseModel):
     internal_resistance_ohm: float = 0.02
     avionics_power_w: float = 8.0
     compute_power_w: float = 10.0
+    cells_p: Optional[int] = None
+    soh_pct: Optional[float] = None
+    initial_soc: Optional[float] = None
+    peukert_exponent: Optional[float] = None
+    low_soc_warning_pct: Optional[float] = None
+    rtl_soc_pct: Optional[float] = None
+    critical_soc_pct: Optional[float] = None
+    battery_mass_kg: Optional[float] = None
+    thermal_max_c: Optional[float] = None
+    thermal_min_c: Optional[float] = None
+
+
+CoolingProfile = Literal["passive", "propwash", "heatsink", "active_fan"]
+
+
+class RobotThermalSettings(BaseModel):
+    cooling_profile: Optional[CoolingProfile] = None
+    motor_max_temp_c: Optional[float] = None
+    motor_derate_start_c: Optional[float] = None
+    battery_max_temp_c: Optional[float] = None
+    battery_min_temp_c: Optional[float] = None
+    compute_tdp_w: Optional[float] = None
+    compute_throttle_temp_c: Optional[float] = None
+    compute_shutdown_temp_c: Optional[float] = None
+    thermal_throttling_enabled: Optional[bool] = None
+    solar_heating_enabled: Optional[bool] = None
 
 
 class SensorSuiteSpec(BaseModel):
@@ -129,6 +168,9 @@ class EdgeHardwareTarget(BaseModel):
     vram_mb: int = 8192
     target_hz: int = 50
     precision: PrecisionType = "fp16"
+    tdp_w: Optional[float] = None
+    cooling_profile: Optional[CoolingProfile] = None
+    throttle_temp_c: Optional[float] = None
 
 
 class DerivedMetrics(BaseModel):
@@ -142,6 +184,13 @@ class DerivedMetrics(BaseModel):
     allocation_rank: int = 4
 
 
+class RobotMeshSource(BaseModel):
+    id: str
+    url: str
+    license: str
+    has_baked_rotors: bool = False
+
+
 class RobotSpec(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -153,6 +202,7 @@ class RobotSpec(BaseModel):
     family_name: Optional[str] = None
     size_label: Optional[str] = None
     size_rank: int = 0
+    in_warehouse: bool = False
     description: str = "Open-source PX4 research quadrotor platform."
     open_source_repo: Optional[str] = "https://github.com/PX4/PX4-Autopilot"
     mass_kg: float = 1.65
@@ -175,10 +225,12 @@ class RobotSpec(BaseModel):
     control_mode: ControlMode = "ctbr"
     actuators: List[ActuatorSpec] = Field(default_factory=list)
     battery: BatterySpec = Field(default_factory=BatterySpec)
+    thermal: Optional[RobotThermalSettings] = None
     sensors: SensorSuiteSpec = Field(default_factory=SensorSuiteSpec)
     edge_target: EdgeHardwareTarget = Field(default_factory=EdgeHardwareTarget)
     model_asset_url: Optional[str] = None
     model_format: Optional[str] = None
+    model_asset_source: Optional[RobotMeshSource] = None
     procedural_style: Optional[str] = "quad_x_carbon"
     structure_profile: Dict[str, Any] = Field(default_factory=dict)
     control_profile: Dict[str, Any] = Field(default_factory=dict)
@@ -317,6 +369,7 @@ class EnvironmentSpec(BaseModel):
     world_asset_url: Optional[str] = None
     real_world_scene_id: Optional[str] = None
     weather: WeatherType = "clear"
+    earth_thermal: Optional[EarthThermalConditions] = None
     source_metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -335,6 +388,10 @@ class RewardConfig(BaseModel):
     human_bc_weight: float = 1.5
     custom_expression: str = ""
     preset_name: str = "balanced_flight"
+    case_id: Optional[TrainingCaseId] = None
+    component_weights: Dict[str, float] = Field(default_factory=dict)
+    component_enabled: Dict[str, bool] = Field(default_factory=dict)
+    shaping_params: Dict[str, float] = Field(default_factory=dict)
 
 
 class DomainRandomizationConfig(BaseModel):
@@ -379,6 +436,7 @@ class RLConfig(BaseModel):
     reset_on_timeout: bool = False
     num_episodes: int = 1000
     target_sim_hz: int = 30
+    execution_target: Literal["local", "remote_ssh"] = "local"
     device: str = "auto"
     bc_coef: float = 1.5
     human_override_enabled: bool = True
@@ -486,6 +544,7 @@ class SimFrame(BaseModel):
     episode: int = 0
     episode_step: int = 0
     reward: float = 0.0
+    reward_components: Dict[str, float] = Field(default_factory=dict)
     episode_reward: float = 0.0
     total_transitions: int = 0
     human_transitions: int = 0
@@ -502,6 +561,9 @@ class SimFrame(BaseModel):
     lidar_rays_world: List[List[float]] = Field(default_factory=list)
     trajectory: List[List[float]] = Field(default_factory=list)
     fps: float = 30.0
+    battery: Optional[BatteryTelemetry] = None
+    thermal: Optional[ThermalTelemetry] = None
+    earth_thermal: Optional[EarthThermalConditions] = None
 
 
 class CourseBuildRequest(BaseModel):

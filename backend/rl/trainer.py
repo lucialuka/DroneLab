@@ -246,6 +246,9 @@ class OnlineRLManager:
             execution_mode="remote_ssh" if self.is_remote_ssh_active() else "local",
         )
         self.compute_budget_enforcer = ComputeBudgetEnforcer(budget)
+        self.engine.set_compute_thermal_input(
+            self.engine.thermal.config.compute_input.model_copy(update=budget.thermal_workload()),
+        )
         if apply_quotas:
             self.compute_budget_enforcer.apply_process_quotas(self.device)
         return self.compute_budget_enforcer
@@ -1008,7 +1011,9 @@ class OnlineRLManager:
                     measured_infer_ms,
                     enforce_wall_sleep=False,
                 )
-            reward, _ = compute_reward(
+            if cb_telemetry is not None:
+                state_dict["compute_budget"] = cb_telemetry
+            reward, reward_components = compute_reward(
                 self.config.reward,
                 prev_dist_goal=self._prev_dist_goal,
                 state_dict=state_dict,
@@ -1148,6 +1153,7 @@ class OnlineRLManager:
                 fps=self.fps,
             )
             frame["is_training"] = is_training
+            frame["reward_components"] = reward_components if show_reward else {}
             frame["user_data_loss"] = round(float(self.user_data_loss), 6)
             frame["user_data_samples"] = int(self.user_data_samples)
             frame["active_user_datasets"] = int(self.active_user_datasets)
@@ -1551,6 +1557,8 @@ class OnlineRLManager:
                 if v is not None and k != "resume":
                     merged[k] = v
             candidate_cfg = RLConfig.model_validate(merged)
+        if candidate_cfg.execution_target == "remote_ssh" and not self.is_remote_ssh_active():
+            raise ValueError("Connect an SSH training host before starting remote training.")
 
         # Req #8: Strictly reject unrealistic hardware/model settings BEFORE starting training
         if self.engine is not None:
@@ -1627,13 +1635,14 @@ class OnlineRLManager:
         return self.get_status()
 
     def pause(self) -> Dict[str, Any]:
-        if self.mode == "training":
+        if self.mode in {"training", "preview"}:
             self.mode = "paused"
             self.dataset.flush()
         return self.get_status()
 
     def resume(self) -> Dict[str, Any]:
         if self.mode in ("paused", "preview", "stopped"):
+            self._stop_event.clear()
             self.mode = "training"
             self._ensure_loop()
         return self.get_status()

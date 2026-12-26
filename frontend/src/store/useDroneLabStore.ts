@@ -627,6 +627,8 @@ export interface DroneLabState {
   bootstrap: () => Promise<void>
 }
 
+let robotSaveQueue: Promise<unknown> = Promise.resolve()
+
 export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   activeStage: 'device',
   mapPickerOpen: false,
@@ -1070,13 +1072,17 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   setRobot: (robot) => set({ robot }),
   saveRobot: async (robot) => {
     set({ robot })
-    const saved = await api.updateActiveRobot(robot)
-    set({
-      robot: saved,
-      metricsHistory: [],
-      evalPolicy: { active: false, artifact_path: null, policy_type: null },
-    })
-    get().refreshControlStatus().catch(() => {})
+    const save = robotSaveQueue.catch(() => {}).then(() => api.updateActiveRobot(robot))
+    robotSaveQueue = save
+    const saved = await save
+    if (robotSaveQueue === save) {
+      set((state) => ({
+        robot: state.robot === robot ? saved : state.robot,
+        metricsHistory: [],
+        evalPolicy: { active: false, artifact_path: null, policy_type: null },
+      }))
+      get().refreshControlStatus().catch(() => {})
+    }
     return saved
   },
   setCatalog: (catalog) => set({ catalog }),
@@ -1264,7 +1270,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       models: rankedModels,
       selectedModelId: modelId,
       executionTarget: computeTarget,
-      thermalThrottleFactor: simFrame?.state?.thermal?.thermal_throttle_factor ?? 1.0,
+      thermalThrottleFactor: simFrame?.thermal?.compute_throttle_factor ?? simFrame?.state?.thermal?.compute_throttle_factor ?? 1.0,
     })
     set({ hardwareValidation: localVal, computeBudget: localVal.budget })
 
@@ -1311,8 +1317,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         ...get().sshRemoteStatus,
         connected: Boolean(raw.connected ?? raw.running ?? get().sshRemoteStatus.connected),
         running: Boolean(raw.running ?? raw.status === 'running'),
-        pure_remote: true,
-        zero_local_compute: true,
+        pure_remote: raw.execution_mode === 'remote_ssh',
+        zero_local_compute: raw.local_compute_pct === 0,
         host: typeof raw.host === 'string' ? raw.host : get().sshConfig.host,
         remote_gpu: typeof raw.remote_gpu === 'string' ? raw.remote_gpu : get().sshRemoteStatus.remote_gpu,
         remote_step: typeof raw.remote_step === 'number' ? raw.remote_step : get().sshRemoteStatus.remote_step,
@@ -1333,12 +1339,22 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     }
   },
   setEarthThermal: (earthThermal) => {
+    const direction = earthThermal.wind_direction_deg
+    const wind = earthThermal.wind_mps
+    const fromNorth = direction === undefined ? null : direction * Math.PI / 180
+    const speed = earthThermal.wind_speed_mps
+    const nextWind: [number, number, number] = wind && Math.abs(Math.hypot(wind[0], wind[1]) - speed) < 0.1
+      ? wind
+      : fromNorth === null
+        ? [speed, 0, wind?.[2] ?? 0]
+        : [-speed * Math.sin(fromNorth), -speed * Math.cos(fromNorth), wind?.[2] ?? 0]
+    const conditions = { ...earthThermal, local_solar_hour: earthThermal.time_of_day_hours, wind_mps: nextWind }
     set((s) => ({
-      earthThermal,
+      earthThermal: conditions,
       timeOfDayHours: earthThermal.time_of_day_hours,
       env: {
         ...s.env,
-        earth_thermal: earthThermal,
+        earth_thermal: conditions,
         physics: {
           ...s.env.physics,
           temperature_c: earthThermal.ambient_temp_c,
@@ -1348,11 +1364,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
           solar_irradiance_wm2: earthThermal.solar_irradiance_wm2,
           albedo: earthThermal.albedo,
           elevation_m: earthThermal.elevation_m,
-          wind_mps: [
-            Number((earthThermal.wind_speed_mps * 0.85).toFixed(2)),
-            Number((earthThermal.wind_speed_mps * 0.35).toFixed(2)),
-            s.env.physics.wind_mps[2] ?? 0,
-          ],
+          wind_mps: nextWind,
         },
       },
     }))

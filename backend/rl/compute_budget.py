@@ -146,6 +146,16 @@ class OnboardComputeBudget:
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
+    def thermal_workload(self) -> Dict[str, Any]:
+        return {
+            "model_name": self.model_id,
+            "model_param_count": self.param_count,
+            "model_flops_per_inference": self.flops_per_step,
+            "quantization": self.precision,
+            "inference_hz": self.configured_control_hz,
+            "base_inference_latency_ms": max(0.05, self.simulated_inference_latency_ms * self.thermal_throttle_multiplier),
+        }
+
 
 @dataclass
 class RealismValidationResult:

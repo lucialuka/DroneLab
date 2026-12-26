@@ -104,7 +104,10 @@ async function requestJson<T>(url: string, init?: RequestInit & { timeoutMs?: nu
     let msg = `${res.status} ${res.statusText}`
     try {
       const data = await res.json()
-      msg = data.detail || data.error || data.message || msg
+      const detail = data.detail
+      msg = typeof detail === 'string' ? detail
+        : Array.isArray(detail) ? detail.map((issue) => issue.msg).filter(Boolean).join('. ') || msg
+          : data.reason || data.error || data.message || msg
     } catch {
       const text = await res.text().catch(() => '')
       if (text) msg = text.slice(0, 240)
@@ -220,14 +223,20 @@ export const api = {
     sp.set('lon', String(params.lon))
     if (params.elevation_m !== undefined) sp.set('elevation_m', String(params.elevation_m))
     if (params.time_of_day_hours !== undefined) {
-      sp.set('time_of_day_hours', String(params.time_of_day_hours))
+      sp.set('local_solar_hour', String(params.time_of_day_hours))
     }
-    if (params.season) sp.set('season', params.season)
+    if (params.season) {
+      const seasonDay = { spring: 105, summer: 197, autumn: 288, winter: 15 }[params.season]
+      sp.set('day_of_year', String(params.lat < 0 ? ((seasonDay + 181) % 365) + 1 : seasonDay))
+    }
     if (params.location_name) sp.set('location_name', params.location_name)
     return requestJson<EarthThermalConditions | { earth_thermal: EarthThermalConditions }>(
       `/api/world/earth-thermal?${sp.toString()}`,
       { timeoutMs: 8000 },
-    ).then((res) => ('earth_thermal' in res ? res.earth_thermal : res))
+    ).then((res) => {
+      const geo = 'earth_thermal' in res ? res.earth_thermal : res
+      return { ...geo, time_of_day_hours: geo.local_solar_hour ?? geo.time_of_day_hours }
+    })
   },
 
   // RL Control
@@ -479,11 +488,12 @@ export const api = {
     apiUrl(`/api/models/download/${encodeURIComponent(filename)}`),
 
   // Remote SSH Compute
-  sshTest: (cfg: SSHConfig) =>
+  sshConnect: (cfg: SSHConfig) =>
     requestJson<{ ok?: boolean; connected?: boolean; gpu?: string; uname?: string; python?: string; torch?: string; message?: string; error?: string }>(
-      '/api/ssh/test',
+      '/api/ssh/connect',
       { method: 'POST', body: JSON.stringify(cfg) },
     ),
+  sshDisconnect: () => requestJson<Record<string, unknown>>('/api/ssh/disconnect', { method: 'POST' }),
 
   sshSyncAndRun: (payload: { ssh: SSHConfig; rl_config?: RLConfig }) =>
     requestJson<Record<string, unknown>>('/api/ssh/sync-and-run', {
@@ -493,7 +503,7 @@ export const api = {
 
   sshStatus: () => requestJson<SSHRemoteStatus & Record<string, unknown>>('/api/ssh/status'),
   sshStop: () => requestJson<Record<string, unknown>>('/api/ssh/stop', { method: 'POST' }),
-  sshPull: () => requestJson<Record<string, unknown>>('/api/ssh/pull', { method: 'POST' }),
+  sshPull: () => requestJson<Record<string, unknown>>('/api/ssh/import-data', { method: 'POST' }),
 
   // Dataset
   getDatasetSummary: () => requestJson<DatasetSummary>('/api/dataset/summary'),

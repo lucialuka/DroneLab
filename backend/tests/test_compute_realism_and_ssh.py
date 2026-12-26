@@ -309,7 +309,7 @@ def test_pure_remote_ssh_execution_zero_local_compute_and_data_import(
         assert "remote_job" in st and st["remote_job"]["pid"] == 42424
 
         # Verify remote job_spec.json includes per-task onboard compute budget
-        spec_key = "/home/ubuntu/runs/job_spec.json"
+        spec_key = st["remote_job"]["remote_dir"] + "/job_spec.json"
         assert spec_key in store
         spec_data = json.loads(store[spec_key])
         assert spec_data["compute_budget"]["per_task_torch_threads"] >= 1
@@ -329,7 +329,7 @@ def test_pure_remote_ssh_execution_zero_local_compute_and_data_import(
         # 4. Streamed remote frames & transitions import into local WS callback & DatasetPipeline
         poll_res = ssh.poll_remote_stream()
         assert poll_res["ok"] is True
-        assert poll_res["frames"] >= 1
+        assert ssh.latest_frame()["step"] == 7
         assert ssh._imported_transitions >= 1
         assert any(f.get("execution_mode") == "remote_ssh" for f in received_frames)
         assert ds.summary()["total_transitions"] >= 1

@@ -37,6 +37,7 @@ export function apiUrl(path: string): string {
 
 export function resolveAssetUrl(url?: string | null): string {
   if (!url) return ''
+  if (url.startsWith('/models/drones/')) return `${import.meta.env.BASE_URL}${url.slice(1)}`
   return apiUrl(url)
 }
 

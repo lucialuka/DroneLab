@@ -174,6 +174,7 @@ def evaluate_policy(
     obs_rms: Optional[Union[RunningMeanStd, Dict[str, Any]]] = None,
     max_episode_steps: int = 300,
     deterministic: bool = True,
+    compute_workload: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run deterministic/stochastic held-out evaluation episodes in fixed-dt PhysicsEngine."""
     n_eps = max(1, int(num_episodes))
@@ -186,6 +187,8 @@ def evaluate_policy(
     dev = _policy_device(policy)
 
     engine = PhysicsEngine(robot_spec.model_copy(deep=True), env_spec.model_copy(deep=True))
+    if compute_workload is not None:
+        engine.set_compute_thermal_input(engine.thermal.config.compute_input.model_copy(update=compute_workload))
     episodes: List[Dict[str, Any]] = []
 
     try:
@@ -352,10 +355,13 @@ class HeadlessRLTrainer:
         filename_prefix: Optional[str] = None,
         stop_event: Optional[threading.Event] = None,
         enforce_realism: bool = True,
+        rollout_cb: Optional[Callable[..., None]] = None,
     ) -> Dict[str, Any]:
         # Req #8: Strictly reject unrealistic hardware/model combinations before any training
         ssh = get_ssh_runner()
         exec_mode = "remote_ssh" if ssh.is_remote_mode_active() else "local"
+        if self.config.execution_target == "remote_ssh" and exec_mode == "local":
+            raise ValueError("Connect an SSH training host before starting remote training.")
         val = validate_hardware_model_realism(
             robot=self.robot,
             rl_config=self.config,
@@ -376,6 +382,11 @@ class HeadlessRLTrainer:
                 robot=self.robot,
                 env=self.env,
                 enforce_realism=enforce_realism,
+                headless={
+                    "total_steps": total_steps, "eval_episodes": eval_episodes,
+                    "eval_seed": eval_seed, "export_precision": export_precision,
+                    "filename_prefix": filename_prefix,
+                },
             )
             if progress_cb:
                 progress_cb(100.0, "Remote SSH training launched (0% local compute).")
@@ -389,6 +400,7 @@ class HeadlessRLTrainer:
 
         # Req #8: Enforce per-task onboard NPU/GPU compute budget quotas locally
         budget_enforcer = ComputeBudgetEnforcer(val.budget) if val.budget is not None else None
+        workload = val.budget.thermal_workload() if val.budget is not None else None
         if budget_enforcer is not None:
             budget_enforcer.apply_process_quotas(self.device)
 
@@ -429,6 +441,7 @@ class HeadlessRLTrainer:
             base_seed=seed,
             backend="auto",
             render_vision=False,
+            compute_workload=workload,
         )
 
         try:
@@ -547,6 +560,7 @@ class HeadlessRLTrainer:
                 obs_rms=self.obs_rms,
                 max_episode_steps=eval_max_steps,
                 deterministic=True,
+                compute_workload=workload,
             )
 
             # Collect rollouts & run vectorized PPO
@@ -596,12 +610,20 @@ class HeadlessRLTrainer:
                     norm_obs = self.obs_rms.normalize(raw_obs)
                     obs_buf[t] = norm_obs
 
+                    inference_started = time.perf_counter()
                     with torch.no_grad():
                         obs_t = torch.as_tensor(norm_obs, dtype=torch.float32, device=self.device)
                         act_t, logp_t, val_t = self.policy.act(obs_t, deterministic=False)
                         act_np = act_t.detach().cpu().numpy().astype(np.float32)
 
+                    latency_ms = (time.perf_counter() - inference_started) * 1000 / num_envs
                     next_raw_obs, rews, terms, truncs, infos = vec_env.step(act_np)
+                    if budget_enforcer is not None:
+                        budget_enforcer.update_thermal_throttle(min(info["state"]["compute_throttle_factor"] for info in infos))
+                        budget_enforcer.measure_and_enforce_step(latency_ms, enforce_wall_sleep=False)
+                    if rollout_cb is not None:
+                        step = ((update_idx - 1) * rollout_T + t) * num_envs + 1
+                        rollout_cb(step, raw_obs, act_np, rews, infos)
                     dones = np.logical_or(terms, truncs)
 
                     act_buf[t] = act_np
@@ -766,6 +788,7 @@ class HeadlessRLTrainer:
                 obs_rms=self.obs_rms,
                 max_episode_steps=eval_max_steps,
                 deterministic=True,
+                compute_workload=workload,
             )
 
             ts = int(time.time())

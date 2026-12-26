@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ast
 import math
+from functools import lru_cache
 from typing import Any, Callable, Dict, Tuple
 
 import numpy as np
 
 from backend.schemas.models import RewardConfig
+from backend.rl.reward_profiles import NEW_TAILORED_CASE_IDS, validate_profile_overrides
 
 _SAFE_FUNCS: Dict[str, Callable[..., Any]] = {
     "abs": abs,
@@ -163,6 +165,120 @@ def _quat_tilt_rad(quat: Any) -> float:
         return 0.0
 
 
+@lru_cache(maxsize=128)
+def _tailored_settings(case_id, weights, enabled, shaping):
+    return validate_profile_overrides(case_id, dict(weights), dict(enabled), dict(shaping))
+
+
+def _tailored_reward(
+    case_id: str,
+    reward_cfg: RewardConfig,
+    state: Dict[str, Any],
+    values: Dict[str, float],
+    *,
+    goal_reached: bool,
+    task_done: bool,
+    survived_incident: bool,
+    safety_penalty: float,
+    bounds_penalty: float,
+    custom_term: float,
+) -> Tuple[float, Dict[str, float]]:
+    profile, weights, enabled, shaping, _ = _tailored_settings(
+        case_id,
+        tuple(sorted(reward_cfg.component_weights.items())),
+        tuple(sorted(reward_cfg.component_enabled.items())),
+        tuple(sorted(reward_cfg.shaping_params.items())),
+    )
+    battery = state.get("battery") or {}
+    thermal = state.get("thermal") or {}
+    compute = state.get("compute_budget") or {}
+    dist = values["dist_goal"]
+    progress = values["progress"]
+    tilt = values["tilt_rad"]
+    jerk = values["jerk"]
+    speed = values["speed"]
+    power = values["power_w"]
+    clearance = max(0.0, values["min_lidar"])
+    pos = np.asarray(state.get("position", [0, 0, 0]), dtype=float)
+    vel = np.asarray(state.get("velocity", [0, 0, 0]), dtype=float)
+    offset = np.asarray(state.get("goal_position", [0, 0, 0]), dtype=float) - pos
+    omega = float(np.linalg.norm(state.get("angular_velocity", [0, 0, 0])))
+    accel = np.asarray(state.get("acceleration", [0, 0, 0]), dtype=float)
+    direction = offset / max(0.01, float(np.linalg.norm(offset)))
+    target_speed = shaping.get("target_speed_mps", 8.0)
+    safe_distance = shaping.get("clearance_m", 2.5)
+    shortfall = max(0.0, safe_distance - clearance)
+    thermal_limit = shaping.get("max_temp_c", 85.0)
+    motor_temp = float(thermal.get("motor_temp_c", 20.0))
+    battery_temp = float(thermal.get("battery_temp_c", battery.get("temp_c", 20.0)))
+    compute_temp = float(thermal.get("compute_junction_temp_c", 20.0))
+    latency = float(thermal.get("added_latency_ms", state.get("compute_latency_ms", 0.0)))
+    latency = max(latency, float(compute.get("effective_latency_ms", 0.0)) - float(compute.get("control_period_ms", 0.0)))
+    soc_pct = float(battery.get("soc_pct", 100.0 * state.get("battery_soc", 1.0)))
+    reserve_penalty = max(0.0, shaping.get("min_soc_reserve_pct", 20) - soc_pct) / 100.0
+    terminal_v = float(battery.get("terminal_voltage_v", state.get("battery_voltage_v", 0.0)))
+    cutoff_v = float(state.get("battery_cutoff_v", 0.0))
+    sag = max(0.0, float(battery.get("voltage_sag_v", 0.0)))
+    agl = float(state.get("agl_m", pos[2]))
+    heading_w, heading_x, heading_y, heading_z = state.get("quaternion", [1.0, 0.0, 0.0, 0.0])
+    yaw = math.atan2(2 * (heading_w * heading_z + heading_x * heading_y), 1 - 2 * (heading_y**2 + heading_z**2))
+    goal_yaw = math.atan2(float(offset[1]), float(offset[0]))
+
+    raw = {
+        "position_hold": math.exp(-dist / shaping.get("hover_radius_m", 0.35)),
+        "attitude_level": -(tilt**2 + 0.2 * omega**2 + max(0.0, tilt - math.radians(shaping.get("max_tilt_deg", 12))) ** 2),
+        "control_jerk": -(jerk**2),
+        "hover_efficiency": -power / max(20.0, float(state.get("hover_power_w", 120.0))) - reserve_penalty,
+        "thermal_margin": -max(0.0, max(motor_temp, battery_temp, compute_temp) - thermal_limit),
+        "track_progress": progress / max(0.01, float(state.get("control_dt_s", 1 / 30))),
+        "apex_speed": min(float(np.dot(vel, direction)), target_speed),
+        "gate_clearance": -(shortfall**2),
+        "thermal_burst": -max(0.0, motor_temp - thermal_limit),
+        "crash_barrier": -50.0 * values["crashed"],
+        "goal_progress": progress,
+        "arrival_precision": 30.0 * float(goal_reached) + 15.0 * float(task_done),
+        "obstacle_clearance": min(clearance / safe_distance, 1.0),
+        "energy_per_meter": -power / max(speed, 0.5) / 100.0 - reserve_penalty,
+        "smooth_tracking": -0.5 * tilt - 0.2 * jerk,
+        "delivery_progress": progress,
+        "sway_damping": -(tilt**2 + float(np.dot(accel[:2], accel[:2])) + max(0.0, tilt - math.radians(shaping.get("max_tilt_deg", 18))) ** 2),
+        "touchdown_precision": -abs(float(vel[2])) if agl < 1.0 else 0.0,
+        "battery_reserve": -reserve_penalty,
+        "motor_thermal": -max(0.0, motor_temp - 90.0),
+        "standoff_accuracy": math.exp(-abs(dist - shaping.get("standoff_m", 6.0)) / 1.5),
+        "camera_yaw_lock": math.cos(yaw - goal_yaw),
+        "gimbal_smoothness": -(omega**2 + jerk**2),
+        "structure_buffer": -(shortfall**2),
+        "compute_thermal": -max(0.0, compute_temp - float(state.get("compute_throttle_temp_c", 82.0))),
+        "clearance_shaping": min(clearance / safe_distance, 1.0),
+        "collision_barrier": -1.0 / (clearance + 0.1) - 45.0 * values["crashed"],
+        "replan_smoothness": -(jerk**2 + 0.3 * omega**2),
+        "compute_latency_guard": -speed * latency / 1000.0,
+        "incident_survival": 1.0 - values["crashed"] + 20.0 * float(survived_incident),
+        "upright_recovery": math.cos(tilt) - 0.2 * omega,
+        "safe_altitude_floor": -max(0.0, shaping.get("min_agl_m", 2.0) - agl) - abs(float(vel[2])),
+        "thermal_fault_limit": -max(0.0, motor_temp - thermal_limit),
+        "voltage_sag_guard": -max(0.0, cutoff_v + 0.5 - terminal_v) - reserve_penalty,
+        "range_progress": progress,
+        "wh_per_km": -power * float(state.get("control_dt_s", 1 / 30)) / max(progress, 0.05) / 3.6,
+        "c_rate_sag": -(float(battery.get("c_rate", 0.0)) ** 2 + sag) - reserve_penalty,
+        "multi_node_thermal": -sum(max(0.0, temp - limit) for temp, limit in (
+            (motor_temp, thermal_limit), (battery_temp, min(55.0, thermal_limit)), (compute_temp, thermal_limit),
+        )),
+        "cruise_smoothness": -(jerk**2 + 0.2 * abs(float(state.get("action_accel", 0.0)))),
+    }
+    components = {c.id: weights[c.id] * raw[c.id] if enabled[c.id] else 0.0 for c in profile.components}
+    # Each profile retains an environment boundary penalty. Profiles with a crash
+    # term use their own crash penalty and the other profiles use the shared one.
+    if "crash_barrier" not in components and "collision_barrier" not in components:
+        components["crash"] = safety_penalty
+    components["oob"] = bounds_penalty
+    if reward_cfg.custom_expression:
+        components["custom"] = custom_term
+    components = {name: term if math.isfinite(term) else 0.0 for name, term in components.items()}
+    return float(sum(components.values())), {name: round(term, 4) for name, term in components.items()}
+
+
 def compute_reward(
     reward_cfg: RewardConfig,
     prev_dist_goal: float,
@@ -279,26 +395,24 @@ def compute_reward(
 
     r_inc = reward_cfg.incident_survival_bonus if survived_inc else 0.0
 
+    values = {
+        "dist_goal": dist_goal, "progress": progress, "min_lidar": min_lidar,
+        "speed": speed, "tilt_rad": tilt_rad, "power_w": power_w, "jerk": jerk,
+        "crashed": crashed, "in_water": in_water, "incident_dist": incident_dist,
+    }
     r_custom = 0.0
     if reward_cfg.custom_expression and reward_cfg.custom_expression.strip():
         try:
-            r_custom = safe_eval_reward(
-                reward_cfg.custom_expression,
-                {
-                    "dist_goal": dist_goal,
-                    "progress": progress,
-                    "min_lidar": min_lidar,
-                    "speed": speed,
-                    "tilt_rad": tilt_rad,
-                    "power_w": power_w,
-                    "jerk": jerk,
-                    "crashed": crashed,
-                    "in_water": in_water,
-                    "incident_dist": incident_dist,
-                },
-            )
+            r_custom = safe_eval_reward(reward_cfg.custom_expression, values)
         except Exception:
             r_custom = 0.0
+
+    case_id = reward_cfg.case_id or (preset if preset in NEW_TAILORED_CASE_IDS else None)
+    if case_id:
+        return _tailored_reward(
+            case_id, reward_cfg, state_dict, values, goal_reached=goal_reached, task_done=task_done,
+            survived_incident=survived_inc, safety_penalty=r_crash, bounds_penalty=r_oob, custom_term=r_custom,
+        )
 
     total = r_progress + r_goal + r_obs + r_stab + r_survival + r_energy + r_jerk + r_crash + r_oob + r_inc + r_custom
     if not math.isfinite(total):

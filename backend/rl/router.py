@@ -353,6 +353,8 @@ async def start_rl(payload: Optional[Dict[str, Any]] = None) -> Any:
         return mgr.start(override_cfg=payload or None)
     except UnrealisticHardwareConfigError as exc:
         return JSONResponse(status_code=422, content=exc.to_response_dict())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @rl_router.post("/api/rl/pause")
@@ -463,6 +465,8 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Any:
     mgr = get_rl_manager()
     robot, env = _active_robot_and_env()
     cfg = req.rl_config.model_copy(deep=True) if req.rl_config is not None else mgr.config.model_copy(deep=True)
+    if cfg.execution_target == "remote_ssh" and not mgr.is_remote_ssh_active():
+        raise HTTPException(status_code=409, detail="Connect an SSH training host before starting remote training.")
 
     # Req #8: Enforce realism validation synchronously before queueing headless training
     val = validate_hardware_model_realism(
@@ -735,6 +739,7 @@ async def start_evaluate_suite(req: MultiModelEvalRequest) -> Dict[str, str]:
         else None
     )
     task_name = str(mgr.config.task)
+    reward_config = mgr.config.reward.model_copy(deep=True)
 
     def _work(progress_cb: Callable[[float, str], None]) -> Dict[str, Any]:
         res = run_multi_model_eval_suite(
@@ -748,6 +753,8 @@ async def start_evaluate_suite(req: MultiModelEvalRequest) -> Dict[str, str]:
             include_hardware_default=False,
             save_to_workspace=req.save_to_workspace,
             progress_cb=progress_cb,
+            robot=robot,
+            reward_config=reward_config if reward_config.case_id else None,
         )
         if is_public_mode():
             res = _mask_paths_for_public(res)

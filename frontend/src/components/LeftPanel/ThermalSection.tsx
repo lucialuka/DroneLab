@@ -103,14 +103,14 @@ const COOLING_OPTIONS: { id: CoolingProfile; label: string }[] = [
 ]
 
 export const DEFAULT_THERMAL_CONFIG: ThermalConfig = {
-  cooling_profile: 'propwash',
-  motor_max_temp_c: 110,
-  motor_derate_start_c: 85,
-  battery_max_temp_c: 58,
-  battery_min_temp_c: 5,
+  cooling_profile: 'active_fan',
+  motor_max_temp_c: 140,
+  motor_derate_start_c: 105,
+  battery_max_temp_c: 55,
+  battery_min_temp_c: 10,
   compute_tdp_w: 15,
-  compute_throttle_temp_c: 85,
-  compute_shutdown_temp_c: 100,
+  compute_throttle_temp_c: 82,
+  compute_shutdown_temp_c: 105,
   thermal_throttling_enabled: true,
   solar_heating_enabled: true,
 }
@@ -142,8 +142,8 @@ export function ThermalSection({
     onChangeThermal({ ...th, ...partial })
   }
 
-  const throttled = Boolean(telemetry && telemetry.thermal_throttle_factor < 0.99)
-  const throttlePct = telemetry ? Math.round((1 - telemetry.thermal_throttle_factor) * 100) : 0
+  const throttled = Boolean(telemetry && telemetry.compute_throttle_factor < 0.99)
+  const throttlePct = telemetry ? Math.round((1 - telemetry.compute_throttle_factor) * 100) : 0
 
   return (
     <div className="flex flex-col gap-3">
@@ -198,12 +198,12 @@ export function ThermalSection({
               <div className="text-[9px] text-faint">NPU / SoC</div>
               <div
                 className={`font-semibold ${
-                  telemetry.compute_temp_c >= th.compute_throttle_temp_c
+                  telemetry.compute_junction_temp_c >= th.compute_throttle_temp_c
                     ? 'text-rose-400'
                     : 'text-cyan-300'
                 }`}
               >
-                {formatNum(telemetry.compute_temp_c, 1)}°C
+                {formatNum(telemetry.compute_junction_temp_c, 1)}°C
               </div>
             </div>
           </div>

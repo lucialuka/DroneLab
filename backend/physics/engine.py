@@ -338,18 +338,20 @@ class PhysicsEngine:
             if abs(p.air_density_kgm3 - RHO_STD) > 0.02
             else compute_air_density(p.temperature_c, p.pressure_hpa, p.humidity_pct)
         )
-        self._earth_thermal = None
+        self._earth_thermal = self.env.earth_thermal
         meta = self.env.source_metadata if isinstance(self.env.source_metadata, dict) else {}
-        if isinstance(meta.get("earth_thermal"), dict):
+        if self._earth_thermal is None and isinstance(meta.get("earth_thermal"), dict):
             try:
                 self._earth_thermal = EarthThermalConditions(**meta["earth_thermal"])
-                self.thermal.apply_earth_thermal(self._earth_thermal)
-            except Exception:
+            except ValueError:
                 self._earth_thermal = None
+        if self._earth_thermal is not None:
+            self.thermal.apply_earth_thermal(self._earth_thermal)
         else:
             self.thermal.config.ambient_temp_c = float(p.temperature_c)
-            if self.env.weather == "night":
-                self.thermal.config.solar_irradiance_wm2 = 0.0
+            self.thermal.config.solar_irradiance_wm2 = {
+                "night": 0.0, "overcast": 180.0, "fog": 180.0, "rain": 180.0,
+            }.get(self.env.weather, 550.0)
         self.incidents.set_incidents(
             self.env.incidents, num_motors=max(1, len(self.robot.actuators))
         )
@@ -413,6 +415,7 @@ class PhysicsEngine:
 
     def set_earth_thermal(self, cond: EarthThermalConditions) -> None:
         self._earth_thermal = cond
+        self.env.earth_thermal = cond
         self.thermal.apply_earth_thermal(cond)
         self._effective_rho = float(cond.air_density_kgm3)
         self.env.physics.temperature_c = float(cond.ambient_temp_c)
@@ -2020,6 +2023,7 @@ class PhysicsEngine:
             "actuator_outputs": [round(float(x), 4) for x in self.actuator_outputs],
             "motor_rpms": rpms,
             "battery_voltage_v": round(self.battery_voltage_v, 3),
+            "battery_cutoff_v": float(self.bms.config.cutoff_voltage_v or self.robot.battery.cutoff_voltage_v),
             "battery_soc": round(self.battery_soc, 4),
             "power_w": round(self.power_w, 2),
             "battery": self.bms.to_dict(),
@@ -2028,12 +2032,15 @@ class PhysicsEngine:
             "battery_failsafe": self.bms.failsafe_state,
             "compute_throttle_factor": round(float(self.thermal.compute_throttle_factor), 4),
             "compute_latency_ms": round(float(self.thermal.added_latency_ms), 3),
+            "compute_throttle_temp_c": float(self.thermal.config.compute_throttle_start_c),
             "motor_derating_factor": round(float(self.thermal.get_telemetry().motor_derating_factor), 4),
             "battery_thermal_obs": [round(float(x), 4) for x in self.get_battery_thermal_obs().tolist()],
             "wind_mps": [round(float(x), 3) for x in self.current_wind],
             "lidar_ranges": [round(float(x), 3) for x in self.lidar_ranges],
             "min_lidar_m": round(float(np.min(self.lidar_ranges)) if len(self.lidar_ranges) else 25.0, 3),
             "dist_goal_m": round(dist_goal, 3),
+            "agl_m": round(float(self.pos[2]) - self.terrain_height(float(self.pos[0]), float(self.pos[1])), 3),
+            "control_dt_s": FIXED_CONTROL_DT,
             "goal_index": self.goal_index,
             "goal_position": [round(float(x), 3) for x in goal],
             "task_completed": self.task_completed,

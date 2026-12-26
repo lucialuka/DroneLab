@@ -13,6 +13,7 @@ import numpy as np
 import torch
 
 from backend.catalog import get_default_robot
+from backend.schemas.models import RewardConfig, RobotSpec
 from backend.config import RUNS_DIR
 from backend.control.dynamic_controller import ControlEngineeringConfig
 from backend.gis import get_default_environment, get_preset_by_id
@@ -102,6 +103,7 @@ def _eval_neural_or_decision_model(
     use_control_prior: bool,
     control_config: ControlEngineeringConfig,
     artifact_path: Optional[str] = None,
+    reward_config: Optional[RewardConfig] = None,
 ) -> Dict[str, Any]:
     rss_before = get_process_rss_mb()
     rss_peak = rss_before
@@ -140,7 +142,7 @@ def _eval_neural_or_decision_model(
     family = entry.family if entry is not None else _NEURAL_AND_DECISION_ARCHS.get(arch, "neural_policy")
     class_name = type(getattr(policy, "backbone", policy)).__name__
 
-    reward_cfg = _default_reward_for_task(task)
+    reward_cfg = reward_config or _default_reward_for_task(task)
     obs = engine.reset(seed=int(seed))
     sd0 = engine.get_state_dict()
     init_dist_goal = float(sd0.get("dist_goal_m", 10.0))
@@ -150,6 +152,7 @@ def _eval_neural_or_decision_model(
     latencies_ms: List[float] = []
     agl_samples: List[float] = []
     total_reward = 0.0
+    reward_components: Dict[str, float] = {}
     collisions = 0
     waypoints_reached = 0
     sim_steps = 0
@@ -174,7 +177,7 @@ def _eval_neural_or_decision_model(
         )
         next_agl = max(0.0, float(engine.pos[2]) - engine.terrain_height(float(engine.pos[0]), float(engine.pos[1])))
         agl_samples.append(next_agl)
-        rew, _ = compute_reward(
+        rew, components = compute_reward(
             reward_cfg,
             prev_dist_goal=prev_dist_goal,
             state_dict=next_sd,
@@ -184,6 +187,8 @@ def _eval_neural_or_decision_model(
         )
         prev_dist_goal = float(next_sd.get("dist_goal_m", 0.0))
         total_reward += float(rew)
+        for component, value in components.items():
+            reward_components[component] = reward_components.get(component, 0.0) + value
         sim_steps += 1
         min_clearance = min(min_clearance, float(next_sd.get("min_lidar_m", 25.0)))
 
@@ -237,6 +242,7 @@ def _eval_neural_or_decision_model(
         "mps_allocated_mb": round(mps_alloc_mb, 2),
         "sim_steps": int(sim_steps),
         "total_reward": round(total_reward, 4),
+        "reward_components": {key: round(value, 4) for key, value in reward_components.items()},
         "goal_progress_m": round(goal_progress_m, 3),
         "final_dist_goal_m": round(prev_dist_goal, 3),
         "min_clearance_m": round(min_clearance, 3),
@@ -262,6 +268,8 @@ def _eval_hf_llm_model(
     control_config: ControlEngineeringConfig,
     tmp_dir: Path,
     external_runner: Optional[LocalLLMRunnerProtocol] = None,
+    robot: Optional[RobotSpec] = None,
+    reward_config: Optional[RewardConfig] = None,
 ) -> Dict[str, Any]:
     runner: LocalLLMRunnerProtocol
     owned_runner = external_runner is None
@@ -295,6 +303,8 @@ def _eval_hf_llm_model(
             output_json=tmp_dir / f"{safe_name}_report.json",
             dataset_pipeline=ds,
             model_runner=runner,
+            robot=robot,
+            reward_config=reward_config or _default_reward_for_task(task),
         )
         collisions = int(rep.get("collisions", 0))
         sim_steps = int(rep.get("sim_steps", 0))
@@ -324,6 +334,7 @@ def _eval_hf_llm_model(
             "mps_allocated_mb": float(rep["mps_allocated_mb"]),
             "sim_steps": sim_steps,
             "total_reward": float(rep["total_reward"]),
+            "reward_components": rep.get("reward_components", {}),
             "goal_progress_m": goal_progress,
             "final_dist_goal_m": float(rep["final_dist_goal_m"]),
             "min_clearance_m": float(rep["min_clearance_m"]),
@@ -365,9 +376,11 @@ def run_multi_model_eval_suite(
     save_to_workspace: bool = True,
     output_json: Optional[Path] = None,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    robot: Optional[RobotSpec] = None,
+    reward_config: Optional[RewardConfig] = None,
 ) -> Dict[str, Any]:
     """Run closed-loop PhysicsEngine evaluations across HF LLMs, neural policies, and decision models."""
-    robot = get_default_robot()
+    robot = robot or get_default_robot()
     env = get_preset_by_id(preset_id) or get_default_environment()
     eff_ctrl_cfg = control_config or _derive_eval_control_config(robot, env, task)
 
@@ -436,6 +449,7 @@ def run_multi_model_eval_suite(
                     use_control_prior=use_control_prior,
                     control_config=eff_ctrl_cfg,
                     artifact_path=art_path,
+                    reward_config=reward_config,
                 )
             else:
                 row = _eval_hf_llm_model(
@@ -450,6 +464,8 @@ def run_multi_model_eval_suite(
                     control_config=eff_ctrl_cfg,
                     tmp_dir=tmp_dir,
                     external_runner=runners.get(mid),
+                    robot=robot,
+                    reward_config=reward_config,
                 )
             results.append(row)
 

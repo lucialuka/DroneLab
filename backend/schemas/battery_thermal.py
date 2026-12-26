@@ -226,6 +226,8 @@ class ThermalConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = True
+    compute_throttling_enabled: bool = True
+    solar_heating_enabled: bool = True
     ambient_temp_c: float = Field(default=20.0, ge=-70.0, le=70.0)
     solar_irradiance_wm2: float = Field(default=450.0, ge=0.0, le=1400.0)
     surface_albedo: float = Field(default=0.20, ge=0.0, le=0.98)

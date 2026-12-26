@@ -1,0 +1,52 @@
+import math
+
+from fastapi.testclient import TestClient
+
+from backend.main import app
+from backend.rl.reward import compute_reward
+from backend.rl.reward_profiles import build_reward_config_for_case, list_reward_profiles
+
+
+def test_each_profile_produces_its_configured_terms():
+    state = {
+        "dist_goal_m": 3.0, "power_w": 100.0, "min_lidar_m": 2.0,
+        "velocity": [3.0, 0.0, 0.0], "position": [2.0, 0.0, 4.0], "goal_position": [5.0, 0.0, 4.0],
+        "battery": {"soc_pct": 30.0, "c_rate": 2.0, "voltage_sag_v": 0.8},
+        "thermal": {"motor_temp_c": 110.0, "battery_temp_c": 60.0, "compute_junction_temp_c": 91.0, "added_latency_ms": 8.0},
+    }
+    profiles = list_reward_profiles()
+    assert len(profiles) == 8
+    for profile in profiles:
+        config = build_reward_config_for_case(profile.id)
+        total, breakdown = compute_reward(config, 3.1, state)
+        assert math.isfinite(total)
+        assert {component.id for component in profile.components} <= set(breakdown)
+        first = profile.components[0].id
+        config.component_enabled[first] = False
+        _, toggled = compute_reward(config, 3.1, state)
+        assert toggled[first] == 0
+    _, avoidance = compute_reward(build_reward_config_for_case("obstacle_avoidance"), 3.1, state)
+    assert avoidance["compute_latency_guard"] < 0
+    _, endurance = compute_reward(build_reward_config_for_case("endurance_energy"), 3.1, state)
+    assert endurance["multi_node_thermal"] < 0
+    assert endurance["c_rate_sag"] < 0
+
+
+def test_reward_api_config_preview_and_invalid_expression():
+    with TestClient(app) as client:
+        profiles = client.get("/api/rl/reward-profiles").json()["profiles"]
+        assert len(profiles) == 8
+        assert client.get("/api/rl/reward-profiles/unknown").status_code == 404
+        payload = {"case_id": "hover_stabilize", "component_enabled": {"position_hold": False}}
+        preview = client.post("/api/rl/reward-preview", json=payload)
+        assert preview.status_code == 200
+        assert preview.json()["components"]["position_hold"] == 0
+        assert client.post("/api/rl/reward-preview", json={**payload, "custom_expression": "unknown_fn(speed)"}).status_code == 422
+
+        current = client.get("/api/rl/config").json()
+        modified = {**current, "reward": {**current["reward"], **payload}}
+        try:
+            assert client.put("/api/rl/config", json=modified).status_code == 200
+            assert client.get("/api/rl/config").json()["reward"]["component_enabled"] == payload["component_enabled"]
+        finally:
+            client.put("/api/rl/config", json=current)

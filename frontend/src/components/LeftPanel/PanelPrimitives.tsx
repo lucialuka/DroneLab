@@ -113,9 +113,9 @@ export function SegmentedBar<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.id)}
-            className={`flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-medium whitespace-nowrap transition-all duration-150 ${
+            className={`flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors duration-150 active:opacity-75 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
               active
-                ? 'bg-ink text-black shadow-xs'
+                ? 'bg-ink text-canvas shadow-xs'
                 : 'text-muted hover:bg-white/[0.06] hover:text-ink'
             }`}
           >
@@ -123,7 +123,7 @@ export function SegmentedBar<T extends string>({
             {opt.badge !== undefined && (
               <span
                 className={`rounded-full px-1 font-mono text-[9.5px] tabular-nums ${
-                  active ? 'bg-black/15 text-black' : 'bg-white/[0.08] text-faint'
+                  active ? 'bg-canvas/15 text-canvas' : 'bg-white/[0.08] text-faint'
                 }`}
               >
                 {opt.badge}

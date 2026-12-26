@@ -144,18 +144,18 @@ export interface BatterySpec {
 
 export interface BatteryTelemetry {
   soc_pct: number
-  voltage_v: number
+  terminal_voltage_v: number
   ocv_v?: number
   voltage_sag_v?: number
   current_a: number
   power_w: number
   remaining_wh?: number
-  temperature_c?: number
+  temp_c?: number
   internal_resistance_ohm?: number
   c_rate?: number
-  soh_pct?: number
+  soh?: number
   failsafe_state: BatteryFailsafeState | string
-  est_remaining_min?: number
+  est_remaining_time_s?: number
 }
 
 export interface ThermalConfig {
@@ -175,9 +175,9 @@ export interface ThermalTelemetry {
   motor_temp_c: number
   esc_temp_c?: number
   battery_temp_c: number
-  compute_temp_c: number
+  compute_junction_temp_c: number
   ambient_temp_c?: number
-  thermal_throttle_factor: number
+  compute_throttle_factor: number
   motor_derating_factor?: number
   battery_cold_derating_factor?: number
   compute_power_w?: number
@@ -199,9 +199,11 @@ export interface EarthThermalConditions {
   solar_irradiance_wm2: number
   albedo: number
   wind_speed_mps: number
+  wind_mps?: [number, number, number]
   wind_direction_deg?: number
   cloud_cover_pct?: number
   time_of_day_hours: number
+  local_solar_hour?: number
   season: EarthSeason
 }
 
@@ -283,6 +285,7 @@ export interface RobotSpec {
   family_name?: string | null
   size_label?: string | null
   size_rank?: number
+  in_warehouse?: boolean
   description: string
   open_source_repo?: string | null
   mass_kg: number
@@ -308,6 +311,7 @@ export interface RobotSpec {
   thermal?: ThermalConfig | null
   model_asset_url?: string | null
   model_format?: string | null
+  model_asset_source?: { id: string; url: string; license: string; has_baked_rotors: boolean } | null
   procedural_style?: string | null
   structure_profile?: RobotStructureProfile
   control_profile?: RobotControlProfile
@@ -704,6 +708,7 @@ export interface SimFrame {
   episode: number
   episode_step: number
   reward: number
+  reward_components?: Record<string, number>
   episode_reward: number
   total_transitions: number
   human_transitions: number
@@ -714,6 +719,8 @@ export interface SimFrame {
   user_data_samples?: number
   active_user_datasets?: number
   sim2real_latency_ms?: number
+  battery?: BatteryTelemetry | null
+  thermal?: ThermalTelemetry | null
   state: SimStateSnapshot
   active_incidents: ActiveIncidentRuntime[]
   events: Record<string, unknown>[]

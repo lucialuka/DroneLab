@@ -1,0 +1,656 @@
+{
+  "version": 1,
+  "coordinate_system": "Three.js right-handed Y-up (+X forward, +Y up, +Z starboard)",
+  "model_count": 36,
+  "total_size_bytes": 2493472,
+  "models": [
+    {
+      "id": "3dr_iris",
+      "filename": "3dr_iris.glb",
+      "url": "/models/drones/3dr_iris.glb",
+      "name": "3DR Iris+",
+      "source_repo": "PX4/PX4-SITL_gazebo-classic",
+      "source_url": "https://github.com/PX4/PX4-SITL_gazebo-classic/tree/main/models/iris",
+      "license": "BSD",
+      "has_baked_rotors": false,
+      "vertices": 1160,
+      "faces": 3986,
+      "size_bytes": 62748,
+      "extents_m": [
+        0.3433,
+        0.1213,
+        0.5463
+      ]
+    },
+    {
+      "id": "amvlab_evtol",
+      "filename": "amvlab_evtol.glb",
+      "url": "/models/drones/amvlab_evtol.glb",
+      "name": "AMVLab Tilt-Wing eVTOL",
+      "source_repo": "amvlab/aircraft-models",
+      "source_url": "https://github.com/amvlab/aircraft-models",
+      "license": "CC-BY-4.0",
+      "has_baked_rotors": false,
+      "vertices": 3956,
+      "faces": 4084,
+      "size_bytes": 97484,
+      "extents_m": [
+        1.6986,
+        0.6504,
+        2.35
+      ]
+    },
+    {
+      "id": "ardu_bicopter",
+      "filename": "ardu_bicopter.glb",
+      "url": "/models/drones/ardu_bicopter.glb",
+      "name": "ArduPilot Dual-Tilt Bicopter",
+      "source_repo": "ArduPilot/SITL_Models",
+      "source_url": "https://github.com/ArduPilot/SITL_Models/tree/master/Gazebo/models/bicopter",
+      "license": "NOASSERTION",
+      "has_baked_rotors": false,
+      "vertices": 1483,
+      "faces": 3795,
+      "size_bytes": 64348,
+      "extents_m": [
+        0.1702,
+        0.1604,
+        0.34
+      ]
+    },
+    {
+      "id": "ardu_mini_talon",
+      "filename": "ardu_mini_talon.glb",
+      "url": "/models/drones/ardu_mini_talon.glb",
+      "name": "X-UAV Mini Talon V-Tail",
+      "source_repo": "ArduPilot/SITL_Models",
+      "source_url": "https://github.com/ArduPilot/SITL_Models/tree/master/Gazebo/models/mini_talon_vtail",
+      "license": "NOASSERTION",
+      "has_baked_rotors": false,
+      "vertices": 1697,
+      "faces": 4694,
+      "size_bytes": 79268,
+      "extents_m": [
+        0.8211,
+        0.2815,
+        1.2875
+      ]
+    },
+    {
+      "id": "ardu_skycat_tvbs",
+      "filename": "ardu_skycat_tvbs.glb",
+      "url": "/models/drones/ardu_skycat_tvbs.glb",
+      "name": "Skycat TVBS Tilt-Vector VTOL",
+      "source_repo": "ArduPilot/SITL_Models",
+      "source_url": "https://github.com/ArduPilot/SITL_Models/tree/master/Gazebo/models/skycat_tvbs",
+      "license": "NOASSERTION",
+      "has_baked_rotors": false,
+      "vertices": 1733,
+      "faces": 4118,
+      "size_bytes": 72788,
+      "extents_m": [
+        0.8062,
+        0.2663,
+        1.4458
+      ]
+    },
+    {
+      "id": "ardu_swan_k1",
+      "filename": "ardu_swan_k1.glb",
+      "url": "/models/drones/ardu_swan_k1.glb",
+      "name": "HEQ Swan-K1 H-Wing Tailsitter",
+      "source_repo": "ArduPilot/SITL_Models",
+      "source_url": "https://github.com/ArduPilot/SITL_Models/tree/master/Gazebo/models/swan_k1_hwing",
+      "license": "NOASSERTION",
+      "has_baked_rotors": false,
+      "vertices": 1990,
+      "faces": 4063,
+      "size_bytes": 73644,
+      "extents_m": [
+        0.4271,
+        0.3275,
+        1.1468
+      ]
+    },
+    {
+      "id": "ardu_zephyr_delta",
+      "filename": "ardu_zephyr_delta.glb",
+      "url": "/models/drones/ardu_zephyr_delta.glb",
+      "name": "ArduPilot Zephyr Delta Wing",
+      "source_repo": "ArduPilot/ardupilot_gazebo",
+      "source_url": "https://github.com/ArduPilot/ardupilot_gazebo/tree/main/models/zephyr",
+      "license": "LGPL-3.0-only",
+      "has_baked_rotors": false,
+      "vertices": 267,
+      "faces": 476,
+      "size_bytes": 9932,
+      "extents_m": [
+        0.7469,
+        0.2748,
+        1.42
+      ]
+    },
+    {
+      "id": "asctec_firefly",
+      "filename": "asctec_firefly.glb",
+      "url": "/models/drones/asctec_firefly.glb",
+      "name": "AscTec Firefly Hexacopter",
+      "source_repo": "ethz-asl/rotors_simulator",
+      "source_url": "https://github.com/ethz-asl/rotors_simulator/tree/master/rotors_description",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1701,
+      "faces": 4089,
+      "size_bytes": 70496,
+      "extents_m": [
+        0.5308,
+        0.2097,
+        0.6036
+      ]
+    },
+    {
+      "id": "asctec_hummingbird",
+      "filename": "asctec_hummingbird.glb",
+      "url": "/models/drones/asctec_hummingbird.glb",
+      "name": "AscTec Hummingbird",
+      "source_repo": "ethz-asl/rotors_simulator",
+      "source_url": "https://github.com/ethz-asl/rotors_simulator/tree/master/rotors_description",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1405,
+      "faces": 4116,
+      "size_bytes": 67264,
+      "extents_m": [
+        0.3394,
+        0.0736,
+        0.3396
+      ]
+    },
+    {
+      "id": "asctec_neo11",
+      "filename": "asctec_neo11.glb",
+      "url": "/models/drones/asctec_neo11.glb",
+      "name": "AscTec Neo 11 Hexacopter",
+      "source_repo": "ethz-asl/rotors_simulator",
+      "source_url": "https://github.com/ethz-asl/rotors_simulator/tree/master/rotors_description",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1032,
+      "faces": 3775,
+      "size_bytes": 58692,
+      "extents_m": [
+        0.5001,
+        0.2437,
+        0.5744
+      ]
+    },
+    {
+      "id": "asctec_neo9",
+      "filename": "asctec_neo9.glb",
+      "url": "/models/drones/asctec_neo9.glb",
+      "name": "AscTec Neo 9 Hexacopter",
+      "source_repo": "ethz-asl/rotors_simulator",
+      "source_url": "https://github.com/ethz-asl/rotors_simulator/tree/master/rotors_description",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1032,
+      "faces": 3775,
+      "size_bytes": 58688,
+      "extents_m": [
+        0.4311,
+        0.2101,
+        0.4951
+      ]
+    },
+    {
+      "id": "asctec_pelican",
+      "filename": "asctec_pelican.glb",
+      "url": "/models/drones/asctec_pelican.glb",
+      "name": "AscTec Pelican",
+      "source_repo": "ethz-asl/rotors_simulator",
+      "source_url": "https://github.com/ethz-asl/rotors_simulator/tree/master/rotors_description",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1517,
+      "faces": 4073,
+      "size_bytes": 68096,
+      "extents_m": [
+        0.52,
+        0.2111,
+        0.5192
+      ]
+    },
+    {
+      "id": "bitcraze_crazyflie_2",
+      "filename": "bitcraze_crazyflie_2.glb",
+      "url": "/models/drones/bitcraze_crazyflie_2.glb",
+      "name": "Bitcraze Crazyflie 2",
+      "source_repo": "google-deepmind/mujoco_menagerie",
+      "source_url": "https://github.com/google-deepmind/mujoco_menagerie/tree/main/bitcraze_crazyflie_2",
+      "license": "MIT",
+      "has_baked_rotors": false,
+      "vertices": 1681,
+      "faces": 3290,
+      "size_bytes": 63064,
+      "extents_m": [
+        0.0919,
+        0.0271,
+        0.0853
+      ]
+    },
+    {
+      "id": "ctu_mrs_naki",
+      "filename": "ctu_mrs_naki.glb",
+      "url": "/models/drones/ctu_mrs_naki.glb",
+      "name": "CTU-MRS NAKI Hexacopter",
+      "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
+      "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/custom/naki",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1880,
+      "faces": 3980,
+      "size_bytes": 72096,
+      "extents_m": [
+        0.8901,
+        0.3564,
+        0.9389
+      ]
+    },
+    {
+      "id": "ctu_mrs_robofly",
+      "filename": "ctu_mrs_robofly.glb",
+      "url": "/models/drones/ctu_mrs_robofly.glb",
+      "name": "CTU-MRS RoboFly",
+      "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
+      "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/robofly",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1247,
+      "faces": 3938,
+      "size_bytes": 63240,
+      "extents_m": [
+        0.2597,
+        0.2678,
+        0.235
+      ]
+    },
+    {
+      "id": "cvar_racing_quad",
+      "filename": "cvar_racing_quad.glb",
+      "url": "/models/drones/cvar_racing_quad.glb",
+      "name": "Aerostack2 CVAR Racing Quad",
+      "source_repo": "aerostack2/aerostack2",
+      "source_url": "https://github.com/aerostack2/aerostack2/tree/main/as2_simulation_assets/as2_gazebo_assets/models/quadrotor_cvar_racing",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1454,
+      "faces": 3289,
+      "size_bytes": 57908,
+      "extents_m": [
+        0.25,
+        0.096,
+        0.2485
+      ]
+    },
+    {
+      "id": "dji_f330",
+      "filename": "dji_f330.glb",
+      "url": "/models/drones/dji_f330.glb",
+      "name": "DJI FlameWheel F330",
+      "source_repo": "aerostack2/aerostack2",
+      "source_url": "https://github.com/aerostack2/aerostack2/tree/main/as2_simulation_assets/as2_gazebo_assets/models/f330",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1516,
+      "faces": 3495,
+      "size_bytes": 61128,
+      "extents_m": [
+        0.33,
+        0.1267,
+        0.328
+      ]
+    },
+    {
+      "id": "dji_f450",
+      "filename": "dji_f450.glb",
+      "url": "/models/drones/dji_f450.glb",
+      "name": "DJI FlameWheel F450",
+      "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
+      "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/dji/f450",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 2335,
+      "faces": 5503,
+      "size_bytes": 96580,
+      "extents_m": [
+        0.4488,
+        0.0636,
+        0.4488
+      ]
+    },
+    {
+      "id": "dji_f550",
+      "filename": "dji_f550.glb",
+      "url": "/models/drones/dji_f550.glb",
+      "name": "DJI FlameWheel F550",
+      "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
+      "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/dji/f550",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 2003,
+      "faces": 5151,
+      "size_bytes": 88368,
+      "extents_m": [
+        0.4781,
+        0.0527,
+        0.5467
+      ]
+    },
+    {
+      "id": "dji_mavic_2_pro",
+      "filename": "dji_mavic_2_pro.glb",
+      "url": "/models/drones/dji_mavic_2_pro.glb",
+      "name": "DJI Mavic 2 Pro",
+      "source_repo": "cyberbotics/webots",
+      "source_url": "https://github.com/cyberbotics/webots/tree/master/projects/robots/dji/mavic",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 2016,
+      "faces": 4305,
+      "size_bytes": 78428,
+      "extents_m": [
+        0.2818,
+        0.0942,
+        0.3509
+      ]
+    },
+    {
+      "id": "eth_techpod",
+      "filename": "eth_techpod.glb",
+      "url": "/models/drones/eth_techpod.glb",
+      "name": "ETH Techpod Long-Endurance Glider",
+      "source_repo": "ethz-asl/rotors_simulator",
+      "source_url": "https://github.com/ethz-asl/rotors_simulator/tree/master/rotors_description/meshes/techpod",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1848,
+      "faces": 4299,
+      "size_bytes": 75532,
+      "extents_m": [
+        1.0776,
+        0.3011,
+        2.5855
+      ]
+    },
+    {
+      "id": "hector_quadrotor",
+      "filename": "hector_quadrotor.glb",
+      "url": "/models/drones/hector_quadrotor.glb",
+      "name": "TU Darmstadt Hector Quadrotor",
+      "source_repo": "tu-darmstadt-ros-pkg/hector_quadrotor",
+      "source_url": "https://github.com/tu-darmstadt-ros-pkg/hector_quadrotor",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 300,
+      "faces": 540,
+      "size_bytes": 11076,
+      "extents_m": [
+        0.55,
+        0.1547,
+        0.55
+      ]
+    },
+    {
+      "id": "holybro_x500_v2",
+      "filename": "holybro_x500_v2.glb",
+      "url": "/models/drones/holybro_x500_v2.glb",
+      "name": "Holybro X500 V2",
+      "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
+      "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/x500v2",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 2129,
+      "faces": 4570,
+      "size_bytes": 84492,
+      "extents_m": [
+        0.4982,
+        0.3363,
+        0.498
+      ]
+    },
+    {
+      "id": "parrot_ardrone_2",
+      "filename": "parrot_ardrone_2.glb",
+      "url": "/models/drones/parrot_ardrone_2.glb",
+      "name": "Parrot AR.Drone 2.0",
+      "source_repo": "gsilano/BebopS",
+      "source_url": "https://github.com/gsilano/BebopS",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1520,
+      "faces": 3566,
+      "size_bytes": 62052,
+      "extents_m": [
+        0.52,
+        0.1152,
+        0.5122
+      ]
+    },
+    {
+      "id": "parrot_bebop_2",
+      "filename": "parrot_bebop_2.glb",
+      "url": "/models/drones/parrot_bebop_2.glb",
+      "name": "Parrot Bebop 2",
+      "source_repo": "gsilano/BebopS",
+      "source_url": "https://github.com/gsilano/BebopS",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 908,
+      "faces": 3933,
+      "size_bytes": 59104,
+      "extents_m": [
+        0.3297,
+        0.1404,
+        0.3763
+      ]
+    },
+    {
+      "id": "px4_believer_twin",
+      "filename": "px4_believer_twin.glb",
+      "url": "/models/drones/px4_believer_twin.glb",
+      "name": "PX4 Believer Twin-Motor Mapping UAV",
+      "source_repo": "PX4/PX4-SITL_gazebo-classic",
+      "source_url": "https://github.com/PX4/PX4-SITL_gazebo-classic/tree/main/models/believer",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 1393,
+      "faces": 3996,
+      "size_bytes": 66464,
+      "extents_m": [
+        1.1676,
+        0.4434,
+        1.9555
+      ]
+    },
+    {
+      "id": "px4_bluerov2_heavy",
+      "filename": "px4_bluerov2_heavy.glb",
+      "url": "/models/drones/px4_bluerov2_heavy.glb",
+      "name": "BlueRobotics BlueROV2 Heavy",
+      "source_repo": "PX4/PX4-gazebo-models",
+      "source_url": "https://github.com/PX4/PX4-gazebo-models/tree/main/models/uuv_bluerov2_heavy",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1831,
+      "faces": 3761,
+      "size_bytes": 68128,
+      "extents_m": [
+        0.4555,
+        0.2531,
+        0.575
+      ]
+    },
+    {
+      "id": "px4_omnicopter",
+      "filename": "px4_omnicopter.glb",
+      "url": "/models/drones/px4_omnicopter.glb",
+      "name": "PX4 6-DoF Omnicopter",
+      "source_repo": "PX4/PX4-gazebo-models",
+      "source_url": "https://github.com/PX4/PX4-gazebo-models/tree/main/models/omnicopter",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1615,
+      "faces": 4347,
+      "size_bytes": 72556,
+      "extents_m": [
+        0.5146,
+        0.5158,
+        0.5154
+      ]
+    },
+    {
+      "id": "px4_quadtailsitter",
+      "filename": "px4_quadtailsitter.glb",
+      "url": "/models/drones/px4_quadtailsitter.glb",
+      "name": "PX4 QuadTailsitter VTOL",
+      "source_repo": "PX4/PX4-gazebo-models",
+      "source_url": "https://github.com/PX4/PX4-gazebo-models/tree/main/models/quadtailsitter",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1838,
+      "faces": 3770,
+      "size_bytes": 68316,
+      "extents_m": [
+        0.5139,
+        0.3406,
+        1.0983
+      ]
+    },
+    {
+      "id": "px4_rc_cessna",
+      "filename": "px4_rc_cessna.glb",
+      "url": "/models/drones/px4_rc_cessna.glb",
+      "name": "PX4 RC Cessna Fixed-Wing",
+      "source_repo": "PX4/PX4-gazebo-models",
+      "source_url": "https://github.com/PX4/PX4-gazebo-models/tree/main/models/rc_cessna",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 2027,
+      "faces": 3963,
+      "size_bytes": 73656,
+      "extents_m": [
+        1.0174,
+        0.3327,
+        1.4
+      ]
+    },
+    {
+      "id": "px4_standard_vtol",
+      "filename": "px4_standard_vtol.glb",
+      "url": "/models/drones/px4_standard_vtol.glb",
+      "name": "PX4 Standard VTOL QuadPlane",
+      "source_repo": "PX4/PX4-gazebo-models",
+      "source_url": "https://github.com/PX4/PX4-gazebo-models/tree/main/models/standard_vtol",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1938,
+      "faces": 3972,
+      "size_bytes": 72720,
+      "extents_m": [
+        0.9073,
+        0.2992,
+        2.0989
+      ]
+    },
+    {
+      "id": "px4_vision",
+      "filename": "px4_vision.glb",
+      "url": "/models/drones/px4_vision.glb",
+      "name": "Holybro PX4 Vision",
+      "source_repo": "PX4/PX4-gazebo-models",
+      "source_url": "https://github.com/PX4/PX4-gazebo-models/tree/main/models/px4vision",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1116,
+      "faces": 3557,
+      "size_bytes": 57080,
+      "extents_m": [
+        0.285,
+        0.2747,
+        0.329
+      ]
+    },
+    {
+      "id": "skydio_x2",
+      "filename": "skydio_x2.glb",
+      "url": "/models/drones/skydio_x2.glb",
+      "name": "Skydio X2",
+      "source_repo": "google-deepmind/mujoco_menagerie",
+      "source_url": "https://github.com/google-deepmind/mujoco_menagerie/tree/main/skydio_x2",
+      "license": "Apache-2.0",
+      "has_baked_rotors": false,
+      "vertices": 3554,
+      "faces": 2554,
+      "size_bytes": 74292,
+      "extents_m": [
+        0.3259,
+        0.13,
+        0.38
+      ]
+    },
+    {
+      "id": "tarot_t650",
+      "filename": "tarot_t650.glb",
+      "url": "/models/drones/tarot_t650.glb",
+      "name": "Tarot T650 Sport",
+      "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
+      "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/tarot/t650",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 2032,
+      "faces": 4253,
+      "size_bytes": 77192,
+      "extents_m": [
+        0.65,
+        0.0356,
+        0.65
+      ]
+    },
+    {
+      "id": "tdrones_m690b",
+      "filename": "tdrones_m690b.glb",
+      "url": "/models/drones/tdrones_m690b.glb",
+      "name": "T-Drones M690B",
+      "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
+      "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/t_drones/m690b",
+      "license": "BSD-3-Clause",
+      "has_baked_rotors": false,
+      "vertices": 1733,
+      "faces": 3967,
+      "size_bytes": 70956,
+      "extents_m": [
+        0.6899,
+        0.2796,
+        0.6899
+      ]
+    },
+    {
+      "id": "yuneec_typhoon_h480",
+      "filename": "yuneec_typhoon_h480.glb",
+      "url": "/models/drones/yuneec_typhoon_h480.glb",
+      "name": "Yuneec Typhoon H480",
+      "source_repo": "PX4/PX4-SITL_gazebo-classic",
+      "source_url": "https://github.com/PX4/PX4-SITL_gazebo-classic/tree/main/models/typhoon_h480",
+      "license": "BSD",
+      "has_baked_rotors": false,
+      "vertices": 3072,
+      "faces": 8010,
+      "size_bytes": 135596,
+      "extents_m": [
+        0.4141,
+        0.2685,
+        0.4729
+      ]
+    }
+  ]
+}

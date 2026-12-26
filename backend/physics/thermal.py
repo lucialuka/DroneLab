@@ -63,6 +63,9 @@ def compute_input_from_robot(robot: RobotSpec) -> OnboardComputeThermalInput:
         tdp_w, idle_w = 4.0, 1.0
     if robot.battery.compute_power_w > 0.5:
         tdp_w = max(tdp_w, float(robot.battery.compute_power_w))
+    configured_tdp = (robot.thermal.compute_tdp_w if robot.thermal else None) or edge.tdp_w
+    if configured_tdp is not None:
+        tdp_w = float(np.clip(configured_tdp, 1.0, 200.0))
     cam_res = robot.sensors.camera_resolution or [640, 480]
     cam_px = int(max(1, cam_res[0]) * max(1, cam_res[1])) if len(cam_res) >= 2 else 640 * 480
     prec = str(edge.precision or "fp16")
@@ -93,7 +96,7 @@ def compute_input_from_robot(robot: RobotSpec) -> OnboardComputeThermalInput:
 def thermal_config_from_robot_and_env(robot: RobotSpec, env: EnvironmentSpec) -> ThermalConfig:
     """Build a platform- & environment-scaled ThermalConfig."""
     amb = float(env.physics.temperature_c)
-    et = env.source_metadata.get("earth_thermal") if isinstance(env.source_metadata, dict) else None
+    et = env.earth_thermal.model_dump() if env.earth_thermal else env.source_metadata.get("earth_thermal")
     solar = float(et.get("solar_irradiance_wm2", 450.0)) if isinstance(et, dict) else (
         0.0 if env.weather == "night" else (180.0 if env.weather in ("overcast", "fog", "rain") else 550.0)
     )
@@ -106,6 +109,34 @@ def thermal_config_from_robot_and_env(robot: RobotSpec, env: EnvironmentSpec) ->
     batt_c = float(np.clip(batt_mass_est * 950.0, 40.0, 15000.0))
     exposed_area = float(np.clip(robot.dimensions_m[0] * robot.dimensions_m[1] * 0.35, 0.01, 2.5))
 
+    settings = robot.thermal
+    kwargs: Dict[str, Any] = {}
+    cooling = (settings.cooling_profile if settings else None) or robot.edge_target.cooling_profile
+    if cooling:
+        kwargs["compute_cooling_mode"] = {
+            "passive": "passive_heatsink", "heatsink": "passive_heatsink",
+            "propwash": "propwash_ducted", "active_fan": "active_fan",
+        }[cooling]
+    if settings:
+        motor_max = float(np.clip(settings.motor_max_temp_c or 140.0, 80.0, 220.0))
+        motor_start = float(np.clip(settings.motor_derate_start_c or 105.0, 60.0, motor_max - 1.0))
+        battery_hot = float(np.clip(settings.battery_max_temp_c or 55.0, 35.0, 80.0))
+        start = float(np.clip(settings.compute_throttle_temp_c or 82.0, 50.0, 110.0))
+        shutdown = float(np.clip(settings.compute_shutdown_temp_c or 105.0, start + 2.0, 135.0))
+        kwargs.update(
+            motor_max_temp_c=motor_max,
+            motor_derate_start_c=motor_start,
+            motor_burnout_temp_c=max(160.0, motor_max + 20.0),
+            battery_hot_derate_c=battery_hot,
+            battery_runaway_c=max(65.0, battery_hot + 10.0),
+            battery_cold_derate_c=float(np.clip(settings.battery_min_temp_c, -20.0, 25.0))
+            if settings.battery_min_temp_c is not None else 10.0,
+            compute_throttle_start_c=start,
+            compute_throttle_max_c=min(shutdown - 1.0, max(65.0, start + 16.0)),
+            compute_shutdown_c=shutdown,
+            compute_throttling_enabled=settings.thermal_throttling_enabled is not False,
+            solar_heating_enabled=settings.solar_heating_enabled is not False,
+        )
     return ThermalConfig(
         enabled=True,
         ambient_temp_c=amb,
@@ -115,6 +146,7 @@ def thermal_config_from_robot_and_env(robot: RobotSpec, env: EnvironmentSpec) ->
         motor_thermal_capacitance_j_per_k=round(motor_c, 2),
         battery_thermal_capacitance_j_per_k=round(batt_c, 2),
         compute_input=compute_input_from_robot(robot),
+        **kwargs,
     )
 
 
@@ -276,7 +308,7 @@ class ThermalModel:
 
         # 2. Compute junction thermal throttling curve -> TOPS drop & latency increase
         tj = float(self.compute_junction_temp_c)
-        if tj <= cfg.compute_throttle_start_c:
+        if not cfg.compute_throttling_enabled or tj <= cfg.compute_throttle_start_c:
             tf = 1.0
         elif tj < cfg.compute_throttle_max_c:
             frac = (tj - cfg.compute_throttle_start_c) / max(1.0, cfg.compute_throttle_max_c - cfg.compute_throttle_start_c)
@@ -347,7 +379,10 @@ class ThermalModel:
             return self._last_telemetry
 
         # Solar radiative heating (direct + ground-reflected albedo)
-        eff_solar_wm2 = float(cfg.solar_irradiance_wm2) * (1.0 + 0.30 * float(cfg.surface_albedo))
+        eff_solar_wm2 = (
+            float(cfg.solar_irradiance_wm2) * (1.0 + 0.30 * float(cfg.surface_albedo))
+            if cfg.solar_heating_enabled else 0.0
+        )
         total_solar_w = float(cfg.drone_solar_absorptivity) * eff_solar_wm2 * float(cfg.drone_exposed_area_m2)
         q_solar_motor_each = (0.25 * total_solar_w) / max(1, self.num_motors)
         q_solar_batt = 0.45 * total_solar_w
