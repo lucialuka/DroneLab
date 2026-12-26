@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -36,9 +36,6 @@ from backend.physics.control_mixer import (
     _quat_to_rotmat,
     compute_derived_metrics,
 )
-from backend.gis.realworld.builder import load_realworld_sampler_and_collision
-from backend.gis.realworld.collision import RealWorldCollisionWorld
-from backend.gis.realworld.terrain import TerrainSampler
 from backend.physics.battery import BatteryManagementSystem
 from backend.physics.incidents import IncidentManager
 from backend.physics.propulsion import motor_target_speed
@@ -51,6 +48,10 @@ from backend.schemas.battery_thermal import (
     ThermalConfig,
 )
 from backend.schemas.models import EnvironmentSpec, RobotSpec, SimFrame, SimStateSnapshot
+
+if TYPE_CHECKING:
+    from backend.gis.realworld.collision import RealWorldCollisionWorld
+    from backend.gis.realworld.terrain import TerrainSampler
 
 logger = logging.getLogger("dronelab.physics.engine")
 
@@ -303,6 +304,8 @@ class PhysicsEngine:
 
     def _rebuild_env_cache(self) -> None:
         if self.env.real_world_scene_id:
+            from backend.gis.realworld.builder import load_realworld_sampler_and_collision
+
             scene, sampler, collision = load_realworld_sampler_and_collision(self.env.real_world_scene_id)
             self._rw_scene = scene
             self._rw_sampler = sampler
