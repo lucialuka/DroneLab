@@ -502,7 +502,6 @@ export const api = {
     }),
 
   sshStatus: () => requestJson<SSHRemoteStatus & Record<string, unknown>>('/api/ssh/status'),
-  sshStop: () => requestJson<Record<string, unknown>>('/api/ssh/stop', { method: 'POST' }),
   sshPull: () => requestJson<Record<string, unknown>>('/api/ssh/import-data', { method: 'POST' }),
 
   // Dataset

@@ -1443,19 +1443,21 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     })
   },
   stopTrainingAndReset: async () => {
-    const { computeTarget, sshRemoteStatus } = get()
     get().resetLocalSimStateImmediate()
-    if (computeTarget === 'remote_ssh' || sshRemoteStatus.running) {
-      api.sshStop().catch(() => {})
+    const res = await api.stopRL()
+    const remote = res.remote_stopped as { stopped?: boolean; error?: string } | null | undefined
+    if (remote?.stopped) {
       set((s) => ({
         sshRemoteStatus: {
           ...s.sshRemoteStatus,
           running: false,
-          message: 'Remote training stopped & local viewport reset',
+          message: 'Remote training stopped',
         },
       }))
+    } else if (remote?.stopped === false) {
+      void get().refreshSshStatus()
+      throw new Error(remote.error || 'Could not stop remote training.')
     }
-    const res = await api.stopRL()
     const maybeState =
       res && typeof res.state === 'object' && res.state !== null
         ? (res.state as SimStateSnapshot)

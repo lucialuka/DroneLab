@@ -104,9 +104,8 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   const activeStage = useDroneLabStore((s) => s.activeStage)
   const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
   const simFrame = useDroneLabStore((s) => s.simFrame)
-  const storeSshStatus = useDroneLabStore(
-    (s) => (s as unknown as Record<string, unknown>).sshStatus,
-  )
+  const storeSshStatus = useDroneLabStore((s) => s.sshRemoteStatus)
+  const stopTrainingAndReset = useDroneLabStore((s) => s.stopTrainingAndReset)
   const wsConnected = useDroneLabStore((s) => s.wsConnected)
   const manualControlState = useDroneLabStore((s) => s.manualControlState)
   const setManualControlState = useDroneLabStore((s) => s.setManualControlState)
@@ -226,7 +225,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
     setInlineError(null)
     try {
       if (isTraining || isPaused) {
-        const stopped = await api.stopRL()
+        const stopped = await stopTrainingAndReset()
         if (typeof stopped.mode === 'string') setBackendMode(stopped.mode)
         else setBackendMode('stopped')
       } else {

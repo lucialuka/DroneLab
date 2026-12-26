@@ -333,13 +333,16 @@ def test_online_rl_manager_eval_preview_and_fixed_dt_loop(tmp_path: Path) -> Non
     mgr.stop()
 
     # Verify async _run_loop accumulator advances exact integer multiples of FIXED_CONTROL_DT
-    async def run_brief_loop() -> None:
+    async def run_brief_loop() -> float:
         eng.reset(seed=42)
         mgr.start_eval_preview()
         await asyncio.sleep(0.14)
+        preview_time = eng.t
         mgr.stop()
+        return preview_time
 
-    asyncio.run(run_brief_loop())
-    steps_run = round(eng.t / FIXED_CONTROL_DT)
+    preview_time = asyncio.run(run_brief_loop())
+    steps_run = round(preview_time / FIXED_CONTROL_DT)
     assert steps_run >= 2
-    assert eng.t == pytest.approx(steps_run * FIXED_CONTROL_DT, abs=1e-6)
+    assert preview_time == pytest.approx(steps_run * FIXED_CONTROL_DT, abs=1e-6)
+    assert eng.t == pytest.approx(0.0, abs=1e-9)

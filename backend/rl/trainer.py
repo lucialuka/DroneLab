@@ -1312,12 +1312,12 @@ class OnlineRLManager:
         }
 
     def start_eval_preview(self) -> Dict[str, Any]:
+        if self.is_remote_ssh_active():
+            return self.get_status()
         with self._lock:
             if self.policy is not None:
                 self.eval_policy_active = True
-            self.mode = "preview"
-        self._ensure_loop()
-        return self.get_status()
+        return self.start_preview()
 
     def _build_checkpoint_payload(self) -> Dict[str, Any]:
         assert self.policy is not None
