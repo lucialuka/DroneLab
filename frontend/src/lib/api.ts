@@ -2,6 +2,7 @@ import type {
   AIOAuthStatus,
   AIProgressEvent,
   AIStatus,
+  ComponentOverrideMap,
   ComputeBudgetSummary,
   ControlNudgeRequest,
   ControlNudgeResponse,
@@ -10,12 +11,14 @@ import type {
   DatasetAnalyticsResponse,
   DatasetIntegrityReport,
   DatasetSummary,
+  DerivedMetrics,
   EarthSeason,
   EarthThermalConditions,
   EnvironmentSpec,
   EpisodeRow,
   EvalReportsResponse,
   ExportConfig,
+  FitLevel,
   GeoBBox,
   HardwareRealismValidation,
   HeadlessTrainRequest,
@@ -45,11 +48,16 @@ import type {
   RewardProfileSpec,
   RLConfig,
   RobotCatalogResponse,
+  RobotComponentDescriptor,
+  RobotComponentParamSpec,
   RobotSpec,
   SSHConfig,
   SSHRemoteStatus,
+  StageId,
   SysIDFitRequest,
   SysIDFitResponse,
+  TrainingReadinessCheck,
+  TrainingReadinessReport,
   TransitionRow,
   UserDatasetConfigPatch,
   UserDatasetDetailResponse,
@@ -117,6 +125,106 @@ async function requestJson<T>(url: string, init?: RequestInit & { timeoutMs?: nu
   return (await res.json()) as T
 }
 
+function normalizeComponentDescriptors(raw: unknown): RobotComponentDescriptor[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((item) => {
+    const d = item as Record<string, unknown>
+    const rawParams = Array.isArray(d.params) ? d.params : []
+    const params: RobotComponentParamSpec[] = rawParams.map((pItem) => {
+      const p = pItem as Record<string, unknown>
+      const rawChoices = Array.isArray(p.choices) ? p.choices : undefined
+      const choices = rawChoices?.map((c) => {
+        if (c && typeof c === 'object' && 'value' in (c as Record<string, unknown>)) {
+          const obj = c as Record<string, unknown>
+          return { value: String(obj.value), label: String(obj.label ?? obj.value) }
+        }
+        return { value: String(c), label: String(c) }
+      })
+      return {
+        key: String(p.key ?? ''),
+        label: String(p.label ?? p.key ?? ''),
+        value: (p.value as number | boolean | string) ?? 0,
+        min: typeof p.min === 'number' ? p.min : undefined,
+        max: typeof p.max === 'number' ? p.max : undefined,
+        step: typeof p.step === 'number' ? p.step : undefined,
+        unit: typeof p.unit === 'string' ? p.unit : undefined,
+        kind: (p.kind === 'boolean' || p.kind === 'choice' ? p.kind : 'number') as RobotComponentParamSpec['kind'],
+        ...(choices ? { choices } : {}),
+      }
+    })
+    return {
+      id: String(d.id ?? ''),
+      label: String(d.label ?? d.id ?? ''),
+      icon: typeof d.icon === 'string' ? d.icon : undefined,
+      summary: String(d.summary ?? ''),
+      supports_per_actuator: Boolean(d.supports_per_actuator),
+      params,
+    }
+  })
+}
+
+function normalizeReadinessReport(raw: Record<string, unknown>): TrainingReadinessReport {
+  const mapCheck = (c: unknown, idx: number, fallbackSeverity: 'error' | 'warning'): TrainingReadinessCheck => {
+    if (typeof c === 'string') {
+      return {
+        id: `${fallbackSeverity}_${idx}`,
+        group: 'parameters',
+        label: fallbackSeverity === 'error' ? 'Issue' : 'Warning',
+        ok: false,
+        severity: fallbackSeverity,
+        message: c,
+      }
+    }
+    const obj = (c ?? {}) as Record<string, unknown>
+    const groupRaw = String(obj.group ?? 'parameters')
+    const group: TrainingReadinessCheck['group'] =
+      groupRaw === 'robot' || groupRaw === 'environment' || groupRaw === 'model' || groupRaw === 'parameters'
+        ? groupRaw
+        : 'parameters'
+    const status = String(obj.status ?? '')
+    const ok = typeof obj.ok === 'boolean' ? obj.ok : status === 'pass' || status === 'ok'
+    const severity: 'error' | 'warning' =
+      obj.severity === 'warning' || status === 'warn' ? 'warning' : obj.severity === 'error' || status === 'fail' ? 'error' : fallbackSeverity
+    const code = typeof obj.code === 'string' ? obj.code : undefined
+    const fixStage: StageId | undefined =
+      obj.fixStage === 'device' || obj.fixStage === 'world' || obj.fixStage === 'train' || obj.fixStage === 'dataset'
+        ? obj.fixStage
+        : group === 'robot'
+          ? 'device'
+          : group === 'environment'
+            ? 'world'
+            : 'train'
+    const rawLabel = typeof obj.label === 'string' && obj.label.trim() ? obj.label : code ? code.replace(/_/g, ' ') : group
+    return {
+      id: typeof obj.id === 'string' && obj.id ? obj.id : `${group}_${code ?? idx}`,
+      group,
+      label: rawLabel,
+      ok,
+      severity,
+      message: String(obj.message ?? ''),
+      code,
+      fixStage,
+    }
+  }
+  const checks = Array.isArray(raw.checks) ? raw.checks.map((c, i) => mapCheck(c, i, 'error')) : []
+  const blocking_issues = Array.isArray(raw.blocking_issues)
+    ? raw.blocking_issues.map((c, i) => mapCheck(c, i, 'error'))
+    : checks.filter((c) => !c.ok && c.severity === 'error')
+  const warnings = Array.isArray(raw.warnings)
+    ? raw.warnings.map((c, i) => mapCheck(c, i, 'warning'))
+    : checks.filter((c) => !c.ok && c.severity === 'warning')
+  const fitRaw = String(raw.fit_level ?? 'fit')
+  const fit_level: FitLevel = fitRaw === 'not_fit' || fitRaw === 'barely_fit' ? fitRaw : 'fit'
+  return {
+    ready: Boolean(raw.ready),
+    checks,
+    blocking_issues,
+    warnings,
+    fit_level,
+    summary: String(raw.summary ?? ''),
+  }
+}
+
 export const api = {
   // Health
   health: () => requestJson<HealthResponse>('/api/health'),
@@ -147,6 +255,46 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(robot),
     }),
+
+  getRobotComponents: () =>
+    requestJson<{
+      robot_id: string
+      base_robot_id: string
+      customized: boolean
+      component_overrides: ComponentOverrideMap
+      components: unknown[]
+      derived_metrics: DerivedMetrics
+    }>('/api/robots/active/components').then((res) => ({
+      ...res,
+      components: normalizeComponentDescriptors(res.components),
+    })),
+
+  patchRobotComponent: (
+    componentId: string,
+    payload: { params: Record<string, unknown>; actuator_ids?: string[]; variant_name?: string },
+  ) =>
+    requestJson<{
+      robot: RobotSpec
+      components: unknown[]
+      diff?: Record<string, unknown>
+    }>(`/api/robots/active/components/${encodeURIComponent(componentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }).then((res) => ({
+      ...res,
+      components: normalizeComponentDescriptors(res.components),
+    })),
+
+  resetRobotCustomization: () =>
+    requestJson<{
+      robot: RobotSpec
+      components: unknown[]
+    }>('/api/robots/active/reset-customization', {
+      method: 'POST',
+    }).then((res) => ({
+      ...res,
+      components: normalizeComponentDescriptors(res.components),
+    })),
 
   uploadRobotCad: (file: File) => {
     const fd = new FormData()
@@ -314,11 +462,22 @@ export const api = {
         : data
     const valid =
       res.ok && body.valid !== false && body.rejected !== true && body.ok !== false
+    const fitRaw = typeof body.fit_level === 'string' ? body.fit_level : undefined
+    const fit_level: FitLevel | undefined =
+      fitRaw === 'fit' || fitRaw === 'barely_fit' || fitRaw === 'not_fit' ? fitRaw : undefined
+    const warnings = Array.isArray(body.warnings) ? body.warnings.map((w) => String(w)) : []
     return {
       valid,
       rejected: !valid,
+      fit_level,
+      fit_label: typeof body.fit_label === 'string' ? body.fit_label : undefined,
+      fit_ratios:
+        body.fit_ratios && typeof body.fit_ratios === 'object'
+          ? (body.fit_ratios as Record<string, number>)
+          : undefined,
+      warnings,
       status: valid
-        ? Array.isArray(body.warnings) && body.warnings.length > 0
+        ? fit_level === 'barely_fit' || warnings.length > 0
           ? 'warning'
           : 'compatible'
         : 'rejected',
@@ -338,6 +497,13 @@ export const api = {
       budget: (body.budget ?? body.compute_budget) as ComputeBudgetSummary,
     }
   },
+
+  getTrainingReadiness: (payload?: Record<string, unknown>) =>
+    requestJson<Record<string, unknown>>('/api/rl/readiness', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+      timeoutMs: 8000,
+    }).then((res) => normalizeReadinessReport(res)),
 
   getComputeBudget: () =>
     requestJson<ComputeBudgetSummary | { budget: ComputeBudgetSummary }>('/api/rl/compute-budget', {
