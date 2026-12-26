@@ -1092,7 +1092,7 @@ export function DeviceStageCustomizer({
       {/* Resting Single-Row Translucent Bottom Component Dock */}
       <nav
         aria-label="Robot component customizer"
-        className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full border border-white/[0.12] bg-panel/85 p-1 backdrop-blur-xl"
+        className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-20px)] -translate-x-1/2 items-center gap-px overflow-x-auto rounded-full border border-white/[0.12] bg-panel/85 px-1 py-0.5 backdrop-blur-xl"
         style={{
           boxShadow:
             'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 14px 36px -14px rgba(0, 0, 0, 0.72)',
@@ -1110,13 +1110,13 @@ export function DeviceStageCustomizer({
               onClick={() => onSelectComponent(active ? null : comp.id)}
               title={comp.summary || comp.label}
               aria-pressed={active}
-              className={`relative flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors duration-150 ${
+              className={`relative flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[10.5px] font-medium whitespace-nowrap transition-colors duration-150 ${
                 active
                   ? 'bg-ink text-canvas shadow-xs'
                   : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
               }`}
             >
-              <HugeiconsIcon icon={IconComp} className="size-3.5 shrink-0" />
+              <HugeiconsIcon icon={IconComp} className="size-3 shrink-0" />
               <span>{label}</span>
               {modified && (
                 <span
@@ -1130,33 +1130,34 @@ export function DeviceStageCustomizer({
 
         {hasGlbMesh && (
           <>
-            <div className="mx-1 h-4 w-px shrink-0 bg-white/[0.12]" aria-hidden />
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-white/[0.12]" aria-hidden />
             <button
               type="button"
               onClick={() => onToggleForceParametric(!forceParametric)}
               aria-pressed={forceParametric || selectedComponentId !== null}
+              aria-label="Toggle interactive parametric rig"
               title="Toggle interactive parametric rig for baked 3D mesh"
-              className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[10.5px] font-semibold whitespace-nowrap transition-colors duration-150 ${
+              className={`flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[10px] font-semibold whitespace-nowrap transition-colors duration-150 ${
                 forceParametric || selectedComponentId !== null
                   ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/35'
                   : 'text-white/60 hover:bg-white/[0.08] hover:text-white'
               }`}
             >
               <HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
-              <span>Parametric</span>
+              <span>Param</span>
             </button>
           </>
         )}
 
         {customized && (
           <>
-            <div className="mx-1 h-4 w-px shrink-0 bg-white/[0.12]" aria-hidden />
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-white/[0.12]" aria-hidden />
             <button
               type="button"
               onClick={handleReset}
               disabled={resetting}
               title="Reset robot to stock catalog dimensions and components"
-              className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold whitespace-nowrap text-white/70 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white disabled:opacity-45"
+              className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-1.5 text-[10px] font-semibold whitespace-nowrap text-white/70 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white disabled:opacity-45"
             >
               <HugeiconsIcon icon={RotateLeft01Icon} className="size-3 shrink-0" />
               <span>{resetting ? '…' : 'Reset'}</span>
