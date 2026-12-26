@@ -16,6 +16,15 @@ from typing import Any, Dict, List, Optional
 from backend.ai.lucia.attachments import MESH_EXTS, Attachment
 from backend.ai.providers import build_fallback_patch
 from backend.catalog import search_robots
+from backend.catalog.customizer import (
+    _current_arm_length,
+    _current_leg_height,
+    _current_wheel_radius,
+    _current_wingspan,
+    get_body_component_id,
+    get_category_group,
+    get_component_overrides,
+)
 from backend.gis import list_presets
 
 _NUMBER = r"(-?\d+(?:\.\d+)?)"
@@ -97,8 +106,234 @@ def _match_catalog_robot(text: str) -> Optional[str]:
     return None
 
 
+def _to_meters(value: float, unit: Optional[str]) -> float:
+    u = (unit or "m").lower().strip()
+    if u in ("cm", "centimeter", "centimeters"):
+        return round(value * 0.01, 5)
+    if u in ("mm", "millimeter", "millimeters"):
+        return round(value * 0.001, 5)
+    if u in ("in", "inch", "inches", '"'):
+        return round(value * 0.0254, 5)
+    return round(value, 5)
+
+
+def _plan_component_customizations(text: str, robot: Any) -> tuple[List[Dict[str, Any]], bool, bool]:
+    """Return (actions, handled_prop_diameter, handled_payload_kg) for natural customization requests."""
+    out: List[Dict[str, Any]] = []
+    handled_prop = False
+    handled_payload = False
+    group = get_category_group(robot) if robot is not None else "multirotor"
+    body_cid = get_body_component_id(robot) if robot is not None else "frame"
+    overrides = get_component_overrides(robot) if robot is not None else {}
+
+    # Reset customization to stock catalog spec
+    if re.search(
+        r"\b(?:reset|restore|revert)\b.*\b(?:to\s+stock|stock\s+(?:drone|robot|spec|config)|customiz(?:ation|ations|ed))\b",
+        text,
+    ):
+        out.append(_action("reset_robot_customization"))
+        return out, True, True
+
+    # Prop guards (on arms for multirotors, wings for fixed-wing/VTOL)
+    guard_cid = "wings" if group == "fixed_wing_vtol" else "arms"
+    if re.search(r"\b(?:add|enable|attach|with|put\s+on|install)\b.*\bprop(?:eller)?\s*guards?\b", text):
+        out.append(_action("customize_robot_component", component=guard_cid, params={"prop_guard": True}))
+    elif re.search(r"\b(?:remove|disable|detach|without|take\s+off|strip)\b.*\bprop(?:eller)?\s*guards?\b", text):
+        out.append(_action("customize_robot_component", component=guard_cid, params={"prop_guard": False}))
+
+    # Arms length (relative % or absolute m/cm/mm/in)
+    arm_params: Dict[str, Any] = {}
+    m_arm_pct = re.search(
+        r"\b(?:arms?|arm\s+length)\b.{0,24}?" + _NUMBER + r"\s*%\s*(longer|shorter|bigger|smaller|more|less)\b",
+        text,
+    ) or re.search(
+        r"\b(increase|lengthen|extend|shorten|decrease|reduce)\s+(?:the\s+)?(?:arms?|arm\s+length)\b.{0,20}?" + _NUMBER + r"\s*%",
+        text,
+    )
+    if m_arm_pct:
+        if m_arm_pct.group(1) in ("increase", "lengthen", "extend", "shorten", "decrease", "reduce"):
+            verb, pct = m_arm_pct.group(1), float(m_arm_pct.group(2))
+            sign = -1.0 if verb in ("shorten", "decrease", "reduce") else 1.0
+        else:
+            pct, word = float(m_arm_pct.group(1)), m_arm_pct.group(2)
+            sign = -1.0 if word in ("shorter", "smaller", "less") else 1.0
+        cur_arm = _current_arm_length(robot) if robot is not None else 0.25
+        arm_params["arm_length_m"] = round(max(0.03, min(3.0, cur_arm * (1.0 + sign * pct / 100.0))), 4)
+    else:
+        m_arm_abs = re.search(
+            r"\b(?:arm\s+length|arms?)\b.{0,20}?(?:to|=|of|at)?\s*" + _NUMBER + r"\s*(mm|cm|m|in|inch|inches)?\b",
+            text,
+        )
+        if m_arm_abs and re.search(r"\b(set|make|change|arm\s+length|to|m|cm|mm|in|inch)\b", text) and not re.search(r"\b\d+\s*arms?\b", text):
+            val = float(m_arm_abs.group(1))
+            unit = m_arm_abs.group(2)
+            if unit or "arm length" in text:
+                arm_params["arm_length_m"] = _to_meters(val, unit)
+    if arm_params:
+        out.append(_action("customize_robot_component", component="arms", params=arm_params))
+
+    # Wingspan (fixed-wing / VTOL)
+    wing_params: Dict[str, Any] = {}
+    m_wing_pct = re.search(
+        r"\b(?:wings?|wingspan)\b.{0,24}?" + _NUMBER + r"\s*%\s*(wider|longer|shorter|narrower|bigger|smaller)\b",
+        text,
+    )
+    if m_wing_pct:
+        pct, word = float(m_wing_pct.group(1)), m_wing_pct.group(2)
+        sign = -1.0 if word in ("shorter", "narrower", "smaller") else 1.0
+        cur_span = _current_wingspan(robot) if robot is not None else 1.6
+        wing_params["wingspan_m"] = round(max(0.3, min(12.0, cur_span * (1.0 + sign * pct / 100.0))), 4)
+    else:
+        m_wing_abs = re.search(
+            r"\bwingspan\b.{0,16}?(?:to|=|of|at)?\s*" + _NUMBER + r"\s*(mm|cm|m)?\b",
+            text,
+        )
+        if m_wing_abs:
+            wing_params["wingspan_m"] = _to_meters(float(m_wing_abs.group(1)), m_wing_abs.group(2))
+    if wing_params:
+        out.append(_action("customize_robot_component", component="wings", params=wing_params))
+
+    # Propellers (diameter in inches or meters + blade count)
+    prop_params: Dict[str, Any] = {}
+    m_blade = re.search(r"\b([234])\s*[- ]?\s*blades?\b", text)
+    m_prop_in = re.search(_NUMBER + r"\s*(?:inch|inches|in|\")\s*(?:[234]\s*[- ]?\s*blades?\s*)?prop(?:eller)?s?\b", text) or (
+        re.search(r"\bprop(?:eller)?s?\b.{0,24}?" + _NUMBER + r"\s*(?:inch|inches|in|\")\b", text)
+    )
+    m_prop_m = re.search(r"\bprop(?:eller)?s?\b.{0,24}?" + _NUMBER + r"\s*(cm|mm|m)\b", text)
+    if m_blade:
+        prop_params["blade_count"] = int(m_blade.group(1))
+    if m_prop_in and (m_blade or re.search(r"\b(change|switch|upgrade|replace|set)\b.*\bprop", text) or re.search(r"\bprops\b|\bpropellers\b", text)):
+        prop_params["prop_diameter_in"] = round(float(m_prop_in.group(1)), 3)
+        handled_prop = True
+    elif m_prop_m and (m_blade or re.search(r"\b(change|switch|upgrade|replace|set)\b.*\bprop", text) or re.search(r"\bprops\b|\bpropellers\b", text)):
+        prop_params["prop_diameter_m"] = _to_meters(float(m_prop_m.group(1)), m_prop_m.group(2))
+        handled_prop = True
+    if prop_params:
+        out.append(_action("customize_robot_component", component="propellers", params=prop_params))
+
+    # Landing gear
+    gear_params: Dict[str, Any] = {}
+    m_gear_h = re.search(r"\b(?:landing\s+gear|skids?)\b.{0,20}?\bheight\b.{0,12}?" + _NUMBER + r"\s*(mm|cm|m)?\b", text) or re.search(
+        r"\b(?:landing\s+gear|skids?)\b.{0,16}?" + _NUMBER + r"\s*(mm|cm|m)\s*(?:tall|high)\b", text
+    )
+    m_gear_w = re.search(r"\b(?:landing\s+gear|skids?)\b.{0,20}?\bwidth\b.{0,12}?" + _NUMBER + r"\s*(mm|cm|m)?\b", text)
+    m_gear_l = re.search(r"\b(?:landing\s+gear|skids?)\b.{0,20}?\blength\b.{0,12}?" + _NUMBER + r"\s*(mm|cm|m)?\b", text)
+    if m_gear_h:
+        gear_params["skid_height_m"] = _to_meters(float(m_gear_h.group(1)), m_gear_h.group(2))
+    if m_gear_w:
+        gear_params["skid_width_m"] = _to_meters(float(m_gear_w.group(1)), m_gear_w.group(2))
+    if m_gear_l:
+        gear_params["skid_length_m"] = _to_meters(float(m_gear_l.group(1)), m_gear_l.group(2))
+    if gear_params:
+        out.append(_action("customize_robot_component", component="landing_gear", params=gear_params))
+
+    # Body dimensions (frame / chassis / hull / fuselage / torso)
+    body_match = re.search(r"\b(frame|chassis|hull|fuselage|torso)\b", text)
+    if body_match:
+        dim_params: Dict[str, Any] = {}
+        explicit_body = body_match.group(1)
+        m_wide = re.search(r"\b" + explicit_body + r"\b.{0,20}?" + _NUMBER + r"\s*(mm|cm|m)?\s*wide\b", text) or re.search(
+            r"\b" + explicit_body + r"\b.{0,16}?\bwidth\b.{0,12}?" + _NUMBER + r"\s*(mm|cm|m)?\b", text
+        )
+        m_long = re.search(r"\b" + explicit_body + r"\b.{0,20}?" + _NUMBER + r"\s*(mm|cm|m)?\s*long\b", text) or re.search(
+            r"\b" + explicit_body + r"\b.{0,16}?\blength\b.{0,12}?" + _NUMBER + r"\s*(mm|cm|m)?\b", text
+        )
+        m_tall = re.search(r"\b" + explicit_body + r"\b.{0,20}?" + _NUMBER + r"\s*(mm|cm|m)?\s*(?:tall|high)\b", text) or re.search(
+            r"\b" + explicit_body + r"\b.{0,16}?\bheight\b.{0,12}?" + _NUMBER + r"\s*(mm|cm|m)?\b", text
+        )
+        if m_wide:
+            dim_params["width_m"] = _to_meters(float(m_wide.group(1)), m_wide.group(2))
+        if m_long:
+            dim_params["length_m"] = _to_meters(float(m_long.group(1)), m_long.group(2))
+        if m_tall:
+            dim_params["height_m"] = _to_meters(float(m_tall.group(1)), m_tall.group(2))
+        if dim_params:
+            # Prefer explicit component when compatible, otherwise active robot's body component
+            target_body = explicit_body if robot is None or explicit_body == body_cid else body_cid
+            out.append(_action("customize_robot_component", component=target_body, params=dim_params))
+
+    # Payload & gimbal (mount offsets and payload mass)
+    pg_params: Dict[str, Any] = {}
+    pg_ov = overrides.get("payload_gimbal", {})
+    m_pg_move = re.search(
+        r"\b(?:move|shift|slide)\b.{0,16}?\b(?:payload|gimbal|camera)\b.{0,12}?\b(forward|ahead|front|back|backward|aft|rear|up|down)\b.{0,10}?"
+        + _NUMBER
+        + r"\s*(mm|cm|m)?\b",
+        text,
+    )
+    if m_pg_move:
+        direction, dist_raw, unit = m_pg_move.group(1), float(m_pg_move.group(2)), m_pg_move.group(3)
+        delta = _to_meters(dist_raw, unit)
+        if direction in ("forward", "ahead", "front"):
+            cur_x = float(pg_ov.get("mount_x_offset_m", 0.0))
+            pg_params["mount_x_offset_m"] = round(max(-1.5, min(1.5, cur_x + delta)), 5)
+        elif direction in ("back", "backward", "aft", "rear"):
+            cur_x = float(pg_ov.get("mount_x_offset_m", 0.0))
+            pg_params["mount_x_offset_m"] = round(max(-1.5, min(1.5, cur_x - delta)), 5)
+        elif direction == "up":
+            cur_z = float(pg_ov.get("mount_z_offset_m", 0.0))
+            pg_params["mount_z_offset_m"] = round(max(-1.0, min(1.0, cur_z + delta)), 5)
+        elif direction == "down":
+            cur_z = float(pg_ov.get("mount_z_offset_m", 0.0))
+            pg_params["mount_z_offset_m"] = round(max(-1.0, min(1.0, cur_z - delta)), 5)
+    m_payload = re.search(r"\bpayload\b.{0,14}?(?:to|=|of|:)?\s*" + _NUMBER + r"\s*kg\b", text)
+    if m_payload:
+        pg_params["payload_kg"] = round(float(m_payload.group(1)), 4)
+        handled_payload = True
+    if pg_params:
+        out.append(_action("customize_robot_component", component="payload_gimbal", params=pg_params))
+
+    # Wheels (UGV rover)
+    wheel_params: Dict[str, Any] = {}
+    m_wr = re.search(r"\bwheel\s+radius\b.{0,16}?(?:to|=|of|at)?\s*" + _NUMBER + r"\s*(mm|cm|m)?\b", text)
+    if m_wr:
+        wheel_params["wheel_radius_m"] = _to_meters(float(m_wr.group(1)), m_wr.group(2))
+    else:
+        m_w_pct = re.search(r"\bwheels?\b.{0,20}?" + _NUMBER + r"\s*%\s*(bigger|larger|smaller)\b", text)
+        if m_w_pct:
+            pct, word = float(m_w_pct.group(1)), m_w_pct.group(2)
+            sign = -1.0 if word == "smaller" else 1.0
+            cur_wr = _current_wheel_radius(robot) if robot is not None else 0.1
+            wheel_params["wheel_radius_m"] = round(max(0.03, min(1.0, cur_wr * (1.0 + sign * pct / 100.0))), 4)
+    m_wb = re.search(r"\bwheelbase\b.{0,14}?(?:to|=|of|at)?\s*" + _NUMBER + r"\s*(mm|cm|m)?\b", text)
+    if m_wb and group == "ugv_rover":
+        wheel_params["wheelbase_m"] = _to_meters(float(m_wb.group(1)), m_wb.group(2))
+    m_tw = re.search(r"\btrack\s+width\b.{0,14}?(?:to|=|of|at)?\s*" + _NUMBER + r"\s*(mm|cm|m)?\b", text)
+    if m_tw and group == "ugv_rover":
+        wheel_params["track_width_m"] = _to_meters(float(m_tw.group(1)), m_tw.group(2))
+    if wheel_params:
+        out.append(_action("customize_robot_component", component="wheels", params=wheel_params))
+
+    # Legs (quadruped / humanoid)
+    leg_params: Dict[str, Any] = {}
+    m_leg_h = re.search(r"\blegs?\b.{0,20}?" + _NUMBER + r"\s*(mm|cm|m)?\s*(?:tall|high|long)\b", text) or re.search(
+        r"\bleg\s+height\b.{0,16}?(?:to|=|of|at)?\s*" + _NUMBER + r"\s*(mm|cm|m)?\b", text
+    )
+    if m_leg_h:
+        leg_params["leg_height_m"] = _to_meters(float(m_leg_h.group(1)), m_leg_h.group(2))
+    else:
+        m_leg_pct = re.search(r"\blegs?\b.{0,20}?" + _NUMBER + r"\s*%\s*(taller|longer|shorter)\b", text)
+        if m_leg_pct:
+            pct, word = float(m_leg_pct.group(1)), m_leg_pct.group(2)
+            sign = -1.0 if word == "shorter" else 1.0
+            cur_lh = _current_leg_height(robot, overrides) if robot is not None else 0.7
+            leg_params["leg_height_m"] = round(max(0.15, min(2.5, cur_lh * (1.0 + sign * pct / 100.0))), 4)
+    m_stance = re.search(r"\bstance\s+width\b.{0,14}?(?:to|=|of|at)?\s*" + _NUMBER + r"\s*(mm|cm|m)?\b", text)
+    if m_stance:
+        leg_params["stance_width_m"] = _to_meters(float(m_stance.group(1)), m_stance.group(2))
+    if leg_params:
+        out.append(_action("customize_robot_component", component="legs", params=leg_params))
+
+    return out, handled_prop, handled_payload
+
+
 def plan_offline(message: str, attachments: List[Attachment], ctx: Any = None) -> List[Dict[str, Any]]:
-    del ctx  # reserved for future context-aware planning
+    robot = None
+    if ctx is not None:
+        try:
+            robot = ctx.robot
+        except Exception:
+            robot = None
     text = message.lower().strip()
     actions: List[Dict[str, Any]] = []
 
@@ -151,6 +386,9 @@ def plan_offline(message: str, attachments: List[Attachment], ctx: Any = None) -
         if cat_id is not None:
             actions.append(_action("load_catalog_robot", robot_id=cat_id))
 
+        cust_actions, handled_prop, handled_payload = _plan_component_customizations(text, robot) if not attachments else ([], False, False)
+        actions.extend(cust_actions)
+
         rotors = _find(r"(\d+)\s*(?:rotors|motors|arms)\b", text)
         if rotors is None and re.search(r"\b(place|layout|add)\b.*\b(motors|rotors)\b", text):
             rotors = next((n for word, n in count_words.items() if word in text), 4)
@@ -158,8 +396,8 @@ def plan_offline(message: str, attachments: List[Attachment], ctx: Any = None) -
             actions.append(_action("layout_rotors", count=int(rotors)))
 
         kv = _find(r"\bkv\s*(?:to|=|of|:)?\s*" + _NUMBER, text) or _find(_NUMBER + r"\s*kv\b", text)
-        prop_in = _find(_NUMBER + r"\s*(?:inch|in|\")\s*prop", text)
-        prop_m = _find(r"\bprop(?:eller)?\s*(?:diameter)?\s*(?:to|=)?\s*" + _NUMBER + r"\s*m\b", text)
+        prop_in = None if handled_prop else _find(_NUMBER + r"\s*(?:inch|in|\")\s*prop", text)
+        prop_m = None if handled_prop else _find(r"\bprop(?:eller)?\s*(?:diameter)?\s*(?:to|=)?\s*" + _NUMBER + r"\s*m\b", text)
         rpm = _find(r"\bmax\s*rpm\s*(?:to|=|of)?\s*" + _NUMBER, text)
         twr = _find(r"\b(?:twr|thrust[- ]to[- ]weight)\s*(?:ratio)?\s*(?:to|=|of)?\s*" + _NUMBER, text)
         if any(v is not None for v in (kv, prop_in, prop_m, rpm, twr)):
@@ -172,7 +410,7 @@ def plan_offline(message: str, attachments: List[Attachment], ctx: Any = None) -
             ))
 
         mass = _find(r"\b(?:mass|weight|weighs?)\s*(?:to|=|of|:)?\s*" + _NUMBER + r"\s*kg", text)
-        payload = _find(r"\bpayload\s*(?:to|=|of|:)?\s*" + _NUMBER + r"\s*kg", text)
+        payload = None if handled_payload else _find(r"\bpayload\s*(?:to|=|of|:)?\s*" + _NUMBER + r"\s*kg", text)
         if mass is not None or payload is not None:
             actions.append(_action("update_robot", mass_kg=mass, payload_kg=payload))
 

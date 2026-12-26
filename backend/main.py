@@ -64,8 +64,16 @@ from backend.schemas.models import (
     TerrainData,
     TreeSpec,
 )
+from backend.catalog.customizer import (
+    apply_component_customization,
+    get_base_robot_id,
+    get_component_overrides,
+    get_robot_components,
+    is_robot_customized,
+    reset_robot_customization,
+)
 from backend.local_security import LocalAppGuard
-from backend.sim_state import apply_manual_patch, apply_world_asset, sync_rl_env, sync_rl_robot
+from backend.sim_state import apply_manual_patch, apply_robot, apply_world_asset, sync_rl_env, sync_rl_robot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("dronelab.main")
@@ -402,9 +410,65 @@ async def get_robot_catalog(
     }
 
 
+class CustomizeComponentRequest(BaseModel):
+    params: Dict[str, Any] = Field(default_factory=dict)
+    actuator_ids: Optional[List[str]] = None
+    variant_name: Optional[str] = None
+
+
 @app.get("/api/robots/active")
 async def get_active_robot() -> Dict[str, Any]:
     return app.state.active_robot.model_dump()
+
+
+@app.get("/api/robots/active/components")
+async def get_active_robot_components() -> Dict[str, Any]:
+    robot: RobotSpec = app.state.active_robot
+    dm = robot.derived_metrics or compute_derived_metrics(robot)
+    return {
+        "robot_id": robot.id,
+        "base_robot_id": get_base_robot_id(robot),
+        "customized": is_robot_customized(robot),
+        "component_overrides": get_component_overrides(robot),
+        "components": get_robot_components(robot),
+        "derived_metrics": dm.model_dump(),
+    }
+
+
+@app.patch("/api/robots/active/components/{component_id}")
+async def customize_active_robot_component(
+    component_id: str,
+    body: CustomizeComponentRequest,
+) -> Dict[str, Any]:
+    try:
+        updated, diff = apply_component_customization(
+            app.state.active_robot,
+            component_id,
+            body.params,
+            actuator_ids=body.actuator_ids,
+            variant_name=body.variant_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    updated = apply_robot(app, updated)
+    return {
+        "robot": updated.model_dump(),
+        "components": get_robot_components(updated),
+        "diff": diff,
+    }
+
+
+@app.post("/api/robots/active/reset-customization")
+async def reset_active_robot_customization() -> Dict[str, Any]:
+    try:
+        stock = reset_robot_customization(app.state.active_robot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    stock = apply_robot(app, stock)
+    return {
+        "robot": stock.model_dump(),
+        "components": get_robot_components(stock),
+    }
 
 
 @app.put("/api/robots/active")
