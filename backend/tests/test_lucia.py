@@ -31,12 +31,17 @@ def of(evs: List[Dict[str, Any]], kind: str) -> List[Dict[str, Any]]:
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch):
     monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "off")
+    monkeypatch.setenv("DRONELAB_LOCAL_LLM_AUTODETECT", "0")
     for name in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "DRONELAB_PUBLIC_MODE", "LUCIA_RELAY_ENABLED"):
         monkeypatch.delenv(name, raising=False)
+    llm.clear_relay_health_cache()
+    llm.clear_local_llm_cache()
     monkeypatch.setattr(llm, "resolve_connection", lambda: llm.Connection("offline"))
     reset_rate_limits()
     relay.reset_limits()
     yield
+    llm.clear_relay_health_cache()
+    llm.clear_local_llm_cache()
     reset_rate_limits()
     relay.reset_limits()
 

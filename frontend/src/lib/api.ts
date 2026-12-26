@@ -2,6 +2,7 @@ import type {
   AIOAuthStatus,
   AIProgressEvent,
   AIStatus,
+  ComputeBudgetSummary,
   ControlNudgeRequest,
   ControlNudgeResponse,
   ControlStatusResponse,
@@ -9,11 +10,14 @@ import type {
   DatasetAnalyticsResponse,
   DatasetIntegrityReport,
   DatasetSummary,
+  EarthSeason,
+  EarthThermalConditions,
   EnvironmentSpec,
   EpisodeRow,
   EvalReportsResponse,
   ExportConfig,
   GeoBBox,
+  HardwareRealismValidation,
   HeadlessTrainRequest,
   HealthResponse,
   HFDownloadJob,
@@ -27,6 +31,7 @@ import type {
   Local1BExperimentRequest,
   LocalModelItem,
   ManualExtractionResult,
+  ModelCatalogEntry,
   ModelSelectRequest,
   ModelSelectResponse,
   ModelsCatalogResponse,
@@ -36,10 +41,13 @@ import type {
   ParallelCollectRequest,
   PolicyEvalRequest,
   PolicyEvalResponse,
+  RewardPreviewResponse,
+  RewardProfileSpec,
   RLConfig,
   RobotCatalogResponse,
   RobotSpec,
   SSHConfig,
+  SSHRemoteStatus,
   SysIDFitRequest,
   SysIDFitResponse,
   TransitionRow,
@@ -50,6 +58,24 @@ import type {
 } from '@/types/dronelab'
 
 import { apiUrl } from '@/lib/runtimeConfig'
+
+type StopRLBeforeHook = () => void
+type StopRLAfterHook = (res?: Record<string, unknown>) => void
+
+const stopRLBeforeHooks = new Set<StopRLBeforeHook>()
+const stopRLAfterHooks = new Set<StopRLAfterHook>()
+
+export function registerStopRLHooks(hooks: {
+  beforeStop?: StopRLBeforeHook
+  afterStop?: StopRLAfterHook
+}): () => void {
+  if (hooks.beforeStop) stopRLBeforeHooks.add(hooks.beforeStop)
+  if (hooks.afterStop) stopRLAfterHooks.add(hooks.afterStop)
+  return () => {
+    if (hooks.beforeStop) stopRLBeforeHooks.delete(hooks.beforeStop)
+    if (hooks.afterStop) stopRLAfterHooks.delete(hooks.afterStop)
+  }
+}
 
 async function requestJson<T>(url: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const { timeoutMs, ...fetchInit } = init ?? {}
@@ -180,6 +206,30 @@ export const api = {
       body: JSON.stringify(req),
     }),
 
+  // Global Earth Thermal Conditions (Req #9)
+  getEarthThermal: (params: {
+    lat: number
+    lon: number
+    elevation_m?: number
+    time_of_day_hours?: number
+    season?: EarthSeason
+    location_name?: string
+  }) => {
+    const sp = new URLSearchParams()
+    sp.set('lat', String(params.lat))
+    sp.set('lon', String(params.lon))
+    if (params.elevation_m !== undefined) sp.set('elevation_m', String(params.elevation_m))
+    if (params.time_of_day_hours !== undefined) {
+      sp.set('time_of_day_hours', String(params.time_of_day_hours))
+    }
+    if (params.season) sp.set('season', params.season)
+    if (params.location_name) sp.set('location_name', params.location_name)
+    return requestJson<EarthThermalConditions | { earth_thermal: EarthThermalConditions }>(
+      `/api/world/earth-thermal?${sp.toString()}`,
+      { timeoutMs: 8000 },
+    ).then((res) => ('earth_thermal' in res ? res.earth_thermal : res))
+  },
+
   // RL Control
   getRLConfig: () => requestJson<RLConfig>('/api/rl/config'),
   updateRLConfig: (cfg: RLConfig) =>
@@ -196,9 +246,120 @@ export const api = {
     }),
   pauseRL: () => requestJson<Record<string, unknown>>('/api/rl/pause', { method: 'POST' }),
   resumeRL: () => requestJson<Record<string, unknown>>('/api/rl/resume', { method: 'POST' }),
-  stopRL: () =>
-    requestJson<Record<string, unknown>>('/api/rl/stop', { method: 'POST', timeoutMs: 12000 }),
+  stopRL: async () => {
+    stopRLBeforeHooks.forEach((fn) => {
+      try {
+        fn()
+      } catch {
+        // never block stop call
+      }
+    })
+    const res = await requestJson<Record<string, unknown>>('/api/rl/stop', {
+      method: 'POST',
+      timeoutMs: 12000,
+    })
+    stopRLAfterHooks.forEach((fn) => {
+      try {
+        fn(res)
+      } catch {
+        // ignore listener failure
+      }
+    })
+    return res
+  },
   previewSim: () => requestJson<Record<string, unknown>>('/api/rl/sim/preview', { method: 'POST' }),
+
+  // Ranked RL Models (Req #2), Hardware Realism Validation & Compute Budget (Req #8)
+  getRankedRLModels: async (): Promise<ModelCatalogEntry[]> => {
+    try {
+      const res = await requestJson<
+        ModelCatalogEntry[] | { models?: ModelCatalogEntry[]; items?: ModelCatalogEntry[] }
+      >('/api/rl/models', { timeoutMs: 6000 })
+      const list = Array.isArray(res) ? res : (res.models ?? res.items ?? [])
+      return [...list].sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
+    } catch {
+      const cat = await requestJson<ModelsCatalogResponse>('/api/models/catalog', {
+        timeoutMs: 6000,
+      })
+      return [...(cat.models ?? [])].sort((a, b) => (b.param_count ?? 0) - (a.param_count ?? 0))
+    }
+  },
+
+  validateRLConfig: async (payload: {
+    robot?: RobotSpec
+    rl_config?: Partial<RLConfig>
+    model_id?: string | null
+    execution_target?: 'local' | 'remote_ssh'
+  }): Promise<HardwareRealismValidation | null> => {
+    const res = await fetch(apiUrl('/api/rl/validate-config'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (res.status === 404 || res.status === 405) return null
+    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null
+    if (!data) return null
+    const body =
+      typeof data.detail === 'object' && data.detail !== null
+        ? (data.detail as Record<string, unknown>)
+        : data
+    const valid =
+      res.ok && body.valid !== false && body.rejected !== true && body.ok !== false
+    return {
+      valid,
+      rejected: !valid,
+      status: valid
+        ? Array.isArray(body.warnings) && body.warnings.length > 0
+          ? 'warning'
+          : 'compatible'
+        : 'rejected',
+      reason: String(
+        body.reason ??
+          body.message ??
+          body.error ??
+          (valid ? 'Compatible with onboard drone compute' : 'Incompatible with onboard drone compute'),
+      ),
+      bottleneck: (body.bottleneck as string | null) ?? null,
+      issues: Array.isArray(body.issues) ? (body.issues as HardwareRealismValidation['issues']) : [],
+      recommended_model_ids: Array.isArray(body.recommended_model_ids)
+        ? (body.recommended_model_ids as string[])
+        : Array.isArray(body.compatible_models)
+          ? (body.compatible_models as string[])
+          : [],
+      budget: (body.budget ?? body.compute_budget) as ComputeBudgetSummary,
+    }
+  },
+
+  getComputeBudget: () =>
+    requestJson<ComputeBudgetSummary | { budget: ComputeBudgetSummary }>('/api/rl/compute-budget', {
+      timeoutMs: 5000,
+    }).then((res) => ('budget' in res ? res.budget : res)),
+
+  // Tailored Per-Case Reward Profiles (Req #12)
+  getRewardProfiles: () =>
+    requestJson<RewardProfileSpec[] | { profiles: RewardProfileSpec[] }>(
+      '/api/rl/reward-profiles',
+      { timeoutMs: 6000 },
+    ).then((res) => (Array.isArray(res) ? res : (res.profiles ?? []))),
+
+  getRewardProfile: (caseId: string) =>
+    requestJson<RewardProfileSpec | { profile: RewardProfileSpec }>(
+      `/api/rl/reward-profiles/${encodeURIComponent(caseId)}`,
+      { timeoutMs: 6000 },
+    ).then((res) => ('profile' in res ? res.profile : res)),
+
+  previewReward: (payload: {
+    case_id: string
+    component_weights?: Record<string, number>
+    component_enabled?: Record<string, boolean>
+    shaping_params?: Record<string, number>
+    custom_expression?: string
+  }) =>
+    requestJson<RewardPreviewResponse>('/api/rl/reward-preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 6000,
+    }),
 
   startParallelCollect: (req: ParallelCollectRequest) =>
     requestJson<{ job_id: string; status: string }>('/api/rl/collect-parallel', {
@@ -330,7 +491,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  sshStatus: () => requestJson<Record<string, unknown>>('/api/ssh/status'),
+  sshStatus: () => requestJson<SSHRemoteStatus & Record<string, unknown>>('/api/ssh/status'),
   sshStop: () => requestJson<Record<string, unknown>>('/api/ssh/stop', { method: 'POST' }),
   sshPull: () => requestJson<Record<string, unknown>>('/api/ssh/pull', { method: 'POST' }),
 

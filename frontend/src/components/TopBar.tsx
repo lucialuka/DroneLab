@@ -3,6 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
   Alert02Icon,
+  BookOpen01Icon,
   CpuIcon,
   Database01Icon,
   DroneIcon,
@@ -12,6 +13,7 @@ import {
   PauseIcon,
   PlayIcon,
   RotateLeft01Icon,
+  ServerStack01Icon,
   SidebarLeft01Icon,
   SidebarRight01Icon,
   StopIcon,
@@ -37,10 +39,74 @@ const STAGE_OPTIONS = [
   { value: 'dataset' as StageId, label: 'Dataset', icon: <HugeiconsIcon icon={Database01Icon} /> },
 ]
 
-export function TopBar() {
+interface TopBarProps {
+  onOpenGuide?: () => void
+  guideOpen?: boolean
+}
+
+interface SshIndicatorState {
+  connected: boolean
+  host: string
+  status: string
+}
+
+function asRecord(val: unknown): Record<string, unknown> | null {
+  return val && typeof val === 'object' ? (val as Record<string, unknown>) : null
+}
+
+function extractSshState(
+  simFrame: unknown,
+  rlStatus: Record<string, unknown> | null,
+  sshPoll: Record<string, unknown> | null,
+  storeSsh: unknown,
+): SshIndicatorState {
+  const frameRec = asRecord(simFrame)
+  const telemetryRec = asRecord(frameRec?.telemetry)
+  const frameSsh = asRecord(frameRec?.ssh) ?? asRecord(telemetryRec?.ssh)
+  const storeRec = asRecord(storeSsh)
+
+  const connected = Boolean(
+    storeRec?.connected === true ||
+      storeRec?.active === true ||
+      storeRec?.remote_mode === true ||
+      frameRec?.execution_mode === 'remote_ssh' ||
+      frameRec?.remote_ssh === true ||
+      frameRec?.ssh_active === true ||
+      frameSsh?.connected === true ||
+      telemetryRec?.execution_mode === 'remote_ssh' ||
+      rlStatus?.execution_mode === 'remote_ssh' ||
+      rlStatus?.remote_ssh === true ||
+      rlStatus?.ssh_active === true ||
+      rlStatus?.ssh_connected === true ||
+      sshPoll?.connected === true ||
+      sshPoll?.active === true ||
+      sshPoll?.remote_mode === true ||
+      sshPoll?.status === 'running',
+  )
+
+  const host =
+    (typeof storeRec?.host === 'string' && storeRec.host) ||
+    (typeof frameSsh?.host === 'string' && frameSsh.host) ||
+    (typeof sshPoll?.host === 'string' && sshPoll.host) ||
+    (typeof rlStatus?.ssh_host === 'string' && rlStatus.ssh_host) ||
+    ''
+
+  const status =
+    (typeof sshPoll?.status === 'string' && sshPoll.status) ||
+    (typeof storeRec?.status === 'string' && storeRec.status) ||
+    (typeof frameSsh?.status === 'string' && frameSsh.status) ||
+    (connected ? 'connected' : 'idle')
+
+  return { connected, host, status }
+}
+
+export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   const activeStage = useDroneLabStore((s) => s.activeStage)
   const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
   const simFrame = useDroneLabStore((s) => s.simFrame)
+  const storeSshStatus = useDroneLabStore(
+    (s) => (s as unknown as Record<string, unknown>).sshStatus,
+  )
   const wsConnected = useDroneLabStore((s) => s.wsConnected)
   const manualControlState = useDroneLabStore((s) => s.manualControlState)
   const setManualControlState = useDroneLabStore((s) => s.setManualControlState)
@@ -63,10 +129,13 @@ export function TopBar() {
   const [resetPoseOnNew, setResetPoseOnNew] = useState(true)
   const [inlineError, setInlineError] = useState<string | null>(null)
   const [backendMode, setBackendMode] = useState<string | null>(null)
+  const [rlStatusSnapshot, setRlStatusSnapshot] = useState<Record<string, unknown> | null>(null)
+  const [sshPollSnapshot, setSshPollSnapshot] = useState<Record<string, unknown> | null>(null)
 
   const mode = simFrame?.mode ?? backendMode ?? 'preview'
   const isTraining = mode === 'training' || backendMode === 'training'
   const isPaused = mode === 'paused' || backendMode === 'paused'
+  const sshState = extractSshState(simFrame, rlStatusSnapshot, sshPollSnapshot, storeSshStatus)
 
   useEffect(() => {
     let alive = true
@@ -74,6 +143,7 @@ export function TopBar() {
       try {
         const status = await api.getRLStatus()
         if (!alive) return
+        setRlStatusSnapshot(status)
         if (typeof status.mode === 'string') setBackendMode(status.mode)
       } catch {
         // Keep the last known transport state if the status probe fails.
@@ -83,6 +153,27 @@ export function TopBar() {
     const timer = window.setInterval(() => {
       void poll()
     }, 1000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    const pollSsh = async () => {
+      try {
+        const res = await api.sshStatus()
+        if (!alive) return
+        setSshPollSnapshot(res)
+      } catch {
+        // Silent when backend or SSH probe is unavailable.
+      }
+    }
+    void pollSsh()
+    const timer = window.setInterval(() => {
+      void pollSsh()
+    }, 4500)
     return () => {
       alive = false
       window.clearInterval(timer)
@@ -199,6 +290,26 @@ export function TopBar() {
             </div>
           </div>
         </div>
+
+        {sshState.connected && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveStage('train')
+              setLeftPanelOpen(true)
+            }}
+            title={`Remote SSH active${sshState.host ? ` (${sshState.host})` : ''} — 100% simulation & training runs remotely (0% local compute). Click to open Remote SSH controls.`}
+            aria-label="Remote SSH active — 0% local compute"
+            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2.5 text-[10.5px] font-semibold tracking-wide text-emerald-300 transition-colors duration-150 hover:border-emerald-400/55 hover:bg-emerald-500/20"
+          >
+            <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
+            <HugeiconsIcon icon={ServerStack01Icon} className="size-3.5" />
+            <span className="hidden md:inline">Remote SSH</span>
+            <span className="hidden font-mono text-[9.5px] text-emerald-200/80 2xl:inline">
+              · 0% local
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Center: Stage Switcher Tabs */}
@@ -385,6 +496,26 @@ export function TopBar() {
               ? 'Stop Training'
               : 'Start Online RL'}
         </GlassButton>
+
+        {onOpenGuide && (
+          <GlassButton
+            size="md"
+            material="tinted"
+            aria-label="Open User Guide"
+            aria-expanded={guideOpen}
+            title="User Guide (?)"
+            onClick={onOpenGuide}
+            icon={<HugeiconsIcon icon={BookOpen01Icon} />}
+            iconPosition="start"
+            className={`px-2.5 xl:px-3 ${
+              guideOpen
+                ? 'border-white/20 bg-white/[0.14] text-ink'
+                : 'bg-white/[0.05] text-ink/90 hover:bg-white/[0.1]'
+            }`}
+          >
+            <span className="hidden xl:inline">Guide</span>
+          </GlassButton>
+        )}
 
         <GlassButton
           size="md"

@@ -317,5 +317,35 @@ async def fetch_real_world_environment(
     if job.status != "done" or not job.scene_id:
         raise RuntimeError(job.error or "Failed to fetch real-world GIS data.")
     scene = load_realworld_scene(job.scene_id)
-    return scene_to_environment_spec(scene)
+    env = scene_to_environment_spec(scene)
+    # Attach live/fallback global Earth thermal conditions for this real-world coordinate
+    try:
+        from backend.gis.earth_thermal import resolve_earth_thermal
+
+        origin = scene.get("origin") or {}
+        clat = float(origin.get("lat", 0.5 * (south + north)))
+        clon = float(origin.get("lon", 0.5 * (west + east)))
+        alt_m = float(origin.get("alt_m", 0.0))
+        eth = await resolve_earth_thermal(
+            lat=clat,
+            lon=clon,
+            elevation_m=alt_m,
+            location_name=location_name or env.name,
+            live=True,
+        )
+        new_phys = env.physics.model_copy(
+            update={
+                "temperature_c": eth.ambient_temp_c,
+                "pressure_hpa": eth.pressure_hpa,
+                "humidity_pct": eth.humidity_pct,
+                "air_density_kgm3": eth.air_density_kgm3,
+                "wind_mps": list(eth.wind_mps),
+            }
+        )
+        meta = dict(env.source_metadata or {})
+        meta["earth_thermal"] = eth.model_dump()
+        env = env.model_copy(update={"physics": new_phys, "source_metadata": meta})
+    except Exception:
+        pass
+    return env
 

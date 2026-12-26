@@ -33,10 +33,13 @@ function connectionLabel(status: LuciaStatus | null): string {
   if (!status) return 'Connecting…'
   const models = status.active_models?.length ? status.active_models : status.models
   if (status.reachable === false) {
-    if (status.connection === 'relay') return 'Relay unreachable · offline mode'
-    if (status.connection === 'triad') return 'No reachable API key · offline'
-    if (status.connection === 'oauth') return `Sign-in unreachable · ${status.provider}`
-    return 'Offline · direct commands only'
+    if (status.builtin_ready === false) return 'Backend unreachable'
+    if (status.connection === 'triad') return 'Built-in assistant · keys offline'
+    if (status.connection === 'oauth') return 'Built-in assistant · sign-in needed'
+    return 'Built-in assistant · Local'
+  }
+  if (status.connection === 'local') {
+    return models[0] ? `Local LLM · ${models[0]}` : `Local · ${status.provider}`
   }
   if (status.connection === 'relay') {
     return models[0] ? `Free · via DroneLab (${models[0]})` : 'Free · via DroneLab'
@@ -45,7 +48,7 @@ function connectionLabel(status: LuciaStatus | null): string {
     if (status.public_mode) return models[0] ? `Free · ${models[0]}` : 'Free · hosted'
     return models.length ? models.slice(0, 2).join(' · ') : 'Configured API keys'
   }
-  if (status.connection === 'offline') return 'Offline · direct commands only'
+  if (status.connection === 'offline') return 'Built-in assistant · Local'
   if (status.connection === 'oauth') return `Signed in · ${models[0] ?? status.provider}`
   return `Your key · ${models[0] ?? status.provider}`
 }
@@ -201,6 +204,7 @@ export function LuciaPanel() {
 
   const [draft, setDraft] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [bannerDismissed, setBannerDismissed] = useState(false)
   const [dragging, setDragging] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -253,15 +257,19 @@ export function LuciaPanel() {
                   !status
                     ? 'Connecting'
                     : status.reachable === false
-                      ? 'Unreachable'
-                      : 'Reachable'
+                      ? status.builtin_ready === false
+                        ? 'Disconnected'
+                        : 'Built-in local assistant'
+                      : 'Connected'
                 }
                 title={status?.detail || connectionLabel(status)}
                 className={`size-1.5 shrink-0 rounded-full ${
                   !status
                     ? 'bg-neutral-500'
                     : status.reachable === false
-                      ? 'bg-amber-400'
+                      ? status.builtin_ready === false
+                        ? 'bg-amber-400'
+                        : 'bg-sky-400'
                       : 'bg-emerald-400'
                 }`}
               />
@@ -298,19 +306,35 @@ export function LuciaPanel() {
 
       {settingsOpen && <ConnectionSettings />}
 
-      {status?.reachable === false && status.detail && !settingsOpen && (
+      {status?.reachable === false && !settingsOpen && !bannerDismissed && (
         <div
           role="status"
-          className="mx-3 mt-2 flex shrink-0 items-start justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] leading-snug text-amber-200"
+          className="mx-3 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[10.5px] leading-snug text-neutral-300"
         >
-          <span className="min-w-0 break-words">{status.detail}</span>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="shrink-0 cursor-pointer font-semibold text-amber-300 underline underline-offset-2"
-          >
-            Configure
-          </button>
+          <span className="min-w-0 truncate">
+            {status.builtin_ready === false
+              ? 'Backend unreachable — start the engine to chat.'
+              : 'Local assistant active · Connect an AI provider for full reasoning'}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {status.builtin_ready !== false && (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="cursor-pointer font-medium text-accent hover:underline"
+              >
+                Connect AI
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss status notice"
+              onClick={() => setBannerDismissed(true)}
+              className="cursor-pointer text-neutral-500 hover:text-neutral-300"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 

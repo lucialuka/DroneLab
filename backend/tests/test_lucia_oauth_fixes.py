@@ -39,14 +39,26 @@ def _clean_caches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     model_routes.clear_route_cooldowns()
     clear_gemini_project_cache()
     llm.clear_relay_health_cache()
+    llm.clear_local_llm_cache()
     ai_router.reset_rate_limits()
     monkeypatch.delenv("DRONELAB_PUBLIC_MODE", raising=False)
     monkeypatch.delenv("DRONELAB_GOOGLE_OAUTH_CLIENT_ID", raising=False)
     monkeypatch.delenv("DRONELAB_GOOGLE_OAUTH_CLIENT_SECRET", raising=False)
     monkeypatch.delenv("DRONELAB_GOOGLE_OAUTH_PROJECT_ID", raising=False)
-    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    for env_key in (
+        "NVIDIA_API_KEY",
+        "OPENROUTER_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "QWEN_API_KEY",
+        "DRONELAB_LUCIA_RELAY_FALLBACK_URLS",
+        "DRONELAB_LOCAL_LLM_URL",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
     monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "off")
+    monkeypatch.setenv("DRONELAB_LOCAL_LLM_AUTODETECT", "0")
 
     isolated_store = AIProviderStore(config_path=tmp_path / "providers.json")
     isolated_oauth = OAuthManager(auth_dir=tmp_path / "auth")
@@ -56,6 +68,7 @@ def _clean_caches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     model_routes.clear_route_cooldowns()
     clear_gemini_project_cache()
     llm.clear_relay_health_cache()
+    llm.clear_local_llm_cache()
     ai_router.reset_rate_limits()
 
 
@@ -613,3 +626,325 @@ def test_api_ai_test_triad_and_oauth_meta(monkeypatch: pytest.MonkeyPatch) -> No
         assert captured_chat_kwargs["oauth_provider"] == "openai_codex"
         assert captured_chat_kwargs["oauth_meta"]["account_id"] == "acct_ping_55"
         assert captured_chat_kwargs["max_tokens"] == 128
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for Lucia HTTP 404 relay failure, "hi" UX, URL normalization,
+# provider fallback chain, local Ollama/LM Studio discovery, and OAuth 401 refresh
+# ---------------------------------------------------------------------------
+
+def test_relay_404_on_hi_greets_cleanly_without_error_wall_and_caches_dead_relay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reproduces the exact dead-relay HTTP 404 bug and verifies 'hi', 'status',
+    open-ended guidance, and direct commands all work cleanly with zero 404 banner walls.
+    """
+    monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "https://dronelab-web.lucaf.me")
+    relay_hits: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        relay_hits.append(str(request.url))
+        return httpx.Response(
+            404,
+            json={"status": "error", "code": 404, "message": "Application not found"},
+        )
+
+    orig_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=httpx.MockTransport(handler), **kw),
+    )
+
+    with TestClient(app) as client:
+        # 1. Sending "hi" when hosted relay returns HTTP 404 must NOT dump a scary 404 error wall
+        res_hi = client.post("/api/lucia/chat", json={"session_id": "hi-404", "message": "hi", "effort": "medium"})
+        assert res_hi.status_code == 200
+        evts_hi = _sse_events(res_hi.text)
+        notices_hi = [e["text"] for e in evts_hi if e["type"] == "notice"]
+        errors_hi = [e["text"] for e in evts_hi if e["type"] == "error"]
+        msgs_hi = [e["text"] for e in evts_hi if e["type"] == "message"]
+
+        assert not errors_hi
+        assert not notices_hi, f"Unexpected scary notice on 'hi': {notices_hi}"
+        assert len(msgs_hi) == 1
+        assert "Lucia" in msgs_hi[0]
+        assert "HTTP 404" not in msgs_hi[0]
+        assert "couldn't reach a language model" not in msgs_hi[0].lower()
+        assert len(relay_hits) == 1  # tried once, never retried 404
+
+        # 2. Subsequent turns skip the cached dead relay completely (zero wasted network calls)
+        res_status = client.post(
+            "/api/lucia/chat",
+            json={"session_id": "hi-404", "message": "what is my workspace status?", "effort": "medium"},
+        )
+        assert res_status.status_code == 200
+        evts_status = _sse_events(res_status.text)
+        msg_status = [e["text"] for e in evts_status if e["type"] == "message"][0]
+        assert "Workspace Status" in msg_status
+        assert app.state.active_robot.name in msg_status
+        assert len(relay_hits) == 1  # dead relay remained cached!
+
+        # 3. Direct command still executes real DroneLab tools cleanly
+        before_wind = app.state.active_env.physics.wind_mps
+        res_cmd = client.post(
+            "/api/lucia/chat",
+            json={"session_id": "hi-404", "message": "set wind to 9", "mode": "auto", "effort": "medium"},
+        )
+        assert res_cmd.status_code == 200
+        evts_cmd = _sse_events(res_cmd.text)
+        assert [e for e in evts_cmd if e["type"] == "tool_result"][0]["ok"] is True
+        assert app.state.active_env.physics.wind_mps[0] == 9.0
+        assert not [e for e in evts_cmd if e["type"] == "notice"]
+        # Restore wind
+        done_cmd = [e for e in evts_cmd if e["type"] == "done"][0]
+        client.post("/api/lucia/undo", json={"session_id": "hi-404", "run_id": done_cmd["run_id"]})
+        assert app.state.active_env.physics.wind_mps == before_wind
+
+
+def test_relay_404_long_prompt_aborts_advisors_without_triple_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Long prompts (>12 chars) on a cold-cache dead relay must short-circuit after advisors fail
+    instead of making a doomed 3rd builder call, and still return helpful drone guidance.
+    """
+    monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "https://dead-relay.example.test")
+    chat_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal chat_calls
+        chat_calls += 1
+        return httpx.Response(404, text="Application not found")
+
+    orig_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=httpx.MockTransport(handler), **kw),
+    )
+
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/lucia/chat",
+            json={
+                "session_id": "long-404",
+                "message": "How does wind turbulence affect my drone flight stability?",
+                "effort": "medium",
+            },
+        )
+        assert res.status_code == 200
+        evts = _sse_events(res.text)
+        msgs = [e["text"] for e in evts if e["type"] == "message"]
+        assert msgs and "Flight Physics" in msgs[0]
+        assert not [e for e in evts if e["type"] == "notice"]
+        # Parallel advisors fire 2 calls max, and builder is skipped (not 3 calls)
+        assert chat_calls <= 2
+
+
+def test_relay_url_normalization_and_fallback_mirror_and_503_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Accidentally pasted endpoint suffixes must be stripped to prevent /api/relay/v1/api/relay/v1 404s
+    assert llm.normalize_relay_url("https://relay.example.test/api/relay/v1/chat/") == "https://relay.example.test"
+    assert llm.normalize_relay_url("https://relay.example.test/api/relay/v1/info") == "https://relay.example.test"
+    assert llm.normalize_relay_url("https://relay.example.test/api/relay/v1") == "https://relay.example.test"
+    assert llm.normalize_relay_url("https://relay.example.test/api/ai/relay") == "https://relay.example.test"
+
+    # Comma-separated fallback relay: primary returns 404, mirror recovers after one transient 503
+    monkeypatch.setenv(
+        "DRONELAB_LUCIA_RELAY_URL",
+        "https://dead.example.test/api/relay/v1/chat,https://backup.example.test/api/relay/v1",
+    )
+    seen: List[str] = []
+    backup_attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal backup_attempts
+        seen.append(str(request.url))
+        if request.url.host == "dead.example.test":
+            return httpx.Response(404, text="Application not found")
+        backup_attempts += 1
+        if backup_attempts == 1:
+            return httpx.Response(503, text="temporarily busy")
+        return httpx.Response(200, json={"ok": True, "text": '{"actions":[],"final":"Hello from backup relay!"}', "model": "nemotron"})
+
+    orig_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=httpx.MockTransport(handler), **kw),
+    )
+
+    res = asyncio.run(
+        llm.complete(
+            llm.Connection("relay"),
+            "builder",
+            system_prompt="s",
+            user_prompt="hi",
+        )
+    )
+    assert res["ok"] is True
+    assert "Hello from backup relay!" in res["text"]
+    assert seen == [
+        "https://dead.example.test/api/relay/v1/chat",
+        "https://backup.example.test/api/relay/v1/chat",
+        "https://backup.example.test/api/relay/v1/chat",
+    ]
+
+
+def test_resolve_connection_uses_non_triad_env_keys_before_relay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "https://dead.example.test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key-1234567890")
+    conn = llm.resolve_connection()
+    assert conn.kind == "byok"
+    assert conn.provider == "anthropic"
+
+
+def test_byok_failure_falls_back_to_configured_triad(monkeypatch: pytest.MonkeyPatch) -> None:
+    """If user has mode=byok (e.g. nvidia) that fails, Lucia must automatically fail over
+    to configured Triad/OpenRouter instead of dumping offline fallback.
+    """
+    store = providers.get_provider_store()
+    store.update(mode="byok", provider="nvidia", active_provider="nvidia", api_key="nvapi-test-broken-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test-working-key")
+
+    called: List[str] = []
+
+    async def fake_complete(connection: llm.Connection, role: str, **kwargs: Any) -> Dict[str, Any]:
+        called.append(f"{connection.kind}:{connection.provider or 'triad'}")
+        if connection.kind == "byok" and connection.provider == "nvidia":
+            return {"ok": False, "text": "", "model": "", "error": "HTTP 404: model not found"}
+        return {"ok": True, "text": json.dumps({"actions": [], "final": "Recovered via Triad!"}), "model": "deepseek"}
+
+    monkeypatch.setattr(llm, "complete", fake_complete)
+
+    with TestClient(app) as client:
+        res = client.post("/api/lucia/chat", json={"session_id": "byok-fb", "message": "hi", "effort": "medium"})
+        assert res.status_code == 200
+        evts = _sse_events(res.text)
+        msgs = [e["text"] for e in evts if e["type"] == "message"]
+        assert msgs == ["Recovered via Triad!"]
+        assert evts[-1]["offline"] is False
+        assert called[0] == "byok:nvidia"
+        assert any(c.startswith("triad:") or c == "byok:openrouter" for c in called[1:])
+
+
+def test_local_ollama_autodiscovery_and_loopback_trust_env_false(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When relay is 404 and no cloud keys exist, Lucia discovers local Ollama (skipping embed models),
+    reports connection='local', and calls it with trust_env=False so proxies never cause 502.
+    """
+    monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "https://dead-relay.example.test")
+    monkeypatch.setenv("DRONELAB_LOCAL_LLM_AUTODETECT", "1")
+
+    captured_loopback_kwargs: Dict[str, Any] = {}
+    captured_provider_urls: List[str] = []
+
+    def unified_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.url.host == "dead-relay.example.test":
+            return httpx.Response(404, text="Application not found")
+        if url == "http://127.0.0.1:11434/api/tags":
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "nomic-embed-text:latest"}, {"name": "qwen2.5:14b"}]},
+            )
+        if url == "http://127.0.0.1:11434/v1/chat/completions":
+            captured_provider_urls.append(url)
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": json.dumps({"actions": [], "final": "Hi from local Ollama!"})}}]},
+            )
+        return httpx.Response(404)
+
+    orig_client = httpx.AsyncClient
+
+    def dispatch_client(**kw: Any) -> httpx.AsyncClient:
+        if kw.get("trust_env") is False:
+            captured_loopback_kwargs.update(kw)
+        return orig_client(transport=httpx.MockTransport(unified_handler), **kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", dispatch_client)
+    monkeypatch.setattr(
+        llm,
+        "_local_async_client",
+        lambda timeout: orig_client(transport=httpx.MockTransport(unified_handler), timeout=timeout, trust_env=False),
+    )
+
+    with TestClient(app) as client:
+        st = client.get("/api/lucia/status").json()
+        assert st["connection"] == "local"
+        assert st["provider"] == "ollama"
+        assert st["reachable"] is True
+        assert st["local_llm_detected"] is True
+        assert st["active_models"] == ["qwen2.5:14b"]
+
+        res = client.post("/api/lucia/chat", json={"session_id": "local-hi", "message": "hi", "effort": "medium"})
+        assert res.status_code == 200
+        evts = _sse_events(res.text)
+        msgs = [e["text"] for e in evts if e["type"] == "message"]
+        assert msgs == ["Hi from local Ollama!"]
+        assert evts[-1]["offline"] is False
+        assert captured_loopback_kwargs.get("trust_env") is False
+        assert captured_provider_urls == ["http://127.0.0.1:11434/v1/chat/completions"]
+
+
+def test_bare_ollama_base_url_normalizes_to_v1_chat_completions(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen_urls: List[str] = []
+    seen_kwargs: Dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    orig_client = httpx.AsyncClient
+
+    def fake_client(**kw: Any) -> httpx.AsyncClient:
+        seen_kwargs.update(kw)
+        return orig_client(transport=httpx.MockTransport(handler), **kw)
+
+    monkeypatch.setattr(providers.httpx, "AsyncClient", fake_client)
+
+    res = asyncio.run(
+        chat_completion(
+            provider="ollama",
+            model="qwen2.5:14b",
+            base_url="http://127.0.0.1:11434",
+            system_prompt="s",
+            user_prompt="hi",
+        )
+    )
+    assert res["ok"] is True
+    assert seen_urls == ["http://127.0.0.1:11434/v1/chat/completions"]
+    assert seen_kwargs.get("trust_env") is False
+
+
+def test_oauth_401_triggers_force_refresh_and_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    mgr = oauth.get_oauth_manager()
+    mgr._persist_token_response(
+        "openai_codex",
+        {"access_token": "expired-tok-1", "refresh_token": "valid-refresh-tok", "expires_in": 3600},
+        activate=True,
+    )
+
+    seen_tokens: List[str] = []
+
+    async def fake_get_access_token(provider: str, *, force_refresh: bool = False) -> str:
+        return "fresh-tok-2" if force_refresh else "expired-tok-1"
+
+    async def fake_chat_completion(**kwargs: Any) -> Dict[str, Any]:
+        tok = str(kwargs.get("oauth_bearer") or "")
+        seen_tokens.append(tok)
+        if tok == "expired-tok-1":
+            return {"ok": False, "text": "", "model": "gpt-5.1-codex-mini", "provider": "openai_codex", "error": "HTTP 401: Unauthorized"}
+        return {"ok": True, "text": "Refreshed OK", "model": "gpt-5.1-codex-mini", "provider": "openai_codex", "error": ""}
+
+    monkeypatch.setattr(mgr, "get_access_token", fake_get_access_token)
+    monkeypatch.setattr(llm, "chat_completion", fake_chat_completion)
+
+    res = asyncio.run(
+        llm.complete(
+            llm.Connection("oauth", "openai_codex", ""),
+            "builder",
+            system_prompt="s",
+            user_prompt="hi",
+        )
+    )
+    assert res["ok"] is True
+    assert res["text"] == "Refreshed OK"
+    assert seen_tokens == ["expired-tok-1", "fresh-tok-2"]

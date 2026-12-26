@@ -53,6 +53,8 @@ class SensorSuite:
             "lidar_ranges_m": [],
             "min_lidar_m": float(self.spec.lidar_max_range_m),
             "latency_ms": 0.0,
+            "compute_latency_ms": 0.0,
+            "sensor_temp_c": 20.0,
             "vibration_level": 0.0,
             "camera_frame": None,
         }
@@ -74,11 +76,20 @@ class SensorSuite:
         motor_rpms: Optional[Sequence[float] | np.ndarray] = None,
         noise_scale: float = 1.0,
         latency_ms: float = 0.0,
+        temp_c: Optional[float] = None,
+        compute_latency_ms: float = 0.0,
     ) -> Dict[str, Any]:
         R = _quat_to_rotmat(quat)
         R_T = R.T
         n_scale = max(0.0, float(noise_scale))
         lat_ms = max(0.0, float(latency_ms))
+        comp_lat_ms = max(0.0, float(compute_latency_ms))
+        sens_temp_c = 20.0 if temp_c is None else float(temp_c)
+        # Subtle deterministic IMU/barometer thermal bias drift away from 20C calibration point
+        dt_cal = (sens_temp_c - 20.0) if temp_c is not None else 0.0
+        accel_thermal_bias = 0.0004 * dt_cal * n_scale
+        gyro_thermal_bias = 0.00004 * dt_cal * n_scale
+        baro_thermal_bias = 0.003 * dt_cal * n_scale
 
         # Rotor RPM-induced vibration intensity: mean((rpm / 10000)^2)
         vib_power = 0.0
@@ -111,16 +122,18 @@ class SensorSuite:
         accel_std = float(np.hypot(base_accel_noise, accel_vib_std))
         gyro_std = float(np.hypot(base_gyro_noise, gyro_vib_std))
 
-        # 1. IMU (specific force + angular rate in body frame + rotor vibration noise)
+        # 1. IMU (specific force + angular rate in body frame + rotor vibration & thermal bias)
         f_spec_world = np.asarray(acc_world, dtype=np.float64) - np.array([0.0, 0.0, -float(gravity_mps2)], dtype=np.float64)
         accel_mps2 = (
             R_T @ f_spec_world
             + self._accel_bias
+            + accel_thermal_bias
             + self._rng.normal(0.0, accel_std, size=3)
         )
         gyro_rads = (
             np.asarray(omega, dtype=np.float64)
             + self._gyro_bias
+            + gyro_thermal_bias
             + self._rng.normal(0.0, gyro_std, size=3)
         )
 
@@ -128,6 +141,7 @@ class SensorSuite:
         baro_alt_m = (
             float(pos[2])
             + self._baro_bias
+            + baro_thermal_bias
             + float(self._rng.normal(0.0, max(0.0, float(self.spec.baro_noise_m)) * n_scale))
         )
 
@@ -187,6 +201,8 @@ class SensorSuite:
             "lidar_ranges_m": [round(float(x), 3) for x in noisy_lidar],
             "min_lidar_m": round(float(min_lidar_m), 3),
             "latency_ms": round(lat_ms, 3),
+            "compute_latency_ms": round(comp_lat_ms, 3),
+            "sensor_temp_c": round(sens_temp_c, 2),
             "vibration_level": round(vib_power, 4),
             "camera_frame": None,
             "camera_frame_shape": list(self.camera_frame.shape) if self.camera_frame is not None else None,

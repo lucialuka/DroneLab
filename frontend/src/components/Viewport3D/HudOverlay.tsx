@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
+import { HugeiconsIcon } from '@hugeicons/react'
+import {
+  BatteryFullIcon,
+  BatteryLowIcon,
+  BatteryMediumIcon,
+  CpuIcon,
+  ServerStack01Icon,
+  ThermometerIcon,
+  ThermometerWarmIcon,
+} from '@hugeicons/core-free-icons'
 import { GlassButton } from '@/components/liquid-glass'
+import { api } from '@/lib/api'
 import { realworldApi } from '@/lib/realworldApi'
 import { enuToGeodetic, geodeticToEnu } from '@/realworld/geo'
 import { computePathDistanceM } from '@/realworld/routing'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
-import type { CameraMode, DebugGizmos, ShaderMode } from '@/types/dronelab'
+import type { CameraMode, DebugGizmos, EnvironmentSpec, RobotSpec, ShaderMode, SimFrame } from '@/types/dronelab'
 import type { RealWorldQuality } from '@/types/realworld'
 
 const CAMERA_MODES: { id: CameraMode; label: string }[] = [
@@ -62,6 +73,332 @@ function formatHour(h: number): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
 }
 
+type FailsafeLevel = 'nominal' | 'low' | 'rtl' | 'critical'
+
+interface BatteryHudMetrics {
+  socPct: number
+  voltageV: number
+  currentA: number
+  powerW: number
+  failsafe: FailsafeLevel
+  failsafeLabel: string
+}
+
+interface ThermalHudMetrics {
+  motorC: number
+  batteryC: number
+  computeC: number
+  throttled: boolean
+  throttlePct: number
+  isLive: boolean
+}
+
+interface ComputeHudMetrics {
+  chipLabel: string
+  effectiveTops: number
+  ratedTops: number
+  latencyMs: number
+  remoteSsh: boolean
+  remoteHost: string
+}
+
+function asRec(val: unknown): Record<string, unknown> | null {
+  return val && typeof val === 'object' ? (val as Record<string, unknown>) : null
+}
+
+function firstFiniteNum(...candidates: unknown[]): number | null {
+  for (const c of candidates) {
+    if (typeof c === 'number' && Number.isFinite(c)) return c
+  }
+  return null
+}
+
+function firstStr(...candidates: unknown[]): string | null {
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim().length > 0) return c.trim()
+  }
+  return null
+}
+
+function normalizeFailsafe(raw: string | null, socPct: number): { level: FailsafeLevel; label: string } {
+  const lower = (raw ?? '').toLowerCase()
+  if (lower) {
+    if (
+      lower.includes('crit') ||
+      lower.includes('cutoff') ||
+      lower.includes('brownout') ||
+      lower.includes('forced') ||
+      lower.includes('emergency') ||
+      lower.includes('overtemp')
+    ) {
+      return { level: 'critical', label: lower.includes('cutoff') ? 'CUTOFF' : 'CRITICAL' }
+    }
+    if (lower.includes('rtl') || lower.includes('return')) {
+      return { level: 'rtl', label: 'RTL' }
+    }
+    if (lower.includes('low') || lower.includes('warn')) {
+      return { level: 'low', label: 'LOW' }
+    }
+    if (lower.includes('nom') || lower === 'ok' || lower === 'normal') {
+      return { level: 'nominal', label: 'NOMINAL' }
+    }
+  }
+  if (socPct <= 10) return { level: 'critical', label: 'CRITICAL' }
+  if (socPct <= 20) return { level: 'rtl', label: 'RTL' }
+  if (socPct <= 30) return { level: 'low', label: 'LOW' }
+  return { level: 'nominal', label: 'NOMINAL' }
+}
+
+function extractHudTelemetry(
+  simFrame: SimFrame | null,
+  robot: RobotSpec,
+  env: EnvironmentSpec,
+  sshPoll: Record<string, unknown> | null,
+  storeSsh: unknown,
+): {
+  battery: BatteryHudMetrics
+  thermal: ThermalHudMetrics
+  compute: ComputeHudMetrics
+} {
+  const frameRec = asRec(simFrame)
+  const stateRec = asRec(simFrame?.state)
+  const telemetryRec = asRec(frameRec?.telemetry)
+
+  const battRec =
+    asRec(telemetryRec?.battery) ??
+    asRec(stateRec?.battery) ??
+    asRec(stateRec?.battery_telemetry) ??
+    asRec(frameRec?.battery)
+
+  const thermRec =
+    asRec(telemetryRec?.thermal) ??
+    asRec(stateRec?.thermal) ??
+    asRec(stateRec?.thermal_telemetry) ??
+    asRec(frameRec?.thermal)
+
+  const compRec =
+    asRec(telemetryRec?.compute_budget) ??
+    asRec(telemetryRec?.compute) ??
+    asRec(frameRec?.compute_budget) ??
+    asRec(stateRec?.compute_budget) ??
+    asRec(stateRec?.compute)
+
+  // --- Battery BMS ---
+  const rawSocPct = firstFiniteNum(battRec?.soc_pct, stateRec?.battery_soc_pct)
+  const rawSocFrac = firstFiniteNum(battRec?.soc, stateRec?.battery_soc)
+  const socPct = Math.max(
+    0,
+    Math.min(
+      100,
+      rawSocPct !== null
+        ? rawSocPct
+        : rawSocFrac !== null
+          ? rawSocFrac <= 1.01
+            ? rawSocFrac * 100
+            : rawSocFrac
+          : 100,
+    ),
+  )
+
+  const defaultVoltage = robot.battery?.nominal_voltage_v ?? 14.8
+  const voltageV = Math.max(
+    0,
+    firstFiniteNum(
+      battRec?.voltage_v,
+      battRec?.terminal_voltage_v,
+      battRec?.pack_voltage_v,
+      stateRec?.battery_voltage_v,
+      defaultVoltage,
+    ) ?? defaultVoltage,
+  )
+
+  const idleBasePower =
+    (robot.battery?.avionics_power_w ?? 8) + (robot.battery?.compute_power_w ?? 10)
+  const rawPowerW = firstFiniteNum(
+    battRec?.power_w,
+    battRec?.total_power_w,
+    stateRec?.power_w,
+  )
+  const rawCurrentA = firstFiniteNum(
+    battRec?.current_a,
+    battRec?.draw_current_a,
+    battRec?.pack_current_a,
+    stateRec?.battery_current_a,
+    stateRec?.current_a,
+  )
+
+  const powerW = Math.max(
+    0,
+    rawPowerW !== null
+      ? rawPowerW
+      : rawCurrentA !== null
+        ? rawCurrentA * voltageV
+        : idleBasePower,
+  )
+  const currentA = Math.max(
+    0,
+    rawCurrentA !== null ? rawCurrentA : voltageV > 0.1 ? powerW / voltageV : 0,
+  )
+
+  const rawFailsafe = firstStr(
+    battRec?.failsafe_state,
+    battRec?.failsafe,
+    battRec?.state,
+    stateRec?.battery_failsafe,
+    stateRec?.failsafe_state,
+  )
+  const fs = normalizeFailsafe(rawFailsafe, socPct)
+
+  // --- Thermal 3-Node ---
+  const ambientC = Number.isFinite(env.physics?.temperature_c) ? env.physics.temperature_c : 22
+  const liveMotorC = firstFiniteNum(
+    thermRec?.motor_temp_c,
+    thermRec?.motors_temp_c,
+    thermRec?.motor_winding_temp_c,
+    thermRec?.motor_c,
+    stateRec?.motor_temp_c,
+  )
+  const liveBattC = firstFiniteNum(
+    thermRec?.battery_temp_c,
+    thermRec?.pack_temp_c,
+    thermRec?.battery_c,
+    battRec?.temperature_c,
+    battRec?.temp_c,
+    stateRec?.battery_temp_c,
+  )
+  const liveComputeC = firstFiniteNum(
+    thermRec?.compute_temp_c,
+    thermRec?.soc_temp_c,
+    thermRec?.npu_temp_c,
+    thermRec?.gpu_temp_c,
+    thermRec?.compute_tj_c,
+    thermRec?.tj_c,
+    thermRec?.compute_c,
+    compRec?.junction_temp_c,
+    stateRec?.compute_temp_c,
+    stateRec?.soc_temp_c,
+  )
+
+  const isThermalLive = liveMotorC !== null || liveBattC !== null || liveComputeC !== null
+  const motorC = liveMotorC ?? ambientC + Math.min(28, currentA * 0.35)
+  const batteryC = liveBattC ?? ambientC + Math.min(16, currentA * 0.18)
+  const computeC = liveComputeC ?? ambientC + (robot.battery?.compute_power_w ?? 10) * 1.15
+
+  const throttleRatio = firstFiniteNum(
+    thermRec?.throttle_ratio,
+    thermRec?.throttle_factor,
+    thermRec?.compute_throttle_factor,
+    thermRec?.effective_tops_ratio,
+    compRec?.thermal_throttle_factor,
+    compRec?.throttle_factor,
+  )
+  const explicitThrottlePct = firstFiniteNum(
+    thermRec?.throttle_pct,
+    thermRec?.thermal_throttle_pct,
+    compRec?.throttle_pct,
+  )
+  const explicitThrottled = Boolean(
+    thermRec?.thermal_throttled === true ||
+      thermRec?.throttled === true ||
+      thermRec?.is_throttled === true ||
+      thermRec?.compute_throttled === true ||
+      thermRec?.motor_derated === true ||
+      compRec?.thermal_throttled === true ||
+      stateRec?.thermal_throttled === true,
+  )
+  const derivedThrottlePct =
+    explicitThrottlePct !== null
+      ? Math.max(0, Math.min(100, explicitThrottlePct))
+      : throttleRatio !== null && throttleRatio < 0.995
+        ? Math.round((1 - Math.max(0, throttleRatio)) * 100)
+        : 0
+  const throttled = explicitThrottled || derivedThrottlePct > 1 || (isThermalLive && computeC >= 85)
+
+  // --- Onboard Compute Budget & Remote SSH ---
+  const ratedTops = Math.max(0.01, robot.edge_target?.tops ?? 40)
+  const effectiveFactor =
+    throttleRatio !== null ? Math.max(0.05, Math.min(1, throttleRatio)) : throttled ? 0.72 : 1
+  const effectiveTops =
+    firstFiniteNum(
+      compRec?.effective_tops,
+      compRec?.available_tops,
+      compRec?.tops,
+      thermRec?.effective_tops,
+    ) ?? ratedTops * effectiveFactor
+
+  const baseLatencyMs =
+    ratedTops >= 100 ? 1.5 : ratedTops >= 20 ? 3.2 : ratedTops >= 5 ? 8.0 : 14.0
+  const rawSimLatency =
+    typeof simFrame?.sim2real_latency_ms === 'number' && simFrame.sim2real_latency_ms > 0
+      ? simFrame.sim2real_latency_ms
+      : null
+  const latencyMs =
+    firstFiniteNum(
+      compRec?.effective_latency_ms,
+      compRec?.inference_latency_ms,
+      compRec?.latency_ms,
+      thermRec?.inference_latency_ms,
+      rawSimLatency,
+    ) ?? baseLatencyMs / Math.max(0.2, effectiveFactor)
+
+  const rawChip =
+    firstStr(compRec?.device_name, compRec?.chip_name, robot.edge_target?.device_name) ??
+    'Onboard NPU'
+  const chipLabel = rawChip.replace(/^NVIDIA\s+/i, '').replace(/\s+Flight$/i, '')
+
+  const storeSshRec = asRec(storeSsh)
+  const frameSshRec = asRec(frameRec?.ssh) ?? asRec(telemetryRec?.ssh)
+  const remoteSsh = Boolean(
+    storeSshRec?.connected === true ||
+      storeSshRec?.active === true ||
+      storeSshRec?.remote_mode === true ||
+      frameRec?.execution_mode === 'remote_ssh' ||
+      frameRec?.remote_ssh === true ||
+      frameRec?.ssh_active === true ||
+      frameSshRec?.connected === true ||
+      telemetryRec?.execution_mode === 'remote_ssh' ||
+      sshPoll?.connected === true ||
+      sshPoll?.active === true ||
+      sshPoll?.remote_mode === true ||
+      sshPoll?.status === 'running',
+  )
+  const remoteHost =
+    firstStr(storeSshRec?.host, frameSshRec?.host, sshPoll?.host) ?? ''
+
+  return {
+    battery: {
+      socPct,
+      voltageV,
+      currentA,
+      powerW,
+      failsafe: fs.level,
+      failsafeLabel: fs.label,
+    },
+    thermal: {
+      motorC,
+      batteryC,
+      computeC,
+      throttled,
+      throttlePct: derivedThrottlePct,
+      isLive: isThermalLive,
+    },
+    compute: {
+      chipLabel,
+      effectiveTops,
+      ratedTops,
+      latencyMs,
+      remoteSsh,
+      remoteHost,
+    },
+  }
+}
+
+function tempToneClass(tempC: number, warnAt: number, critAt: number): string {
+  if (tempC >= critAt) return 'text-rose-300'
+  if (tempC >= warnAt) return 'text-amber-300'
+  return 'text-white/90'
+}
+
 export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const activeStage = useDroneLabStore((s) => s.activeStage)
   const cameraMode = useDroneLabStore((s) => s.cameraMode)
@@ -75,6 +412,9 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const robot = useDroneLabStore((s) => s.robot)
   const env = useDroneLabStore((s) => s.env)
   const simFrame = useDroneLabStore((s) => s.simFrame)
+  const storeSshStatus = useDroneLabStore(
+    (s) => (s as unknown as Record<string, unknown>).sshStatus,
+  )
   const manual = useDroneLabStore((s) => s.manualControlState)
   const aiProgress = useDroneLabStore((s) => s.aiProgress)
   const evalPolicy = useDroneLabStore((s) => s.evalPolicy)
@@ -109,11 +449,32 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const [navSearching, setNavSearching] = useState(false)
   const [planningRoute, setPlanningRoute] = useState(false)
   const [navStatus, setNavStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
+  const [sshPollSnapshot, setSshPollSnapshot] = useState<Record<string, unknown> | null>(null)
   const [hudEvent, setHudEvent] = useState<{
     kind: 'episode_timeout' | 'waypoint_reached' | 'task_completed' | 'crash' | 'incident_impact'
     label: string
     seq: number
   } | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    const pollSsh = async () => {
+      try {
+        const res = await api.sshStatus()
+        if (alive) setSshPollSnapshot(res)
+      } catch {
+        // Silent fallback when backend/SSH is offline
+      }
+    }
+    void pollSsh()
+    const timer = window.setInterval(() => {
+      void pollSsh()
+    }, 5000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [])
 
   const isRealWorld = Boolean(realWorldScene && activeStage !== 'device')
   const google3dEnabled = Boolean(geoCapabilities?.google_photorealistic_3d)
@@ -124,9 +485,13 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
     ? Math.hypot(state.velocity[0] ?? 0, state.velocity[1] ?? 0, state.velocity[2] ?? 0)
     : 0
   const alt = state ? (state.position[2] ?? 0) : 0
-  const battPct = state ? Math.round((state.battery_soc ?? 1) * 100) : 100
   const twr = robot.derived_metrics?.hover_twr ?? 2.0
   const numInputs = robot.derived_metrics?.num_control_inputs ?? robot.actuators.length
+  const hudTelemetry = useMemo(
+    () => extractHudTelemetry(simFrame, robot, env, sshPollSnapshot, storeSshStatus),
+    [simFrame, robot, env, sshPollSnapshot, storeSshStatus],
+  )
+  const { battery: bms, thermal, compute } = hudTelemetry
   const minLidarM = state?.min_lidar_m ?? state?.sensors?.min_lidar_m
   const contactCount = state?.contact_count ?? 0
   const contactImpulse = state?.contact_impulse_n_s ?? 0
@@ -342,7 +707,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             </GlassButton>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
             {hudEvent && (
               <StatusPill
                 label={hudEvent.label}
@@ -355,6 +720,22 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                         ? 'border-cyan-400/60 bg-cyan-950/90 text-cyan-200'
                         : 'border-emerald-400/55 bg-emerald-950/90 text-emerald-200'
                 }
+              />
+            )}
+            {thermal.throttled && (
+              <StatusPill
+                label={
+                  thermal.throttlePct > 0
+                    ? `THERMAL THROTTLE -${thermal.throttlePct}%`
+                    : 'THERMAL THROTTLE'
+                }
+                className="border-amber-400/55 bg-amber-950/90 text-amber-200"
+              />
+            )}
+            {compute.remoteSsh && (
+              <StatusPill
+                label="REMOTE SSH · 0% LOCAL"
+                className="border-emerald-400/50 bg-emerald-950/88 text-emerald-200"
               />
             )}
             {isEvalPolicyActive && (
@@ -751,7 +1132,14 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             </div>
           )}
 
-          <div className="w-fit max-w-full min-w-[272px] rounded-2xl border border-white/[0.1] bg-panel/88 px-3.5 py-2.5 backdrop-blur-xl">
+          <div
+            className="w-fit max-w-full min-w-[308px] rounded-2xl border border-white/[0.11] bg-panel/88 px-3.5 py-2.5 backdrop-blur-xl"
+            style={{
+              boxShadow:
+                'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 12px 30px -14px rgba(0, 0, 0, 0.65)',
+            }}
+          >
+            {/* Row 1: Flight Kinematics */}
             <div className="grid grid-cols-4 gap-x-4 gap-y-1 font-mono text-[11px] whitespace-nowrap">
               <div>
                 <div className="text-[9px] text-white/45 uppercase">Alt</div>
@@ -762,56 +1150,192 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                 <div className="font-semibold text-cyan-300">{speed.toFixed(2)}m/s</div>
               </div>
               <div>
-                <div className="text-[9px] text-white/45 uppercase">Batt</div>
-                <div className={`font-semibold ${battPct < 25 ? 'text-rose-400' : 'text-emerald-300'}`}>
-                  {battPct}%
-                </div>
-              </div>
-              <div>
                 <div className="text-[9px] text-white/45 uppercase">TWR / Nᵤ</div>
                 <div className="font-semibold text-white">
                   {twr.toFixed(2)} / {numInputs}
                 </div>
               </div>
-            </div>
-
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[10px] text-white/65">
-              <span>
-                LiDAR{' '}
-                <strong
-                  className={
+              <div>
+                <div className="text-[9px] text-white/45 uppercase">LiDAR</div>
+                <div
+                  className={`font-semibold ${
                     typeof minLidarM === 'number' && minLidarM < 1.5
                       ? 'text-rose-400'
                       : typeof minLidarM === 'number' && minLidarM < 3.5
                         ? 'text-amber-300'
                         : 'text-emerald-300'
-                  }
+                  }`}
                 >
                   {typeof minLidarM === 'number' ? `${minLidarM.toFixed(2)}m` : '—'}
-                </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Battery BMS (SoC %, V, A, W, Failsafe Badge) */}
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-white/10 pt-1.5 font-mono text-[10px]">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-white/75">
+                <span className="inline-flex items-center gap-1.5">
+                  <HugeiconsIcon
+                    icon={
+                      bms.socPct <= 20
+                        ? BatteryLowIcon
+                        : bms.socPct <= 55
+                          ? BatteryMediumIcon
+                          : BatteryFullIcon
+                    }
+                    className={`size-3.5 ${
+                      bms.failsafe === 'critical'
+                        ? 'text-rose-400'
+                        : bms.failsafe === 'rtl' || bms.failsafe === 'low'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  />
+                  <strong
+                    className={
+                      bms.failsafe === 'critical'
+                        ? 'text-rose-300'
+                        : bms.failsafe === 'rtl' || bms.failsafe === 'low'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }
+                  >
+                    {Math.round(bms.socPct)}%
+                  </strong>
+                  <span
+                    aria-hidden
+                    className="inline-block h-1.5 w-6 overflow-hidden rounded-full bg-white/12"
+                  >
+                    <span
+                      className={`block h-full rounded-full transition-[width] duration-200 ${
+                        bms.failsafe === 'critical'
+                          ? 'bg-rose-400'
+                          : bms.failsafe === 'rtl' || bms.failsafe === 'low'
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-400'
+                      }`}
+                      style={{ width: `${Math.max(4, Math.min(100, bms.socPct))}%` }}
+                    />
+                  </span>
+                </span>
+                <span className="text-white/90">{bms.voltageV.toFixed(1)}V</span>
+                <span className="text-white/75">{bms.currentA.toFixed(1)}A</span>
+                <span className="text-cyan-200">{Math.round(bms.powerW)}W</span>
+              </div>
+
+              <span
+                className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[8.5px] font-bold tracking-wider uppercase ${
+                  bms.failsafe === 'critical'
+                    ? 'border-rose-400/55 bg-rose-500/20 text-rose-200'
+                    : bms.failsafe === 'rtl'
+                      ? 'border-amber-400/55 bg-amber-500/25 text-amber-200'
+                      : bms.failsafe === 'low'
+                        ? 'border-amber-400/40 bg-amber-500/12 text-amber-300'
+                        : 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300'
+                }`}
+              >
+                {bms.failsafeLabel}
               </span>
+            </div>
+
+            {/* Row 3: 3-Node Thermal Status (Motor °C, Battery °C, Compute SoC/NPU °C + Throttle Warning) */}
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-white/10 pt-1.5 font-mono text-[10px]">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-white/60">
+                <span className="inline-flex items-center gap-1">
+                  <HugeiconsIcon
+                    icon={thermal.throttled ? ThermometerWarmIcon : ThermometerIcon}
+                    className={`size-3.5 ${thermal.throttled ? 'text-amber-300' : 'text-white/55'}`}
+                  />
+                  <span>Mot</span>{' '}
+                  <strong className={tempToneClass(thermal.motorC, 70, 92)}>
+                    {Math.round(thermal.motorC)}°C
+                  </strong>
+                </span>
+                <span>
+                  Batt{' '}
+                  <strong className={tempToneClass(thermal.batteryC, 42, 55)}>
+                    {Math.round(thermal.batteryC)}°C
+                  </strong>
+                </span>
+                <span>
+                  SoC{' '}
+                  <strong className={tempToneClass(thermal.computeC, 72, 85)}>
+                    {Math.round(thermal.computeC)}°C
+                  </strong>
+                </span>
+              </div>
+
+              {thermal.throttled && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[8.5px] font-bold tracking-wider text-amber-200 uppercase">
+                  <span className="size-1 rounded-full bg-amber-300" />
+                  {thermal.throttlePct > 0 ? `Throttle -${thermal.throttlePct}%` : 'Throttled'}
+                </span>
+              )}
+            </div>
+
+            {/* Row 4: Onboard Compute Budget & Remote SSH Execution Badge */}
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-white/10 pt-1.5 font-mono text-[10px]">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-white/70">
+                <HugeiconsIcon
+                  icon={compute.remoteSsh ? ServerStack01Icon : CpuIcon}
+                  className={`size-3.5 shrink-0 ${
+                    compute.remoteSsh ? 'text-emerald-300' : 'text-cyan-300/80'
+                  }`}
+                />
+                <span className="max-w-[120px] truncate text-white/85" title={compute.chipLabel}>
+                  {compute.chipLabel}
+                </span>
+                <strong
+                  className={thermal.throttled ? 'text-amber-300' : 'text-cyan-300'}
+                  title={`Effective onboard NPU/GPU budget (${compute.ratedTops} TOPS nominal)`}
+                >
+                  {compute.effectiveTops < 1
+                    ? compute.effectiveTops.toFixed(2)
+                    : compute.effectiveTops.toFixed(1)}{' '}
+                  TOPS
+                </strong>
+                <span className="text-white/60">{compute.latencyMs.toFixed(1)}ms</span>
+              </div>
+
+              {compute.remoteSsh ? (
+                <span
+                  title={
+                    compute.remoteHost
+                      ? `Remote SSH (${compute.remoteHost}) — 0% local compute`
+                      : 'Remote SSH (0% local compute)'
+                  }
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-400/45 bg-emerald-500/18 px-2 py-0.5 text-[8.5px] font-bold tracking-wider text-emerald-200 uppercase"
+                >
+                  <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  Remote SSH (0% local compute)
+                </span>
+              ) : (
+                <span className="rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[8.5px] font-semibold tracking-wider text-white/55 uppercase">
+                  Onboard Cap
+                </span>
+              )}
+            </div>
+
+            {/* Row 5: Sensors, Contacts & RL Episode Counters */}
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[9.5px] text-white/60">
               <span
                 className={
                   contactCount > 0 || contactImpulse > 0.05
-                    ? 'rounded bg-rose-500/20 px-1.5 py-0.2 text-rose-300'
+                    ? 'rounded bg-rose-500/20 px-1 text-rose-300'
                     : ''
                 }
               >
-                Contacts{' '}
+                Cnt{' '}
                 <strong className={contactCount > 0 ? 'text-rose-300' : 'text-white/85'}>
                   {contactCount}
                   {contactImpulse > 0.01 ? ` (${contactImpulse.toFixed(1)}Ns)` : ''}
                 </strong>
               </span>
               <span>
-                Sensors{' '}
                 <strong className={gpsValid ? 'text-cyan-300' : 'text-amber-300'}>
-                  {hasImu ? 'IMU' : 'imu'}·{hasBaro ? 'BARO' : 'baro'}·{gpsValid ? 'GPS OK' : 'GPS JAM'}
+                  {hasImu ? 'IMU' : 'imu'}·{hasBaro ? 'BARO' : 'baro'}·{gpsValid ? 'GPS' : 'JAM'}
                 </strong>
               </span>
-            </div>
-
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[10px] text-white/65">
               <span>
                 Ep <strong className="text-white">{simFrame?.episode ?? 0}</strong>
               </span>
@@ -825,7 +1349,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                 </strong>
               </span>
               <span>
-                Trans <strong className="text-cyan-300">{simFrame?.total_transitions ?? 0}</strong>
+                Tr <strong className="text-cyan-300">{simFrame?.total_transitions ?? 0}</strong>
               </span>
               <span>
                 Hum <strong className="text-amber-300">{simFrame?.human_transitions ?? 0}</strong>
@@ -846,6 +1370,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               ['M', 'Manual'],
               ['R', 'Reset'],
               ['B', 'Incident'],
+              ['?', 'Guide'],
             ].map(([k, v]) => (
               <span key={k} className="inline-flex items-center gap-1 whitespace-nowrap">
                 <kbd className="rounded border border-white/15 bg-white/[0.07] px-1 py-0.5 font-mono text-[9px] text-white/85">

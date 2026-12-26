@@ -732,13 +732,30 @@ def resolve_model_selection(
     return decision
 
 
+from backend.rl.compute_budget import (
+    ComputeBudgetEnforcer,
+    OnboardComputeBudget,
+    RealismValidationResult,
+    UnrealisticHardwareConfigError,
+    derive_onboard_compute_budget,
+    extract_thermal_throttle_multiplier,
+    validate_hardware_model_realism,
+)
+
 __all__ = [
     "AcceleratorTier",
+    "ComputeBudgetEnforcer",
     "EffectiveDevice",
     "GPUBackend",
     "HardwareCapabilities",
     "ModelSelectionDecision",
+    "OnboardComputeBudget",
+    "RealismValidationResult",
+    "UnrealisticHardwareConfigError",
+    "derive_onboard_compute_budget",
+    "extract_thermal_throttle_multiplier",
     "probe_hardware_capabilities",
     "resolve_model_selection",
     "select_default_model",
+    "validate_hardware_model_realism",
 ]

@@ -18,6 +18,10 @@ DRONELAB_HOME = Path(
     os.getenv("DRONELAB_HOME", str(Path.home() / "DroneLab_Workspace"))
 ).expanduser().resolve()
 
+HOME_ENV_FILE = DRONELAB_HOME / ".env"
+if HOME_ENV_FILE.is_file() and HOME_ENV_FILE != ENV_FILE:
+    load_dotenv(dotenv_path=HOME_ENV_FILE, override=False)
+
 MODELS_DIR = DRONELAB_HOME / "models"
 DATASETS_DIR = DRONELAB_HOME / "datasets"
 ASSETS_DIR = DRONELAB_HOME / "assets"

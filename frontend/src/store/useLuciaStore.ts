@@ -235,6 +235,9 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
             canUndo: Boolean(event.can_undo),
             offline: Boolean(event.offline),
           }))
+          if (Boolean(event.offline) && get().status?.reachable !== false) {
+            get().refreshStatus().catch(() => {})
+          }
           break
       }
     }
@@ -301,7 +304,8 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
             models: [],
             active_models: [],
             reachable: false,
-            detail: 'Backend unreachable. Offline direct commands only.',
+            builtin_ready: false,
+            detail: 'Backend unreachable.',
             oauth_connected: [],
             public_mode: false,
           },

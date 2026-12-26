@@ -1,16 +1,42 @@
-import { Component, type ErrorInfo, type ReactNode, useEffect } from 'react'
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { GlassStyles } from '@/components/liquid-glass'
 import { TopBar } from '@/components/TopBar'
 import { DevicePanel, EnvironmentPanel, RLModelPanel } from '@/components/LeftPanel'
 import { LuciaPanel } from '@/components/RightPanel'
 import { DatasetExplorer } from '@/components/DatasetView'
 import { GlobeMapPicker, Viewport3D } from '@/components/Viewport3D'
+import {
+  GUIDE_SEEN_STORAGE_KEY,
+  OnboardingBanner,
+  UserGuideModal,
+  type GuideActionTarget,
+  type GuideChapterId,
+} from '@/components/UserGuide'
 import { useKeyboardControl } from '@/hooks/useKeyboardControl'
 import { wsUrl } from '@/lib/runtimeConfig'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { SimFrame, StageId } from '@/types/dronelab'
 
 const VALID_STAGES = new Set<StageId>(['device', 'world', 'train', 'dataset'])
+
+function shouldShowFirstTimePrompt(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).get('rwfixture') === '1') {
+      return false
+    }
+    return window.localStorage.getItem(GUIDE_SEEN_STORAGE_KEY) !== '1'
+  } catch {
+    return true
+  }
+}
+
+function markGuideSeen() {
+  try {
+    window.localStorage.setItem(GUIDE_SEEN_STORAGE_KEY, '1')
+  } catch {
+    // Private browsing or storage-restricted environments still work cleanly.
+  }
+}
 
 class ViewportErrorBoundary extends Component<
   { children: ReactNode },
@@ -107,11 +133,71 @@ export function App() {
   const setMapPickerOpen = useDroneLabStore((s) => s.setMapPickerOpen)
   const leftPanelOpen = useDroneLabStore((s) => s.leftPanelOpen)
   const rightPanelOpen = useDroneLabStore((s) => s.rightPanelOpen)
+  const setLeftPanelOpen = useDroneLabStore((s) => s.setLeftPanelOpen)
+  const setRightPanelOpen = useDroneLabStore((s) => s.setRightPanelOpen)
   const bootstrap = useDroneLabStore((s) => s.bootstrap)
   const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
 
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [guideChapter, setGuideChapter] = useState<GuideChapterId>('quick-start')
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => shouldShowFirstTimePrompt())
+
+  const openGuide = useCallback((chapter: GuideChapterId = 'quick-start') => {
+    setGuideChapter(chapter)
+    setGuideOpen(true)
+    setShowOnboarding(false)
+    markGuideSeen()
+  }, [])
+
+  const dismissOnboarding = useCallback(() => {
+    setShowOnboarding(false)
+    markGuideSeen()
+  }, [])
+
+  const handleGuideNavigate = useCallback(
+    (target: GuideActionTarget) => {
+      if (target === 'lucia') {
+        setMapPickerOpen(false)
+        setRightPanelOpen(true)
+        return
+      }
+      if (target === 'map') {
+        setActiveStage('world')
+        setMapPickerOpen(true)
+        return
+      }
+      setActiveStage(target)
+      if (target !== 'dataset') {
+        setLeftPanelOpen(true)
+      }
+    },
+    [setActiveStage, setLeftPanelOpen, setMapPickerOpen, setRightPanelOpen],
+  )
+
   useKeyboardControl()
   useSimWebSocket()
+
+  // Global '?' shortcut to open the User Guide anytime when not typing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (useDroneLabStore.getState().mapPickerOpen) return
+      e.preventDefault()
+      openGuide('quick-start')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openGuide])
 
   useEffect(() => {
     bootstrap()
@@ -130,7 +216,12 @@ export function App() {
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-black text-ink">
       <GlassStyles />
-      <TopBar />
+      <TopBar onOpenGuide={() => openGuide('quick-start')} guideOpen={guideOpen} />
+      <OnboardingBanner
+        visible={showOnboarding && !guideOpen && !mapPickerOpen}
+        onOpenGuide={openGuide}
+        onDismiss={dismissOnboarding}
+      />
 
       <main className="flex min-h-0 min-w-0 flex-1 gap-3 p-3">
         {/* Left Inspector Column (responsive width, collapses for full-workspace Map Picker) */}
@@ -176,6 +267,13 @@ export function App() {
           </aside>
         )}
       </main>
+
+      <UserGuideModal
+        open={guideOpen}
+        initialChapter={guideChapter}
+        onClose={() => setGuideOpen(false)}
+        onNavigateAction={handleGuideNavigate}
+      />
     </div>
   )
 }

@@ -33,6 +33,10 @@ CONTROL_SETTING_BOUNDS: Dict[str, Tuple[float, float]] = {
     "prior_kp_pos": (0.05, 1.5),
     "prior_max_speed_mps": (1.00, 8.0),
     "k_wind": (0.0, 1.5),
+    "voltage_comp_gain": (0.0, 1.5),
+    "rtl_soc_threshold": (0.05, 0.40),
+    "forced_land_soc_threshold": (0.02, 0.20),
+    "rtl_cruise_speed_mps": (1.0, 8.0),
 }
 
 # Only these fields are owned/updated by DifferentiableControlPrior during RL sync_from_policy
@@ -229,6 +233,18 @@ def derive_context_control_config(
     if water_enabled:
         cfg.min_agl_m = max(cfg.min_agl_m, 1.85)
         cfg.agl_floor_gain = max(cfg.agl_floor_gain, 2.45)
+
+    # Thermal & cold-battery context adaptation from ambient temp / Earth thermal metadata
+    amb_temp_c = float(env.physics.temperature_c) if env is not None else 15.0
+    if amb_temp_c < 5.0:
+        cfg.voltage_comp_gain = min(1.35, cfg.voltage_comp_gain + 0.25)
+        cfg.rtl_soc_threshold = min(0.28, cfg.rtl_soc_threshold + 0.06)
+        adjustments["thermal"] = "cold_battery_voltage_comp_and_early_rtl"
+    elif amb_temp_c > 32.0:
+        cfg.max_accel_mps2 *= 0.92
+        adjustments["thermal"] = "hot_ambient_thermal_headroom"
+    else:
+        adjustments["thermal"] = "nominal"
 
     # 3. Task profile
     task_key = str(task or "obstacle_avoidance").strip().lower()

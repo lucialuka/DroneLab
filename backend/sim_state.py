@@ -10,7 +10,7 @@ import logging
 import re
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from backend.config import ENV_ASSETS_DIR
 from backend.physics.control_mixer import compute_derived_metrics
@@ -74,6 +74,62 @@ def apply_world_asset(app: Any, filename: str, content: bytes) -> EnvironmentSpe
         }
     )
     return apply_environment(app, updated)
+
+
+def reset_simulation_state(
+    engine: Optional[PhysicsEngine],
+    mgr: Optional[Any] = None,
+    *,
+    clear_manual: bool = True,
+) -> Dict[str, Any]:
+    """Immediately reset simulation physics and live playback state to initial ready pose/metrics."""
+    if mgr is not None and clear_manual and hasattr(mgr, "manual_state") and isinstance(mgr.manual_state, dict):
+        mgr.manual_state.update({
+            "active": False,
+            "sticky": False,
+            "throttle": 0.0,
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0,
+        })
+
+    state_dict: Dict[str, Any] = {}
+    frame_dict: Dict[str, Any] = {}
+    if engine is not None:
+        obs = engine.reset()
+        state_dict = engine.get_state_dict()
+        frame_dict = engine.get_frame(
+            mode="stopped",
+            control_source="idle",
+            step=0,
+            episode=0,
+            episode_step=0,
+            reward=0.0,
+            episode_reward=0.0,
+            total_transitions=int(getattr(mgr, "total_transitions", 0)) if mgr is not None else 0,
+            human_transitions=int(getattr(mgr, "human_transitions", 0)) if mgr is not None else 0,
+            policy_loss=0.0,
+            value_loss=0.0,
+            bc_loss=0.0,
+            fps=0.0,
+        )
+        frame_dict["is_training"] = False
+        if mgr is not None:
+            mgr._last_obs = obs
+            mgr._prev_dist_goal = float(state_dict.get("dist_goal_m", 10.0))
+
+    if mgr is not None:
+        mgr.episode_step = 0
+        mgr.episode_reward = 0.0
+        mgr.last_reward = 0.0
+        if hasattr(mgr, "_clear_ppo_rollout"):
+            mgr._clear_ppo_rollout()
+
+    return {
+        "reset": True,
+        "state": state_dict,
+        "frame": frame_dict,
+    }
 
 
 def apply_manual_patch(app: Any, patch: Dict[str, Any]) -> List[str]:

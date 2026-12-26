@@ -551,6 +551,10 @@ class OAuthManager:
                 or _extract_jwt_account_id(id_token)
                 or ""
             )
+            jwt_exp = _extract_jwt_claims(access).get("exp")
+            expires_at = raw.get("expires_at")
+            if not expires_at and isinstance(jwt_exp, (int, float)) and jwt_exp > 0:
+                expires_at = float(jwt_exp)
             record: Dict[str, Any] = {
                 "provider": provider,
                 "access_token": access,
@@ -558,7 +562,7 @@ class OAuthManager:
                 "id_token": id_token,
                 "email": email,
                 "account_label": email or account_id or "Codex Local Import",
-                "expires_at": raw.get("expires_at") or (time.time() + 3600 * 6),
+                "expires_at": expires_at or (time.time() + 3600 * 6),
                 "source": "imported_codex_cli",
             }
             if account_id:
@@ -709,8 +713,8 @@ class OAuthManager:
 
         return self._persist_token_response(provider, tok, source="oauth_pkce", activate=activate)
 
-    async def get_access_token(self, provider: str) -> Optional[str]:
-        """Return a valid Bearer access token server-side ONLY, refreshing when near expiry."""
+    async def get_access_token(self, provider: str, *, force_refresh: bool = False) -> Optional[str]:
+        """Return a valid Bearer access token server-side ONLY, refreshing when near expiry or forced."""
         try:
             path = self._file_for(provider)
         except ValueError:
@@ -719,9 +723,12 @@ class OAuthManager:
         access = str(record.get("access_token") or "")
         refresh = str(record.get("refresh_token") or "")
         expires_at = float(record.get("expires_at") or 0.0)
-        if access and (expires_at == 0.0 or expires_at > time.time() + 60.0):
+        if not force_refresh and access and (expires_at == 0.0 or expires_at > time.time() + 60.0):
             return access
         if not refresh:
+            if force_refresh:
+                self._last_errors[provider] = "Sign-in expired and no refresh token is stored. Sign in again."
+                return None
             return access or None
 
         cfg = self.get_client_config(provider)
@@ -753,9 +760,12 @@ class OAuthManager:
                         record["account_id"] = account_id
                 record["expires_at"] = time.time() + float(tok.get("expires_in", 3600))
                 _save_secure(path, record)
+                self._last_errors.pop(provider, None)
                 return new_access
-        except Exception:
-            pass
+        except Exception as exc:
+            self._last_errors[provider] = f"Token refresh failed ({type(exc).__name__}). Sign in again."
+            if force_refresh:
+                return None
         return access or None
 
     def get_oauth_metadata(self, provider: str) -> Dict[str, Any]:
