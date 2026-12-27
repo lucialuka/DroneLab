@@ -18,6 +18,7 @@ from backend.physics.constants import RHO_STD
 from backend.physics.engine import PhysicsEngine
 from backend.physics.propulsion import motor_target_speed
 from backend.schemas.models import EnvironmentSpec, PhysicsParams, RobotSpec
+from backend.scripts.nanobench_motor_log import MotorLogCalibration, RotorMoments
 
 
 DATASET_REVISION = "934a1ab92c458cad99c9278a5cb63bf68af6e56c"
@@ -221,9 +222,11 @@ def fit_profile(segments: list[FlightSegment], stock: RobotSpec, env: Environmen
 
 def _replay_motor_speeds(
     segment: FlightSegment, robot: RobotSpec, motor_order: tuple[int, ...], log_delay_s: float,
+    *, ticks: np.ndarray | None = None,
 ) -> np.ndarray:
     dt = DT / SUBSTEPS
-    ticks = (np.arange((len(segment.t) - 1) * SUBSTEPS) + 0.5) * dt
+    if ticks is None:
+        ticks = (np.arange((len(segment.t) - 1) * SUBSTEPS) + 0.5) * dt
     volts = np.interp(ticks, segment.t, segment.voltage)
     pwm = np.stack([np.interp(ticks - log_delay_s, segment.t, segment.pwm[:, i]) for i in motor_order], axis=1)
     response = np.empty_like(pwm)
@@ -248,7 +251,14 @@ def _replay_motor_speeds(
 def evaluate(
     segments: list[FlightSegment], engine: PhysicsEngine | None,
     motor_order: tuple[int, ...] = CATALOG_TO_LOG_ORDER, log_delay_s: float = 0.0,
+    *, motor_log_calibration: MotorLogCalibration | None = None,
 ) -> dict:
+    moments = None
+    if motor_log_calibration is not None:
+        if engine is None:
+            raise ValueError("Motor-log reconstruction requires a dynamics profile")
+        moments = RotorMoments(engine.robot)
+        log_delay_s = motor_log_calibration.command_shift_s
     by_flight: dict[str, list[np.ndarray]] = {}
     for segment in segments:
         # Advance by a full window to keep the sampled intervals disjoint.
@@ -262,6 +272,8 @@ def evaluate(
             continue
         if engine is not None:
             speeds = _replay_motor_speeds(segment, engine.robot, motor_order, log_delay_s)
+            if moments is not None:
+                speeds = moments.reconstruct(speeds, DT / SUBSTEPS, motor_log_calibration)
         errors = np.zeros((len(starts), len(HORIZONS), 4))
         for row, start in enumerate(starts):
             pos, vel = segment.pos[start], segment.vel[start]

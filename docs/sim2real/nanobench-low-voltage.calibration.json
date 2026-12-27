@@ -1,0 +1,12 @@
+{
+  "flight": "B9_trefoil_medium_rep2.csv",
+  "sha256": "00965900cb9619c819653ba43b0f1db8d8a4fe448e49fdc92a3e38cedda135c0",
+  "reference_id": "crazyflie_21_nanobench",
+  "calibrated_id": "crazyflie_21_nanobench_thrust",
+  "start_s": 9.50010871887207,
+  "duration_s": 2.0,
+  "windows": 4,
+  "thrust_gain": 1.0667021503919942,
+  "baseline_vertical_acceleration_rmse_mps2": 0.6274356554742792,
+  "calibrated_vertical_acceleration_rmse_mps2": 0.06748169603250102
+}

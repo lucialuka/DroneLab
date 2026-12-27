@@ -160,3 +160,13 @@ Want to run DroneLab from source, run the test suite, or contribute features and
   <br />
   <sub>Enjoying DroneLab? Drop a ⭐ on <a href="https://github.com/lucialuka/DroneLab">GitHub</a> and share what you fly!</sub>
 </div>
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=lucialuka%2Fdronelab&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=lucialuka/dronelab&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=lucialuka/dronelab&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=lucialuka/dronelab&type=date&legend=top-left" />
+ </picture>
+</a>

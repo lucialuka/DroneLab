@@ -1,8 +1,15 @@
 {
   "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
   "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+  "firmware_hover_thrust_index": 36000.0,
   "plant_step_s": 0.002,
   "controller_warmup_s": 2.0,
+  "per_flight_thrust_calibration": false,
+  "flight_sha256": {
+    "B9_trefoil_slow_rep3": "b0a9b6e1837eb17f2bf79ac57bfc08baa81097ef7d0edf009e8a5c3b5e2c9567",
+    "B9_trefoil_medium_rep4": "244189a27fb5dd3a3734fc3f7da7c694661c32f4b7f4108bde8d539595aa7543",
+    "B9_trefoil_fast_rep2": "4100440f610594833689830cc003f4719d132fe47dd24baeb0486f98d2a1b3e5"
+  },
   "results": {
     "crazyflie_21_nanobench": {
       "hover": {
@@ -221,6 +228,102 @@
           "position_gap_rmse_m": 0.46340452458141784,
           "attitude_gap_rmse_deg": 10.563095725644812,
           "saturated_sample_fraction": 0.6254681647940075
+        }
+      }
+    },
+    "crazyflie_21_nanobench_trim_inertia": {
+      "hover": {
+        "3.7": {
+          "failure": null,
+          "final_position_error_m": 0.1060282832273695,
+          "maximum_position_error_m": 0.38830173089467074,
+          "final_tilt_deg": 7.882777660231026,
+          "saturated_sample_fraction": 0.0
+        },
+        "3.2": {
+          "failure": null,
+          "final_position_error_m": 0.11732845269338123,
+          "maximum_position_error_m": 0.4304719500456516,
+          "final_tilt_deg": 8.888895015780289,
+          "saturated_sample_fraction": 0.091
+        }
+      },
+      "flights": {
+        "B9_trefoil_slow_rep3": {
+          "flight_start_s": 2.7801437377929688,
+          "duration_s": 12.0,
+          "pid_handoff_thrust": 28469.515625,
+          "failure": null,
+          "compared_samples": 1201,
+          "voltage_range_v": [
+            3.6687362161212795,
+            3.742522001
+          ],
+          "observed_tracking_rmse_m": 0.26657129441935745,
+          "simulated_tracking_rmse_m": 0.4054896655116623,
+          "position_gap_rmse_m": 0.3022350005118188,
+          "attitude_gap_rmse_deg": 8.593973321555287,
+          "saturated_sample_fraction": 0.0
+        },
+        "B9_trefoil_medium_rep4": {
+          "flight_start_s": 2.780056953430176,
+          "duration_s": 12.0,
+          "pid_handoff_thrust": 28723.783203125,
+          "failure": {
+            "time_s": 7.486,
+            "reason": "reached_floor",
+            "position_m": [
+              0.0690782793649763,
+              -0.6128878050577402,
+              0.07903758100579199
+            ],
+            "target_m": [
+              -0.2855792665995074,
+              -0.8601197671858881,
+              0.8797910167860552
+            ],
+            "voltage_v": 3.6593722920959624
+          },
+          "compared_samples": 749,
+          "voltage_range_v": [
+            3.647507429,
+            3.7371678548444054
+          ],
+          "observed_tracking_rmse_m": 0.2837227624057915,
+          "simulated_tracking_rmse_m": 0.5680681764834902,
+          "position_gap_rmse_m": 0.49101815861300047,
+          "attitude_gap_rmse_deg": 21.750610067552614,
+          "saturated_sample_fraction": 0.1386588298156559
+        },
+        "B9_trefoil_fast_rep2": {
+          "flight_start_s": 2.8500490188598633,
+          "duration_s": 12.0,
+          "pid_handoff_thrust": 23834.134765625,
+          "failure": {
+            "time_s": 1.2,
+            "reason": "reached_floor",
+            "position_m": [
+              0.8303710710411619,
+              0.35737578642349493,
+              0.07874200579863629
+            ],
+            "target_m": [
+              0.821549829833713,
+              0.5602429525464236,
+              1.0333584054702198
+            ],
+            "voltage_v": 3.2461267632356634
+          },
+          "compared_samples": 120,
+          "voltage_range_v": [
+            3.1778324419821753,
+            3.5250427449065134
+          ],
+          "observed_tracking_rmse_m": 0.48259290383257414,
+          "simulated_tracking_rmse_m": 0.6733557255260935,
+          "position_gap_rmse_m": 0.5045285631472551,
+          "attitude_gap_rmse_deg": 7.371439162761614,
+          "saturated_sample_fraction": 0.19166666666666668
         }
       }
     }

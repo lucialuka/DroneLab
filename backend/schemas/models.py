@@ -97,6 +97,7 @@ class ActuatorSpec(BaseModel):
     motor_time_constant_s: float = 0.03
     motor_tau_down_s: Optional[float] = None
     pwm_speed_exponent: Annotated[Optional[float], Field(gt=0, allow_inf_nan=False)] = None
+    voltage_speed_exponent: Annotated[Optional[float], Field(gt=0, allow_inf_nan=False)] = None
     coaxial_efficiency: float = 1.0
     blade_flapping_coeff: float = 0.015
     rotor_inertia_kgm2: float = 1.5e-5

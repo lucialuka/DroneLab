@@ -1,0 +1,818 @@
+{
+  "primary_12_second_tracking": {
+    "summary": {
+      "flights": 3,
+      "baseline_completions": 2,
+      "calibrated_completions": 3,
+      "paired_completions": 2,
+      "baseline_paired_position_rmse_m": 0.27076000743287854,
+      "calibrated_paired_position_rmse_m": 0.20273823343237055
+    },
+    "baseline": {
+      "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+      "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+      "firmware_hover_thrust_index": 58956.0,
+      "plant_step_s": 0.002,
+      "controller_warmup_s": 2.0,
+      "per_flight_thrust_calibration": false,
+      "flight_sha256": {
+        "B9_trefoil_slow_rep3": "b0a9b6e1837eb17f2bf79ac57bfc08baa81097ef7d0edf009e8a5c3b5e2c9567",
+        "B9_trefoil_medium_rep4": "244189a27fb5dd3a3734fc3f7da7c694661c32f4b7f4108bde8d539595aa7543",
+        "B9_trefoil_fast_rep2": "4100440f610594833689830cc003f4719d132fe47dd24baeb0486f98d2a1b3e5"
+      },
+      "results": {
+        "crazyflie_21_nanobench": {
+          "hover": {
+            "3.7": {
+              "failure": null,
+              "final_position_error_m": 0.07252302266114793,
+              "maximum_position_error_m": 0.11352389553484278,
+              "final_tilt_deg": 6.596108856853974,
+              "saturated_sample_fraction": 0.0
+            },
+            "3.2": {
+              "failure": null,
+              "final_position_error_m": 0.07252120365017652,
+              "maximum_position_error_m": 0.11352272689530532,
+              "final_tilt_deg": 6.595897118745515,
+              "saturated_sample_fraction": 0.0
+            }
+          },
+          "flights": {
+            "B9_trefoil_slow_rep3": {
+              "flight_start_s": 2.7801437377929688,
+              "duration_s": 12.0,
+              "pid_handoff_thrust": 51425.515625,
+              "failure": null,
+              "compared_samples": 1201,
+              "voltage_range_v": [
+                3.6687362161212795,
+                3.742522001
+              ],
+              "observed_tracking_rmse_m": 0.26657129441935745,
+              "simulated_tracking_rmse_m": 0.2928496678205423,
+              "position_gap_rmse_m": 0.11485465315947242,
+              "attitude_gap_rmse_deg": 7.612490093174304,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_medium_rep4": {
+              "flight_start_s": 2.780056953430176,
+              "duration_s": 12.0,
+              "pid_handoff_thrust": 51679.78125,
+              "failure": {
+                "time_s": 9.588000000000001,
+                "reason": "reached_floor",
+                "position_m": [
+                  -0.007812930543130392,
+                  -0.7473666017842414,
+                  0.07862258033073989
+                ],
+                "target_m": [
+                  0.3879315900035641,
+                  -0.6885574339161473,
+                  1.148064469735443
+                ],
+                "voltage_v": 3.6758644778732616
+              },
+              "compared_samples": 959,
+              "voltage_range_v": [
+                3.647507429,
+                3.7371678548444054
+              ],
+              "observed_tracking_rmse_m": 0.266361170617909,
+              "simulated_tracking_rmse_m": 0.3633453065570041,
+              "position_gap_rmse_m": 0.261381639145935,
+              "attitude_gap_rmse_deg": 20.627663756663086,
+              "saturated_sample_fraction": 0.12202753441802253
+            },
+            "B9_trefoil_fast_rep2": {
+              "flight_start_s": 2.8500490188598633,
+              "duration_s": 12.0,
+              "pid_handoff_thrust": 46790.1328125,
+              "failure": null,
+              "compared_samples": 1200,
+              "voltage_range_v": [
+                3.1778324419821753,
+                3.5250427449065134
+              ],
+              "observed_tracking_rmse_m": 0.6436428704564799,
+              "simulated_tracking_rmse_m": 0.5894655354725478,
+              "position_gap_rmse_m": 0.36534979319771904,
+              "attitude_gap_rmse_deg": 10.539675618189474,
+              "saturated_sample_fraction": 0.2738333333333333
+            }
+          }
+        }
+      }
+    },
+    "calibrated": {
+      "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+      "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+      "firmware_hover_thrust_index": 58956.0,
+      "plant_step_s": 0.002,
+      "controller_warmup_s": 2.0,
+      "per_flight_thrust_calibration": true,
+      "flight_sha256": {
+        "B9_trefoil_slow_rep3": "b0a9b6e1837eb17f2bf79ac57bfc08baa81097ef7d0edf009e8a5c3b5e2c9567",
+        "B9_trefoil_medium_rep4": "244189a27fb5dd3a3734fc3f7da7c694661c32f4b7f4108bde8d539595aa7543",
+        "B9_trefoil_fast_rep2": "4100440f610594833689830cc003f4719d132fe47dd24baeb0486f98d2a1b3e5"
+      },
+      "results": {
+        "crazyflie_21_nanobench": {
+          "hover": {
+            "3.7": {
+              "failure": null,
+              "final_position_error_m": 0.07252302266114793,
+              "maximum_position_error_m": 0.11352389553484278,
+              "final_tilt_deg": 6.596108856853974,
+              "saturated_sample_fraction": 0.0
+            },
+            "3.2": {
+              "failure": null,
+              "final_position_error_m": 0.07252120365017652,
+              "maximum_position_error_m": 0.11352272689530532,
+              "final_tilt_deg": 6.595897118745515,
+              "saturated_sample_fraction": 0.0
+            }
+          },
+          "flights": {
+            "B9_trefoil_slow_rep3": {
+              "thrust_gain": 1.0311911853796352,
+              "calibration_start_s": 0.7801437377929688,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.3063906674085333,
+              "calibration_fitted_vertical_rmse_mps2": 0.1047498948500732,
+              "flight_start_s": 2.7801437377929688,
+              "duration_s": 12.0,
+              "pid_handoff_thrust": 51425.515625,
+              "failure": null,
+              "compared_samples": 1201,
+              "voltage_range_v": [
+                3.6687362161212795,
+                3.742522001
+              ],
+              "observed_tracking_rmse_m": 0.26657129441935745,
+              "simulated_tracking_rmse_m": 0.2879570094726752,
+              "position_gap_rmse_m": 0.0995504775958987,
+              "attitude_gap_rmse_deg": 6.335588135879741,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_medium_rep4": {
+              "thrust_gain": 1.0298858267640023,
+              "calibration_start_s": 0.7800569534301758,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.28276952306384856,
+              "calibration_fitted_vertical_rmse_mps2": 0.06009566259453727,
+              "flight_start_s": 2.780056953430176,
+              "duration_s": 12.0,
+              "pid_handoff_thrust": 51679.78125,
+              "failure": null,
+              "compared_samples": 1201,
+              "voltage_range_v": [
+                3.647507429,
+                3.7371678548444054
+              ],
+              "observed_tracking_rmse_m": 0.27432320642312563,
+              "simulated_tracking_rmse_m": 0.31682747265353695,
+              "position_gap_rmse_m": 0.15820448018803107,
+              "attitude_gap_rmse_deg": 17.20907374490927,
+              "saturated_sample_fraction": 0.04616666666666667
+            },
+            "B9_trefoil_fast_rep2": {
+              "thrust_gain": 1.0463370844129836,
+              "calibration_start_s": 0.8500490188598633,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.443482856825588,
+              "calibration_fitted_vertical_rmse_mps2": 0.1420561334512649,
+              "flight_start_s": 2.8500490188598633,
+              "duration_s": 12.0,
+              "pid_handoff_thrust": 46790.1328125,
+              "failure": null,
+              "compared_samples": 1200,
+              "voltage_range_v": [
+                3.1778324419821753,
+                3.5250427449065134
+              ],
+              "observed_tracking_rmse_m": 0.6436428704564799,
+              "simulated_tracking_rmse_m": 0.5609187579012159,
+              "position_gap_rmse_m": 0.2689261585375063,
+              "attitude_gap_rmse_deg": 11.019398825520831,
+              "saturated_sample_fraction": 0.2961666666666667
+            }
+          }
+        }
+      }
+    }
+  },
+  "replication": {
+    "summary": {
+      "flights": 5,
+      "baseline_completions": 4,
+      "calibrated_completions": 5,
+      "paired_completions": 4,
+      "baseline_paired_position_rmse_m": 0.1647347577061175,
+      "calibrated_paired_position_rmse_m": 0.1513352112597378
+    },
+    "baseline": {
+      "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+      "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+      "firmware_hover_thrust_index": 58956.0,
+      "plant_step_s": 0.002,
+      "controller_warmup_s": 2.0,
+      "per_flight_thrust_calibration": false,
+      "flight_sha256": {
+        "B9_trefoil_slow_rep4": "b1c73ea56c9655b2cb17f09202a65492086d7b03796dbbeb3181d912b072d907",
+        "B9_trefoil_slow_rep6": "3f5a07df1da17f7ed93cc529083ddb5814857c6979bbe39352112186305844ff",
+        "B9_trefoil_medium_rep2": "00965900cb9619c819653ba43b0f1db8d8a4fe448e49fdc92a3e38cedda135c0",
+        "B9_trefoil_medium_rep3": "d92fa8ab440d87d0d2373489e658d470c61778dc65f434df9bd2368653f83a1e",
+        "B9_trefoil_fast_rep1": "eda77d5c1ab200626fb567fca93ff7ba312c04966bf8dcf79e5b4a89d0758be3"
+      },
+      "results": {
+        "crazyflie_21_nanobench": {
+          "hover": {
+            "3.7": {
+              "failure": null,
+              "final_position_error_m": 0.07252302266114793,
+              "maximum_position_error_m": 0.11352389553484278,
+              "final_tilt_deg": 6.596108856853974,
+              "saturated_sample_fraction": 0.0
+            },
+            "3.2": {
+              "failure": null,
+              "final_position_error_m": 0.07252120365017652,
+              "maximum_position_error_m": 0.11352272689530532,
+              "final_tilt_deg": 6.595897118745515,
+              "saturated_sample_fraction": 0.0
+            }
+          },
+          "flights": {
+            "B9_trefoil_slow_rep4": {
+              "flight_start_s": 2.7601521015167236,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 52616.88671875,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.6046636702694355,
+                3.652782443
+              ],
+              "observed_tracking_rmse_m": 0.2727184953088315,
+              "simulated_tracking_rmse_m": 0.29680628636178935,
+              "position_gap_rmse_m": 0.16213266053272948,
+              "attitude_gap_rmse_deg": 13.060090247243002,
+              "saturated_sample_fraction": 0.0006666666666666666
+            },
+            "B9_trefoil_slow_rep6": {
+              "flight_start_s": 2.81005597114563,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 48083.95703125,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.336070538,
+                3.420527935
+              ],
+              "observed_tracking_rmse_m": 0.27703016472876757,
+              "simulated_tracking_rmse_m": 0.30008012756277896,
+              "position_gap_rmse_m": 0.17890047149544103,
+              "attitude_gap_rmse_deg": 10.008958075932977,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_medium_rep2": {
+              "flight_start_s": 11.50010871887207,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 55299.2265625,
+              "failure": {
+                "time_s": 5.39,
+                "reason": "reached_floor",
+                "position_m": [
+                  -0.6828989019155448,
+                  0.5814965961206928,
+                  0.07950576755532697
+                ],
+                "target_m": [
+                  -0.8954337890890368,
+                  0.4330850411783506,
+                  1.0325776445354695
+                ],
+                "voltage_v": 3.149722676845344
+              },
+              "compared_samples": 539,
+              "voltage_range_v": [
+                3.1408047462870474,
+                3.230214720644032
+              ],
+              "observed_tracking_rmse_m": 0.24843558546962247,
+              "simulated_tracking_rmse_m": 0.3891545677650774,
+              "position_gap_rmse_m": 0.2774261404339547,
+              "attitude_gap_rmse_deg": 10.153396002705259,
+              "saturated_sample_fraction": 0.4775510204081633
+            },
+            "B9_trefoil_medium_rep3": {
+              "flight_start_s": 2.790036678314209,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 51771.875,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.6380666129661683,
+                3.689736128
+              ],
+              "observed_tracking_rmse_m": 0.2900804105267017,
+              "simulated_tracking_rmse_m": 0.2945449500228707,
+              "position_gap_rmse_m": 0.13984618554616307,
+              "attitude_gap_rmse_deg": 9.798134838660594,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_fast_rep1": {
+              "flight_start_s": 21.59929084777832,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 59443.58984375,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.452543273958707,
+                3.694695308187382
+              ],
+              "observed_tracking_rmse_m": 0.6343552402119683,
+              "simulated_tracking_rmse_m": 0.548204386952292,
+              "position_gap_rmse_m": 0.17521651652012912,
+              "attitude_gap_rmse_deg": 12.348104512548657,
+              "saturated_sample_fraction": 0.0
+            }
+          }
+        }
+      }
+    },
+    "calibrated": {
+      "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+      "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+      "firmware_hover_thrust_index": 58956.0,
+      "plant_step_s": 0.002,
+      "controller_warmup_s": 2.0,
+      "per_flight_thrust_calibration": true,
+      "flight_sha256": {
+        "B9_trefoil_slow_rep4": "b1c73ea56c9655b2cb17f09202a65492086d7b03796dbbeb3181d912b072d907",
+        "B9_trefoil_slow_rep6": "3f5a07df1da17f7ed93cc529083ddb5814857c6979bbe39352112186305844ff",
+        "B9_trefoil_medium_rep2": "00965900cb9619c819653ba43b0f1db8d8a4fe448e49fdc92a3e38cedda135c0",
+        "B9_trefoil_medium_rep3": "d92fa8ab440d87d0d2373489e658d470c61778dc65f434df9bd2368653f83a1e",
+        "B9_trefoil_fast_rep1": "eda77d5c1ab200626fb567fca93ff7ba312c04966bf8dcf79e5b4a89d0758be3"
+      },
+      "results": {
+        "crazyflie_21_nanobench": {
+          "hover": {
+            "3.7": {
+              "failure": null,
+              "final_position_error_m": 0.07252302266114793,
+              "maximum_position_error_m": 0.11352389553484278,
+              "final_tilt_deg": 6.596108856853974,
+              "saturated_sample_fraction": 0.0
+            },
+            "3.2": {
+              "failure": null,
+              "final_position_error_m": 0.07252120365017652,
+              "maximum_position_error_m": 0.11352272689530532,
+              "final_tilt_deg": 6.595897118745515,
+              "saturated_sample_fraction": 0.0
+            }
+          },
+          "flights": {
+            "B9_trefoil_slow_rep4": {
+              "thrust_gain": 1.0331748153174691,
+              "calibration_start_s": 0.7601521015167236,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.31614222345435894,
+              "calibration_fitted_vertical_rmse_mps2": 0.08208973019106862,
+              "flight_start_s": 2.7601521015167236,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 52616.88671875,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.6046636702694355,
+                3.652782443
+              ],
+              "observed_tracking_rmse_m": 0.2727184953088315,
+              "simulated_tracking_rmse_m": 0.28987166711628093,
+              "position_gap_rmse_m": 0.13903546430737396,
+              "attitude_gap_rmse_deg": 10.325150683143672,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_slow_rep6": {
+              "thrust_gain": 1.0398619951216248,
+              "calibration_start_s": 0.8100559711456299,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.38852100717445986,
+              "calibration_fitted_vertical_rmse_mps2": 0.1353838567313142,
+              "flight_start_s": 2.81005597114563,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 48083.95703125,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.336070538,
+                3.420527935
+              ],
+              "observed_tracking_rmse_m": 0.27703016472876757,
+              "simulated_tracking_rmse_m": 0.2936435436590052,
+              "position_gap_rmse_m": 0.16021683668081557,
+              "attitude_gap_rmse_deg": 8.806966277298676,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_medium_rep2": {
+              "thrust_gain": 1.0667021503919942,
+              "calibration_start_s": 9.50010871887207,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.6274356554742799,
+              "calibration_fitted_vertical_rmse_mps2": 0.06748169603250066,
+              "flight_start_s": 11.50010871887207,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 55299.2265625,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.1408047462870474,
+                3.230214720644032
+              ],
+              "observed_tracking_rmse_m": 0.24635548711162514,
+              "simulated_tracking_rmse_m": 0.2776116842110216,
+              "position_gap_rmse_m": 0.10514258760761482,
+              "attitude_gap_rmse_deg": 8.131759902811167,
+              "saturated_sample_fraction": 0.003
+            },
+            "B9_trefoil_medium_rep3": {
+              "thrust_gain": 1.0020180429278642,
+              "calibration_start_s": 0.790036678314209,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.08582358825729487,
+              "calibration_fitted_vertical_rmse_mps2": 0.08364188656239613,
+              "flight_start_s": 2.790036678314209,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 51771.875,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.6380666129661683,
+                3.689736128
+              ],
+              "observed_tracking_rmse_m": 0.2900804105267017,
+              "simulated_tracking_rmse_m": 0.2943520027681122,
+              "position_gap_rmse_m": 0.13874725392313506,
+              "attitude_gap_rmse_deg": 9.72751128380711,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_fast_rep1": {
+              "thrust_gain": 1.029787831574895,
+              "calibration_start_s": 19.59937572479248,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.30897728127174284,
+              "calibration_fitted_vertical_rmse_mps2": 0.10112077704036027,
+              "flight_start_s": 21.59929084777832,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 59443.58984375,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.452543273958707,
+                3.694695308187382
+              ],
+              "observed_tracking_rmse_m": 0.6343552402119683,
+              "simulated_tracking_rmse_m": 0.5335558515472789,
+              "position_gap_rmse_m": 0.16540341322274096,
+              "attitude_gap_rmse_deg": 10.873002700247913,
+              "saturated_sample_fraction": 0.0
+            }
+          }
+        }
+      }
+    },
+    "held_out_vertical_replay": {
+      "B9_trefoil_slow_rep4": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.4280990798503659,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.13024631189126296,
+        "sample_windows": 12
+      },
+      "B9_trefoil_slow_rep6": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.5359568389144783,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.17190907110777764,
+        "sample_windows": 12
+      },
+      "B9_trefoil_medium_rep2": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.612716593923635,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.06858979006339169,
+        "sample_windows": 12
+      },
+      "B9_trefoil_medium_rep3": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.1489388414509008,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.13116211880429574,
+        "sample_windows": 12
+      },
+      "B9_trefoil_fast_rep1": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.18501907711578686,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.24083205668926308,
+        "sample_windows": 12
+      }
+    }
+  },
+  "held-out": {
+    "summary": {
+      "flights": 4,
+      "baseline_completions": 4,
+      "calibrated_completions": 4,
+      "paired_completions": 4,
+      "baseline_paired_position_rmse_m": 0.1359317845525776,
+      "calibrated_paired_position_rmse_m": 0.13232884532017658
+    },
+    "baseline": {
+      "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+      "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+      "firmware_hover_thrust_index": 58956.0,
+      "plant_step_s": 0.002,
+      "controller_warmup_s": 2.0,
+      "per_flight_thrust_calibration": false,
+      "flight_sha256": {
+        "B9_trefoil_medium_rep1": "438921c52bed7bb4dd66965cd15bd87a4627087e4b69f58654b3be97ceb5afd6",
+        "B9_trefoil_slow_rep1": "db2d70b006a8469bce4b7ba26ce84d0ba7b944d5a75389f18b13f473a66b0c7a",
+        "B9_trefoil_slow_rep2": "755c754c75eb3f9b8d6a7bcfda9210052b23e93bb25a6341289b8e55e821de49",
+        "B9_trefoil_slow_rep5": "e6d4e5c5c57594e9e2d60a183248e29454b1044c443c077b13a1640ffb485aac"
+      },
+      "results": {
+        "crazyflie_21_nanobench": {
+          "hover": {
+            "3.7": {
+              "failure": null,
+              "final_position_error_m": 0.07252302266114793,
+              "maximum_position_error_m": 0.11352389553484278,
+              "final_tilt_deg": 6.596108856853974,
+              "saturated_sample_fraction": 0.0
+            },
+            "3.2": {
+              "failure": null,
+              "final_position_error_m": 0.07252120365017652,
+              "maximum_position_error_m": 0.11352272689530532,
+              "final_tilt_deg": 6.595897118745515,
+              "saturated_sample_fraction": 0.0
+            }
+          },
+          "flights": {
+            "B9_trefoil_medium_rep1": {
+              "flight_start_s": 2.8000261783599854,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 52032.09765625,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.652786016,
+                3.700293303
+              ],
+              "observed_tracking_rmse_m": 0.29363138159042224,
+              "simulated_tracking_rmse_m": 0.29208791914533405,
+              "position_gap_rmse_m": 0.1324901450606822,
+              "attitude_gap_rmse_deg": 8.639692237536087,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_slow_rep1": {
+              "flight_start_s": 2.7900307178497314,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 53333.43359375,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.610639629811363,
+                3.678765681635713
+              ],
+              "observed_tracking_rmse_m": 0.2937170078879229,
+              "simulated_tracking_rmse_m": 0.2917341926318962,
+              "position_gap_rmse_m": 0.12890588167404401,
+              "attitude_gap_rmse_deg": 7.640353681456523,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_slow_rep2": {
+              "flight_start_s": 2.749983549118042,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 52115.79296875,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.557771206,
+                3.605913501
+              ],
+              "observed_tracking_rmse_m": 0.32077379333296163,
+              "simulated_tracking_rmse_m": 0.30210230731580534,
+              "position_gap_rmse_m": 0.14439246929567107,
+              "attitude_gap_rmse_deg": 12.236452728367551,
+              "saturated_sample_fraction": 0.0003333333333333333
+            },
+            "B9_trefoil_slow_rep5": {
+              "flight_start_s": 2.7600936889648438,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 51474.61328125,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.580808038231004,
+                3.631671667
+              ],
+              "observed_tracking_rmse_m": 0.2787191283430994,
+              "simulated_tracking_rmse_m": 0.2870228567187941,
+              "position_gap_rmse_m": 0.1374418064088541,
+              "attitude_gap_rmse_deg": 8.973884694471586,
+              "saturated_sample_fraction": 0.0
+            }
+          }
+        }
+      }
+    },
+    "calibrated": {
+      "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+      "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+      "firmware_hover_thrust_index": 58956.0,
+      "plant_step_s": 0.002,
+      "controller_warmup_s": 2.0,
+      "per_flight_thrust_calibration": true,
+      "flight_sha256": {
+        "B9_trefoil_medium_rep1": "438921c52bed7bb4dd66965cd15bd87a4627087e4b69f58654b3be97ceb5afd6",
+        "B9_trefoil_slow_rep1": "db2d70b006a8469bce4b7ba26ce84d0ba7b944d5a75389f18b13f473a66b0c7a",
+        "B9_trefoil_slow_rep2": "755c754c75eb3f9b8d6a7bcfda9210052b23e93bb25a6341289b8e55e821de49",
+        "B9_trefoil_slow_rep5": "e6d4e5c5c57594e9e2d60a183248e29454b1044c443c077b13a1640ffb485aac"
+      },
+      "results": {
+        "crazyflie_21_nanobench": {
+          "hover": {
+            "3.7": {
+              "failure": null,
+              "final_position_error_m": 0.07252302266114793,
+              "maximum_position_error_m": 0.11352389553484278,
+              "final_tilt_deg": 6.596108856853974,
+              "saturated_sample_fraction": 0.0
+            },
+            "3.2": {
+              "failure": null,
+              "final_position_error_m": 0.07252120365017652,
+              "maximum_position_error_m": 0.11352272689530532,
+              "final_tilt_deg": 6.595897118745515,
+              "saturated_sample_fraction": 0.0
+            }
+          },
+          "flights": {
+            "B9_trefoil_medium_rep1": {
+              "thrust_gain": 1.001179045712324,
+              "calibration_start_s": 0.8000261783599854,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.08370182154742097,
+              "calibration_fitted_vertical_rmse_mps2": 0.08294480279307397,
+              "flight_start_s": 2.8000261783599854,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 52032.09765625,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.652786016,
+                3.700293303
+              ],
+              "observed_tracking_rmse_m": 0.29363138159042224,
+              "simulated_tracking_rmse_m": 0.29194266854330386,
+              "position_gap_rmse_m": 0.1317924237578007,
+              "attitude_gap_rmse_deg": 8.586333492604535,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_slow_rep1": {
+              "thrust_gain": 1.0024308192130809,
+              "calibration_start_s": 0.7900307178497314,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.08669986533733262,
+              "calibration_fitted_vertical_rmse_mps2": 0.08357453899751745,
+              "flight_start_s": 2.7900307178497314,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 53333.43359375,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.610639629811363,
+                3.678765681635713
+              ],
+              "observed_tracking_rmse_m": 0.2937170078879229,
+              "simulated_tracking_rmse_m": 0.2915503565528505,
+              "position_gap_rmse_m": 0.1277718118951594,
+              "attitude_gap_rmse_deg": 7.56621709233777,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_slow_rep2": {
+              "thrust_gain": 1.0035731207571188,
+              "calibration_start_s": 0.7499897480010986,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.05387369859374695,
+              "calibration_fitted_vertical_rmse_mps2": 0.04180857057418276,
+              "flight_start_s": 2.749983549118042,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 52115.79296875,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.557771206,
+                3.605913501
+              ],
+              "observed_tracking_rmse_m": 0.32077379333296163,
+              "simulated_tracking_rmse_m": 0.3012080093758773,
+              "position_gap_rmse_m": 0.1413593204157168,
+              "attitude_gap_rmse_deg": 11.875795608639159,
+              "saturated_sample_fraction": 0.0
+            },
+            "B9_trefoil_slow_rep5": {
+              "thrust_gain": 1.020313530092571,
+              "calibration_start_s": 0.7600936889648438,
+              "calibration_windows": 4,
+              "calibration_baseline_vertical_rmse_mps2": 0.22087706638251473,
+              "calibration_fitted_vertical_rmse_mps2": 0.11325416146242452,
+              "flight_start_s": 2.7600936889648438,
+              "duration_s": 6.0,
+              "pid_handoff_thrust": 51474.61328125,
+              "failure": null,
+              "compared_samples": 601,
+              "voltage_range_v": [
+                3.580808038231004,
+                3.631671667
+              ],
+              "observed_tracking_rmse_m": 0.2787191283430994,
+              "simulated_tracking_rmse_m": 0.2852077360819196,
+              "position_gap_rmse_m": 0.1279310629665988,
+              "attitude_gap_rmse_deg": 8.310366224556926,
+              "saturated_sample_fraction": 0.0
+            }
+          }
+        }
+      }
+    },
+    "held_out_vertical_replay": {
+      "B9_trefoil_medium_rep1": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.09195840103075431,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.08344269597369713,
+        "sample_windows": 12
+      },
+      "B9_trefoil_slow_rep1": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.12442664762155053,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.10766021839730841,
+        "sample_windows": 12
+      },
+      "B9_trefoil_slow_rep2": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.11578572090775276,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.09264548521914386,
+        "sample_windows": 12
+      },
+      "B9_trefoil_slow_rep5": {
+        "baseline_vertical_acceleration_rmse_mps2": 0.3112725700805026,
+        "calibrated_vertical_acceleration_rmse_mps2": 0.13124808776166205,
+        "sample_windows": 12
+      }
+    }
+  },
+  "exported_low_voltage_profile": {
+    "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+    "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+    "firmware_hover_thrust_index": 58956.0,
+    "plant_step_s": 0.002,
+    "controller_warmup_s": 2.0,
+    "per_flight_thrust_calibration": false,
+    "flight_sha256": {
+      "B9_trefoil_medium_rep2": "00965900cb9619c819653ba43b0f1db8d8a4fe448e49fdc92a3e38cedda135c0"
+    },
+    "results": {
+      "crazyflie_21_nanobench_thrust": {
+        "hover": {
+          "3.7": {
+            "failure": null,
+            "final_position_error_m": 0.04431696885749562,
+            "maximum_position_error_m": 0.1146851724118645,
+            "final_tilt_deg": 4.140892052309449,
+            "saturated_sample_fraction": 0.0
+          },
+          "3.2": {
+            "failure": null,
+            "final_position_error_m": 0.04431466884079553,
+            "maximum_position_error_m": 0.11468726924074091,
+            "final_tilt_deg": 4.140728343158833,
+            "saturated_sample_fraction": 0.0
+          }
+        },
+        "flights": {
+          "B9_trefoil_medium_rep2": {
+            "flight_start_s": 11.50010871887207,
+            "duration_s": 6.0,
+            "pid_handoff_thrust": 55299.2265625,
+            "failure": null,
+            "compared_samples": 601,
+            "voltage_range_v": [
+              3.1408047462870474,
+              3.230214720644032
+            ],
+            "observed_tracking_rmse_m": 0.24635548711162514,
+            "simulated_tracking_rmse_m": 0.2776116842110216,
+            "position_gap_rmse_m": 0.10514258760761482,
+            "attitude_gap_rmse_deg": 8.131759902811167,
+            "saturated_sample_fraction": 0.003
+          }
+        }
+      }
+    }
+  }
+}

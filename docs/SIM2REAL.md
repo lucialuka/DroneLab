@@ -4,6 +4,24 @@ DroneLab’s Crazyflie Brushless lab profile reduced 500 ms position RMSE from *
 
 The [NanoBench command-to-motion experiment](sim2real/NanoBench.md) advances position, velocity, attitude, and body rates together from flight PWM and battery telemetry on a separate brushed Crazyflie 2.1.
 
+The same experiment runs the compiled Bitcraze PID against DroneLab’s calibrated dynamics. Matching the controller’s hover thrust to the instrumented mass improved agreement on several archived flights. Fitting propulsion from earlier airborne telemetry also recovered a 3.15 V tracking run and improved agreement on four fresh flights. Measurements from the intended vehicle are still needed to validate transfer.
+
+A controller replay audit on 12 NanoBench flights reduced PWM error from 23.0 to 5.8 percentage points by supplying recorded attitude and thrust references to the inner loops. This identifies the outer-loop command reconstruction as a separate source of error in firmware-in-the-loop measurements. [Controller replay audit](sim2real/NanoBench.md#matching-the-recorded-pid-commands)
+
+An eight-flight propulsion fit reduced six-second firmware tracking error from 18.08 to 16.64 cm across 12 flights using one duty-cycle profile. The private Studio deployment uses that profile. [Propulsion fit and deployment](sim2real/NanoBench.md#duty-cycle-and-voltage-across-flights)
+
+Using a published yaw torque ratio raised twelve-second firmware completions from 10 to 12 out of 12 and twenty-second medium trefoil completions from one to four. The recorded-input yaw replay had higher heading error. [Yaw calibration results](sim2real/NanoBench.md#yaw-torque-in-longer-firmware-runs)
+
+Predicting battery voltage from simulated motor demand completed all 12 twelve-second trials and all four twenty-second medium trials without future voltage samples. Voltage RMSE fell from 63 to 49 mV over a fixed-voltage baseline at twelve seconds. Position RMSE against motion capture was 12.67 cm with forecast voltage and 12.45 cm with recorded voltage. [Voltage forecasting results](sim2real/NanoBench.md#closed-loop-voltage-forecasting)
+
+Restoring the firmware altitude integrators from pre-handoff telemetry reduced twelve-second position RMSE from 12.67 to 10.99 cm across twelve trefoils using forecast battery voltage. Altitude RMSE fell from 6.93 to 2.97 cm, and all twelve trials completed. The position gap is now concentrated in the horizontal plane. [Altitude state recovery](sim2real/NanoBench.md#restoring-altitude-controller-state)
+
+Setting the roll and pitch damping terms to the fitted lower bound brought twelve-second position RMSE down to 8.35 cm and twenty-second medium trefoil RMSE to 5.35 cm. The closed-loop profile is deployed in the private Studio. The same profile raised half-second position RMSE in recorded-motor replay from 10.27 to 37.76 cm. [Damping experiment and deployment](sim2real/NanoBench.md#roll-and-pitch-damping-in-closed-loop)
+
+Reconstructing differential moments from the sparse motor logs reduced the closed-loop profile's half-second replay error from 37.76 to 8.01 cm across 457 windows. In a simulated logging experiment, using 27 Hz interval means in place of snapshots reduced attitude RMSE from 62.20° to 2.64°. [Motor-log replay and capture setup](sim2real/NanoBench.md#reconstructing-sparse-motor-logs)
+
+Two independent high-rate fits on brushed Crazyflies favored a motor response near 75 ms. It cut held-out RPM error from 398 to 304 RPM on four flights. One second of RPM calibration per flight reduced later 500 ms position RMSE from 4.01 to 2.90 cm when the replay used motion-capture attitude. The RPM-calibrated RobotSpec completed a 20-second hover in private Studio staging. [High-rate experiments and deployment](sim2real/CrazyflieHighRate.md)
+
 ## Research and setup
 
 - The NanoDrone benchmark provides 100 Hz data for a 45 g Crazyflie 2.1 Brushless. Its official split holds out every Melon flight. DroneLab used the published mass and inertia, fitted its shared thrust coefficient, lateral rotor drag, and vertical linear drag on the 12 training flights, and evaluated all three held-out flights. [Benchmark paper](https://arxiv.org/abs/2512.14450)
@@ -24,14 +42,37 @@ At 500 ms, the constant-velocity baseline scored 39.46 cm and 1.5795 m/s. Updati
 
 The fit yielded a thrust coefficient of 3.745 × 10⁻⁸ N/(rad/s)² per rotor, a blade-flapping coefficient of 0.0315 s/m, and vertical linear drag of 0.0190 N/(m/s). Refitting after excluding each training trajectory family gave a thrust coefficient range of 3.736–3.755 × 10⁻⁸. The drag estimates varied more. Direct integration of the logged velocities differed from the logged positions by 4.46 cm RMSE at 500 ms, which gives a reference for consistency between the two motion signals.
 
+## Predicting brushless attitude
+
+This experiment starts each window from the logged pose, velocity, and body rate. It advances the full state from recorded rotor speeds using NanoDrone’s motor positions and yaw reaction signs, with the translation fit fixed. The angular fit uses nine Chirp, Random, and Square flights. The fourth run in each family supplies development data. All three Melon flights supply the final 387 test windows. The constant-body-rate reference follows the rotational approximation in the benchmark paper. [NanoDrone methods](https://arxiv.org/html/2512.14450v1#S6.SS3)
+
+| Full-state model | 250 ms attitude RMSE | 500 ms attitude RMSE | 500 ms position RMSE | 500 ms body-rate RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| Constant initial body rate | 7.74° | 21.45° | 13.00 cm | 1.231 rad/s |
+| Fitted trim, damping, and yaw torque | 19.51° | 37.50° | 26.38 cm | 1.474 rad/s |
+| Added roll and pitch moments proportional to thrust and body-frame airflow | 10.68° | 14.13° | 15.79 cm | 1.402 rad/s |
+| Added airflow moments and fitted effective inertia | 10.00° | 18.57° | 16.19 cm | 1.218 rad/s |
+
+The airflow fit lowered 500 ms attitude error and increased position error on all three held-out flights. Both effective inertia scales reached their 2.4× upper bounds. Integrating all logged gyro samples from the start of each window differed from the motion-capture attitude by 1.65° RMSE at 500 ms. [Per-flight results](sim2real/nanodrone-attitude.report.json)
+
+```sh
+backend/.venv/bin/python -m backend.scripts.benchmark_nanodrone_attitude \
+  /path/to/data.zip --output /tmp/nanodrone-attitude.json
+```
+
 ## Changes to the simulator
 
 - The engine and mixer honor the mass of nano airframes, and the engine preserves valid small inertia tensors. CAD import and domain randomization preserve these values throughout the workflow.
+- The collective-thrust and attitude modes use the simulated vehicle mass, local gravity, and rotor air density when converting forces and torques into motor commands.
 - The optional body-frame linear drag coefficients supplement the existing quadratic drag model.
 - Command transport now releases actions at physics ticks. With 30 Hz control and 240 Hz physics, a configured 12 ms delay first reaches the mixer at 12.5 ms.
 - Studio’s **Runs & Hub → Sim2Real System Identification** validates fitted parameters on separate log segments or a chronological tail. **Apply Patch** appears when held-out velocity error improves. The calibration applies to the active simulator. Domain randomization remains a separate training setting.
 
 In a synthetic calibration with two independent runs, system identification recovered a 12.5 ms delay from a configured 12 ms transport delay. Held-out one-step velocity RMSE dropped from 0.01443 to 0.00040 m/s. This verifies timing and application in the simulator.
+
+## Hardware comparison inputs
+
+Use synchronized timestamps for applied motor commands, terminal battery voltage, pose and body rates, controller setpoints, and controller outputs. Measured RPM helps distinguish motor response from aerodynamic error. Record vehicle mass and payload, firmware revision, controller settings, and setpoint modes. Reserve whole flights for comparison of command-to-motion error, closed-loop tracking error, and completion rate.
 
 ## Reproduce and load
 

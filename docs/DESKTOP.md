@@ -38,6 +38,8 @@ Without your own key, Lucia is free and requests go through the DroneLab relay. 
 
 The relay address is baked in at release time from the repository variable `DRONELAB_LUCIA_RELAY_URL`. Until that service is deployed, free Lucia falls back to direct commands.
 
+To use LucaGate, open Lucia’s connection settings, choose **My key**, and select **LucaGate**. Enter your gateway key, select **Save and use**, and then **Test**. DroneLab sends chat requests to the `lucia` alias at `https://lucialuka-lucagate.hf.space/v1` by default. For a self-hosted gateway, enter its API base URL ending in `/v1`. [LucaGate API](https://lucialuka-lucagate.hf.space/)
+
 ## Releasing
 
 ```bash

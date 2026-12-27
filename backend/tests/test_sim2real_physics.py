@@ -86,6 +86,142 @@ def _quat_from_euler(roll: float, pitch: float, yaw: float) -> np.ndarray:
     )
 
 
+def test_nanobench_firmware_windows_use_elapsed_time_across_a_dropped_frame() -> None:
+    from backend.scripts.benchmark_nanobench_firmware import tracking_window
+
+    timestamps = np.delete(np.arange(1501) * 0.01, 1100)
+    valid = np.ones(len(timestamps), dtype=bool)
+    history, start, end = tracking_window(timestamps, valid, valid, 12.0)
+    assert timestamps[start] - timestamps[history] == pytest.approx(2.0)
+    assert timestamps[end] - timestamps[start] == pytest.approx(12.0)
+    assert end - start == 1199
+
+    short = timestamps[:850]
+    with pytest.raises(ValueError, match="14 airborne seconds"):
+        tracking_window(short, valid[:len(short)], valid[:len(short)], 12.0)
+
+
+def test_nanobench_altitude_integrals_recover_the_pre_handoff_controller_state() -> None:
+    from backend.scripts.nanobench_altitude import fit_altitude_integrals
+
+    time = np.arange(201) * 0.01
+    target = 1.0 + 0.02 * np.sin(2.0 * time)
+    altitude = 1.02 + 0.02 * np.sin(3.0 * time)
+    speed = 0.06 * np.cos(3.0 * time)
+    initial_position, initial_velocity = 0.28, -0.31
+    position_integral, velocity_integral = initial_position, initial_velocity
+    hover_thrust = 58956.0
+    recorded = []
+    for target_z, z, vz in zip(target, altitude, speed):
+        error = target_z - z
+        position_integral += 0.01 * error
+        velocity_error = 2.0 * error + 0.5 * position_integral - vz
+        velocity_integral += 0.01 * velocity_error
+        recorded.append(hover_thrust + 1000.0 * (25.0 * velocity_error + 15.0 * velocity_integral))
+
+    restored = fit_altitude_integrals(target, altitude, speed, np.array(recorded), hover_thrust)
+    assert restored.position_integral_m_s == pytest.approx(initial_position, abs=0.005)
+    assert restored.velocity_integral_m == pytest.approx(initial_velocity, abs=0.005)
+    assert restored.prefix_thrust_rmse < 30.0
+
+
+def test_nanobench_motor_log_reconstruction_preserves_collective_and_is_causal() -> None:
+    from backend.schemas.models import RobotSpec
+    from backend.scripts.nanobench_motor_log import MotorLogCalibration, RotorMoments
+
+    profile = ROOT / "docs/sim2real/nanobench-closed-loop.robotspec.json"
+    model = RotorMoments(RobotSpec.model_validate_json(profile.read_text()))
+    slow_gains = (0.08, 0.09, 0.0)
+    calibration = MotorLogCalibration(0.07, 0.045, (1.0, 1.0, 0.0), slow_gains)
+    speeds = np.tile(model.rated_speeds * [0.62, 0.68, 0.72, 0.70], (50, 1))
+    speeds[25:] = model.rated_speeds * [0.98, 0.95, 1.0, 0.98]
+    restored = model.reconstruct(speeds, 0.005, calibration)
+    raw_wrench = model.wrench(speeds)
+    restored_wrench = model.wrench(restored)
+
+    np.testing.assert_allclose(restored_wrench[:, 0], raw_wrench[:, 0], atol=1e-12)
+    np.testing.assert_allclose(restored_wrench[:25, 1:], raw_wrench[:25, 1:] * slow_gains, atol=1e-12)
+    np.testing.assert_allclose(restored[:25], model.reconstruct(speeds[:25], 0.005, calibration))
+    assert np.all((restored >= 0) & (restored <= model.rated_speeds))
+
+
+@pytest.mark.parametrize("forecast", [False, True], ids=["constant", "load"])
+def test_nanobench_firmware_forecasts_ignore_post_handoff_voltage(monkeypatch, forecast: bool) -> None:
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from backend.schemas.models import RobotSpec
+    from backend.scripts import benchmark_nanobench_firmware as benchmark
+    from backend.scripts.nanobench_battery import BatteryFit
+
+    class FixedDutyController:
+        def __init__(self, *args, **kwargs) -> None:
+            self.control = SimpleNamespace(thrust=50000.0)
+
+        def step(self, *args) -> np.ndarray:
+            return np.full(4, 0.8)
+
+    monkeypatch.setattr(benchmark, "FirmwarePID", FixedDutyController)
+    profile = ROOT / "docs/sim2real/nanobench-yaw.robotspec.json"
+    robot = RobotSpec.model_validate_json(profile.read_text())
+    data = pd.DataFrame({
+        "t": np.arange(241) * 0.01,
+        "px": 0.0, "py": 0.0, "pz": 1.0,
+        "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0,
+        "vx": 0.0, "vy": 0.0, "vz": 0.0,
+        **{f"w{axis}_vicon": 0.0 for axis in "xyz"},
+        **{f"motor_motor_{motor}": 0.8 * benchmark.PWM_MAX for motor in benchmark.MOTOR_NAMES},
+        "sp_ctrltarget_x": 0.0, "sp_ctrltarget_y": 0.0, "sp_ctrltarget_z": 1.0,
+        "sp_ctrltarget_yaw": 0.0, "pwr_pm_vbat": 3.6,
+    })
+    supply = BatteryFit(0.3, 0.00065) if forecast else "constant"
+    before = benchmark.flight(None, robot, data, 0.0, 0.2, voltage_source=supply)
+    data.loc[data["t"] > 2.0, "pwr_pm_vbat"] = 3.1
+    after = benchmark.flight(None, robot, data, 0.0, 0.2, voltage_source=supply)
+    assert before["failure"] is after["failure"] is None
+    assert after["voltage_range_v"] == before["voltage_range_v"]
+    assert after["position_gap_rmse_m"] == before["position_gap_rmse_m"]
+    assert after["voltage_gap_rmse_v"] > before["voltage_gap_rmse_v"] + 0.4
+
+
+def test_nanobench_thrust_calibration_recovers_the_hover_force() -> None:
+    import pandas as pd
+
+    from backend.physics.constants import RHO_STD
+    from backend.physics.engine import PhysicsEngine
+    from backend.schemas.models import RobotSpec
+    from backend.scripts.benchmark_nanobench import lab_environment
+    from backend.scripts.calibrate_nanobench_thrust import (
+        fit_thrust_gain,
+        measure_vertical_acceleration,
+        scale_propulsion,
+    )
+
+    profile = ROOT / "docs/sim2real/nanobench.robotspec.json"
+    reference = RobotSpec.model_validate_json(profile.read_text())
+    engine = PhysicsEngine(reference, lab_environment())
+    voltage, duty = 3.2, 0.90
+    log = pd.DataFrame({
+        "t": np.arange(201) / 100.0, "pz": 1.0, "qw": 1.0, "pwr_pm_vbat": voltage,
+        **dict.fromkeys("px py vx vy vz qx qy qz wx_vicon wy_vicon wz_vicon".split(), 0.0),
+        **{f"imu_gyro_{axis}": 0.0 for axis in "xyz"},
+        **{f"motor_motor_m{i}": duty * 65535 for i in range(1, 5)},
+    })
+    expected_thrust = sum(
+        act.thrust_coeff_kt * (act.max_rpm * np.pi / 30) ** 2
+        * (duty * voltage / reference.battery.max_voltage_v) ** (2 * act.pwm_speed_exponent)
+        for act in reference.actuators
+    ) * (engine._effective_rho / RHO_STD)
+    evidence = measure_vertical_acceleration(log, reference, 0.0, 2.0)
+    gain = fit_thrust_gain(evidence)
+    np.testing.assert_allclose(gain, engine.total_mass * engine.env.physics.gravity_mps2 / expected_thrust)
+    assert evidence.rmse(gain) < 1e-10
+    calibrated = scale_propulsion(reference, gain)
+    assert calibrated.actuators[0].thrust_coeff_kt == pytest.approx(reference.actuators[0].thrust_coeff_kt * gain)
+    assert calibrated.actuators[0].torque_coeff_kq == pytest.approx(reference.actuators[0].torque_coeff_kq * gain)
+
+
 def test_nanobench_rollout_fit_matches_production_dynamics() -> None:
     from backend.schemas.models import RobotSpec
     from backend.scripts.benchmark_nanobench import HORIZONS, SUBSTEPS, WIND, lab_environment
@@ -120,6 +256,29 @@ def test_nanobench_rollout_fit_matches_production_dynamics() -> None:
     assert np.linalg.norm(errors[..., :3], axis=-1).max() < 1e-3
     assert np.linalg.norm(errors[..., 3:9], axis=-1).max() < 2e-3
     assert np.linalg.norm(errors[..., 9:], axis=-1).max() < 2e-3
+
+
+@pytest.mark.parametrize("mode", ["ctbr", "attitude"])
+def test_flight_allocator_uses_local_gravity_and_air_density(mode: str) -> None:
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    robot.control_mode = mode
+    engine = PhysicsEngine(robot, _flat_env())
+    low_density = _flat_env(air_density=0.8 * RHO_STD, gravity_mps2=0.9 * G0)
+    engine.set_environment(low_density)
+
+    def hover_force() -> float:
+        commands = engine.mixer.mix(np.zeros(4), engine.quat, engine.omega, FIXED_CONTROL_DT)
+        speeds = commands * np.array([act.max_rpm * np.pi / 30 for act in robot.actuators])
+        force, _, _ = engine._compute_forces_and_torques(
+            engine.pos, engine.vel, engine.quat, engine.omega, speeds, np.zeros(3),
+        )
+        return float(force[2])
+
+    assert hover_force() == pytest.approx(0.0, abs=1e-8)
+    unscaled = _flat_env(air_density=0.8 * RHO_STD, gravity_mps2=0.9 * G0, air_density_thrust_scaling=False)
+    engine.set_environment(unscaled)
+    assert hover_force() == pytest.approx(0.0, abs=1e-8)
 
 
 def test_nanodrone_mass_inertia_and_linear_drag_survive_simulation_and_randomization() -> None:
@@ -162,6 +321,16 @@ def test_calibrated_pwm_uses_terminal_voltage_at_partial_duty() -> None:
     assert half_pwm < motor_target_speed(motor, 0.5, 4.2, 3.7, 4.2, raw_pwm=True)
     assert motor_target_speed(motor, 0.5, 3.36, 3.7, 4.2) == pytest.approx(0.5 * rated_speed)
     assert motor_target_speed(motor, 1.0, 3.36, 3.7, 4.2) == pytest.approx(rated_speed * voltage_fraction ** 0.85)
+
+
+def test_calibrated_pwm_can_use_independent_duty_and_voltage_exponents() -> None:
+    motor = ActuatorSpec(max_rpm=12000, pwm_speed_exponent=0.7, voltage_speed_exponent=0.6)
+    rated_speed = 12000 * 2.0 * math.pi / 60.0
+    ceiling = rated_speed * 0.8 ** 0.6
+    assert motor_target_speed(motor, 0.5, 3.36, 3.7, 4.2, raw_pwm=True) == pytest.approx(0.5 ** 0.7 * ceiling)
+    assert motor_target_speed(motor, 1.0, 3.36, 3.7, 4.2) == pytest.approx(ceiling)
+    assert motor_target_speed(motor, 0.5, 3.36, 3.7, 4.2) == pytest.approx(0.5 * rated_speed)
+    assert motor_target_speed(motor, 1.0, 3.36, 3.7, 4.2, thermal_speed_limit=0.9) == pytest.approx(0.9 * ceiling)
 
 
 def test_calibrated_rotational_drag_opposes_body_rates() -> None:

@@ -1,0 +1,579 @@
+{
+  "dataset": "https://github.com/idsia-robotics/nanodrone-sysid-benchmark/releases/tag/v1.0",
+  "training_flights": [
+    "train/chirp_20251017_run1.csv",
+    "train/chirp_20251017_run2.csv",
+    "train/chirp_20251017_run3.csv",
+    "train/random_20251017_run1.csv",
+    "train/random_20251017_run2.csv",
+    "train/random_20251017_run3.csv",
+    "train/square_20251017_run1.csv",
+    "train/square_20251017_run2.csv",
+    "train/square_20251017_run3.csv"
+  ],
+  "development_flights": [
+    "train/chirp_20251017_run4.csv",
+    "train/random_20251017_run4.csv",
+    "train/square_20251017_run4.csv"
+  ],
+  "test_flights": [
+    "test/melon_20251017_run1.csv",
+    "test/melon_20251017_run2.csv",
+    "test/melon_20251017_run3.csv"
+  ],
+  "integrated_logged_gyro_rmse_deg": {
+    "100": 0.5790444409731292,
+    "250": 1.0616796701902498,
+    "500": 1.645855231276971
+  },
+  "models": {
+    "constant_rate": {
+      "trim_offset_m": [
+        0.0,
+        0.0
+      ],
+      "angular_drag_nm_per_radps": [
+        0.0002,
+        0.0002,
+        0.0001
+      ],
+      "yaw_kq_nm_per_radps_squared": 7.730000000000001e-11,
+      "additional_airflow_moment_s": [
+        0.0,
+        0.0
+      ],
+      "roll_pitch_inertia_scale": [
+        1.0,
+        1.0
+      ],
+      "development": {
+        "windows": 275,
+        "rmse": {
+          "100": {
+            "position_m": 0.021379093658400367,
+            "velocity_mps": 0.0741630325255615,
+            "attitude_deg": 2.213382276190627,
+            "body_rate_radps": 0.9724904173513267
+          },
+          "250": {
+            "position_m": 0.04163170782190153,
+            "velocity_mps": 0.21372460300043603,
+            "attitude_deg": 14.474754798159129,
+            "body_rate_radps": 2.262058114828295
+          },
+          "500": {
+            "position_m": 0.20074142819800792,
+            "velocity_mps": 1.4325049819778073,
+            "attitude_deg": 44.36355836107303,
+            "body_rate_radps": 2.8133259252302674
+          }
+        }
+      },
+      "test": {
+        "windows": 387,
+        "rmse": {
+          "100": {
+            "position_m": 0.020010516570862082,
+            "velocity_mps": 0.07183292915367656,
+            "attitude_deg": 1.7972367675520258,
+            "body_rate_radps": 0.5685352240269141
+          },
+          "250": {
+            "position_m": 0.038864235143756566,
+            "velocity_mps": 0.16730515018643116,
+            "attitude_deg": 7.742280256016302,
+            "body_rate_radps": 1.1739205544127524
+          },
+          "500": {
+            "position_m": 0.13003790266075216,
+            "velocity_mps": 0.6436443433490414,
+            "attitude_deg": 21.448713998788485,
+            "body_rate_radps": 1.2306375610144755
+          }
+        }
+      },
+      "test_flights": {
+        "test/melon_20251017_run1.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.011587761858032994,
+              "velocity_mps": 0.06120004794628365,
+              "attitude_deg": 1.6668196455025484,
+              "body_rate_radps": 0.5316570714110799
+            },
+            "250": {
+              "position_m": 0.03220370847904421,
+              "velocity_mps": 0.16030975643415446,
+              "attitude_deg": 8.48747218855864,
+              "body_rate_radps": 1.1101787086632122
+            },
+            "500": {
+              "position_m": 0.12605024251724006,
+              "velocity_mps": 0.6570756831302662,
+              "attitude_deg": 22.320521450415512,
+              "body_rate_radps": 1.2672349747141105
+            }
+          }
+        },
+        "test/melon_20251017_run2.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.013326971222371543,
+              "velocity_mps": 0.05862713683240711,
+              "attitude_deg": 1.8906149963781125,
+              "body_rate_radps": 0.6628694134532209
+            },
+            "250": {
+              "position_m": 0.03508046875638595,
+              "velocity_mps": 0.1617189031919541,
+              "attitude_deg": 7.748724537573431,
+              "body_rate_radps": 1.383717846445023
+            },
+            "500": {
+              "position_m": 0.12440762242821703,
+              "velocity_mps": 0.6360123656349943,
+              "attitude_deg": 21.660428972170546,
+              "body_rate_radps": 1.226409627106674
+            }
+          }
+        },
+        "test/melon_20251017_run3.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.0298224400989898,
+              "velocity_mps": 0.09108963766860718,
+              "attitude_deg": 1.8268736137892807,
+              "body_rate_radps": 0.4976362145229954
+            },
+            "250": {
+              "position_m": 0.04757697123563644,
+              "velocity_mps": 0.1792228171275252,
+              "attitude_deg": 6.910050258670379,
+              "body_rate_radps": 0.9935273325272252
+            },
+            "500": {
+              "position_m": 0.13915332632863978,
+              "velocity_mps": 0.6376315076703216,
+              "attitude_deg": 20.316548317284887,
+              "body_rate_radps": 1.1972641167012275
+            }
+          }
+        }
+      }
+    },
+    "trim_and_damping": {
+      "trim_offset_m": [
+        -0.00021976856819417993,
+        0.00016391795073387465
+      ],
+      "angular_drag_nm_per_radps": [
+        0.0014999993689581359,
+        0.0014999999658323498,
+        0.00024303833324054562
+      ],
+      "yaw_kq_nm_per_radps_squared": 4.635663267741664e-11,
+      "additional_airflow_moment_s": [
+        0.0,
+        0.0
+      ],
+      "roll_pitch_inertia_scale": [
+        1.0,
+        1.0
+      ],
+      "development": {
+        "windows": 275,
+        "rmse": {
+          "100": {
+            "position_m": 0.02194656575454849,
+            "velocity_mps": 0.09731064554762886,
+            "attitude_deg": 8.72253362193193,
+            "body_rate_radps": 1.8163909455373777
+          },
+          "250": {
+            "position_m": 0.06792905422606882,
+            "velocity_mps": 0.54828321612151,
+            "attitude_deg": 21.964304335087167,
+            "body_rate_radps": 1.8349805677255073
+          },
+          "500": {
+            "position_m": 0.33851181946407055,
+            "velocity_mps": 1.6620823873463175,
+            "attitude_deg": 36.54548991455463,
+            "body_rate_radps": 1.7866529638038018
+          }
+        }
+      },
+      "test": {
+        "windows": 387,
+        "rmse": {
+          "100": {
+            "position_m": 0.020224926261355174,
+            "velocity_mps": 0.07294346203645023,
+            "attitude_deg": 7.113496849057876,
+            "body_rate_radps": 1.4729298924091128
+          },
+          "250": {
+            "position_m": 0.04894618961445126,
+            "velocity_mps": 0.35586604955730994,
+            "attitude_deg": 19.510548689767933,
+            "body_rate_radps": 1.5941352867274723
+          },
+          "500": {
+            "position_m": 0.26375730432785,
+            "velocity_mps": 1.4965533567351692,
+            "attitude_deg": 37.497728544414464,
+            "body_rate_radps": 1.4740581319803534
+          }
+        }
+      },
+      "test_flights": {
+        "test/melon_20251017_run1.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.012031215730463302,
+              "velocity_mps": 0.06280554105455809,
+              "attitude_deg": 7.196690841383604,
+              "body_rate_radps": 1.4835450908028465
+            },
+            "250": {
+              "position_m": 0.0444243082024673,
+              "velocity_mps": 0.35011815946862673,
+              "attitude_deg": 19.14515288331599,
+              "body_rate_radps": 1.5339670996389758
+            },
+            "500": {
+              "position_m": 0.2591076430357531,
+              "velocity_mps": 1.4718407560071918,
+              "attitude_deg": 37.082103678176296,
+              "body_rate_radps": 1.494009398453457
+            }
+          }
+        },
+        "test/melon_20251017_run2.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.013929933576208722,
+              "velocity_mps": 0.06513859637687104,
+              "attitude_deg": 7.1231183188035265,
+              "body_rate_radps": 1.4747326360107402
+            },
+            "250": {
+              "position_m": 0.04832041461087325,
+              "velocity_mps": 0.3585994659924743,
+              "attitude_deg": 19.745296439749833,
+              "body_rate_radps": 1.6383569750334595
+            },
+            "500": {
+              "position_m": 0.2674278811906858,
+              "velocity_mps": 1.498382978688336,
+              "attitude_deg": 37.479576465673716,
+              "body_rate_radps": 1.454211918656056
+            }
+          }
+        },
+        "test/melon_20251017_run3.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.029805196282548255,
+              "velocity_mps": 0.08817410751736858,
+              "attitude_deg": 7.0195682641128325,
+              "body_rate_radps": 1.4604194670355988
+            },
+            "250": {
+              "position_m": 0.05365451337853091,
+              "velocity_mps": 0.35881141715780324,
+              "attitude_deg": 19.635959872343275,
+              "body_rate_radps": 1.6082702810017497
+            },
+            "500": {
+              "position_m": 0.26466829134068864,
+              "velocity_mps": 1.5190619101271539,
+              "attitude_deg": 37.92674350279087,
+              "body_rate_radps": 1.4736844107011642
+            }
+          }
+        }
+      }
+    },
+    "airflow_moment": {
+      "trim_offset_m": [
+        -0.00018832904619370616,
+        0.00014106016054397748
+      ],
+      "angular_drag_nm_per_radps": [
+        0.00029723036456978755,
+        0.0006192649968678183,
+        0.00019111734487391104
+      ],
+      "yaw_kq_nm_per_radps_squared": 4.888688335957733e-11,
+      "additional_airflow_moment_s": [
+        0.0018621872116441325,
+        0.0024999996157145632
+      ],
+      "roll_pitch_inertia_scale": [
+        1.0,
+        1.0
+      ],
+      "development": {
+        "windows": 275,
+        "rmse": {
+          "100": {
+            "position_m": 0.021381866226468572,
+            "velocity_mps": 0.07906232177934525,
+            "attitude_deg": 4.3188434427217475,
+            "body_rate_radps": 1.2048547978067918
+          },
+          "250": {
+            "position_m": 0.04657055139106481,
+            "velocity_mps": 0.3018425175863363,
+            "attitude_deg": 12.817331142786323,
+            "body_rate_radps": 0.9979913823018162
+          },
+          "500": {
+            "position_m": 0.16625456336752376,
+            "velocity_mps": 0.7878225435465048,
+            "attitude_deg": 15.80661528989045,
+            "body_rate_radps": 1.7487459396532805
+          }
+        }
+      },
+      "test": {
+        "windows": 387,
+        "rmse": {
+          "100": {
+            "position_m": 0.020015442430839307,
+            "velocity_mps": 0.0761152949118023,
+            "attitude_deg": 3.449118852619071,
+            "body_rate_radps": 0.8894580419024766
+          },
+          "250": {
+            "position_m": 0.04179445379756995,
+            "velocity_mps": 0.24767655530190225,
+            "attitude_deg": 10.678870674009646,
+            "body_rate_radps": 1.0946600670759354
+          },
+          "500": {
+            "position_m": 0.1579399566401793,
+            "velocity_mps": 0.7232366226192383,
+            "attitude_deg": 14.132172614770122,
+            "body_rate_radps": 1.4024597763975613
+          }
+        }
+      },
+      "test_flights": {
+        "test/melon_20251017_run1.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.011687504882274657,
+              "velocity_mps": 0.06755133651874097,
+              "attitude_deg": 3.504264768792758,
+              "body_rate_radps": 0.8813534593085427
+            },
+            "250": {
+              "position_m": 0.035684621642880394,
+              "velocity_mps": 0.23679572027884038,
+              "attitude_deg": 9.739026329099625,
+              "body_rate_radps": 0.8953077635700973
+            },
+            "500": {
+              "position_m": 0.14558577894417116,
+              "velocity_mps": 0.6689513579883122,
+              "attitude_deg": 12.751121109452114,
+              "body_rate_radps": 1.428485750093267
+            }
+          }
+        },
+        "test/melon_20251017_run2.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.013422121720758115,
+              "velocity_mps": 0.06400438317925874,
+              "attitude_deg": 3.490383817797482,
+              "body_rate_radps": 0.9267031115817947
+            },
+            "250": {
+              "position_m": 0.03881533884709977,
+              "velocity_mps": 0.2481194861471428,
+              "attitude_deg": 11.843065232259606,
+              "body_rate_radps": 1.3233911051359517
+            },
+            "500": {
+              "position_m": 0.1593705224148325,
+              "velocity_mps": 0.7553064100618692,
+              "attitude_deg": 14.971433244961807,
+              "body_rate_radps": 1.4066971445957877
+            }
+          }
+        },
+        "test/melon_20251017_run3.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.0297506753746312,
+              "velocity_mps": 0.09338559967632244,
+              "attitude_deg": 3.350613647249142,
+              "body_rate_radps": 0.8589786072216508
+            },
+            "250": {
+              "position_m": 0.049601475311737746,
+              "velocity_mps": 0.2576733117541509,
+              "attitude_deg": 10.344467539811669,
+              "body_rate_radps": 1.0207359985276456
+            },
+            "500": {
+              "position_m": 0.1680503117073797,
+              "velocity_mps": 0.7424486140185672,
+              "attitude_deg": 14.574635689605168,
+              "body_rate_radps": 1.3716092294840496
+            }
+          }
+        }
+      }
+    },
+    "effective_inertia": {
+      "trim_offset_m": [
+        -0.00019311943426803373,
+        0.00013128518929905514
+      ],
+      "angular_drag_nm_per_radps": [
+        0.0001904579097300043,
+        0.00036403316954636814,
+        0.00016416639081510796
+      ],
+      "yaw_kq_nm_per_radps_squared": 4.949284506134203e-11,
+      "additional_airflow_moment_s": [
+        0.0016982908564299277,
+        0.0024998477849792174
+      ],
+      "roll_pitch_inertia_scale": [
+        2.3999999270545382,
+        2.399999999990126
+      ],
+      "development": {
+        "windows": 275,
+        "rmse": {
+          "100": {
+            "position_m": 0.021352119367448963,
+            "velocity_mps": 0.07451789442597392,
+            "attitude_deg": 2.000517882984524,
+            "body_rate_radps": 0.7348193797114063
+          },
+          "250": {
+            "position_m": 0.04064123897568045,
+            "velocity_mps": 0.18309354300805955,
+            "attitude_deg": 8.624695926128018,
+            "body_rate_radps": 0.956960693540808
+          },
+          "500": {
+            "position_m": 0.12023544362317205,
+            "velocity_mps": 0.6620478882040446,
+            "attitude_deg": 15.630086676342366,
+            "body_rate_radps": 1.0777255308694096
+          }
+        }
+      },
+      "test": {
+        "windows": 387,
+        "rmse": {
+          "100": {
+            "position_m": 0.02000713242579506,
+            "velocity_mps": 0.07405700715831279,
+            "attitude_deg": 2.322882540694695,
+            "body_rate_radps": 0.733946725283294
+          },
+          "250": {
+            "position_m": 0.04055321924442856,
+            "velocity_mps": 0.22694016999386527,
+            "attitude_deg": 9.997836647580307,
+            "body_rate_radps": 1.1344309780687496
+          },
+          "500": {
+            "position_m": 0.16194372268448856,
+            "velocity_mps": 0.8344812542533157,
+            "attitude_deg": 18.57366227045382,
+            "body_rate_radps": 1.2175778995665927
+          }
+        }
+      },
+      "test_flights": {
+        "test/melon_20251017_run1.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.011623569209837396,
+              "velocity_mps": 0.06458453960277213,
+              "attitude_deg": 2.126752381808796,
+              "body_rate_radps": 0.6454525612490499
+            },
+            "250": {
+              "position_m": 0.03409119800921047,
+              "velocity_mps": 0.21484478487807399,
+              "attitude_deg": 9.076115996109008,
+              "body_rate_radps": 0.9912016104006345
+            },
+            "500": {
+              "position_m": 0.14929242639251444,
+              "velocity_mps": 0.7763838249243314,
+              "attitude_deg": 16.317823156480593,
+              "body_rate_radps": 1.1722707610168308
+            }
+          }
+        },
+        "test/melon_20251017_run2.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.01335341994813318,
+              "velocity_mps": 0.06125353097442611,
+              "attitude_deg": 2.5902424067262984,
+              "body_rate_radps": 0.8583308924755084
+            },
+            "250": {
+              "position_m": 0.0371630934452411,
+              "velocity_mps": 0.2281418218010721,
+              "attitude_deg": 11.146923201713058,
+              "body_rate_radps": 1.2784712706915227
+            },
+            "500": {
+              "position_m": 0.16391617323205562,
+              "velocity_mps": 0.8771734692179021,
+              "attitude_deg": 20.18722674392995,
+              "body_rate_radps": 1.3304171419235158
+            }
+          }
+        },
+        "test/melon_20251017_run3.csv": {
+          "windows": 129,
+          "rmse": {
+            "100": {
+              "position_m": 0.029789844884168495,
+              "velocity_mps": 0.09235888216734851,
+              "attitude_deg": 2.2259646166235605,
+              "body_rate_radps": 0.6802150078184492
+            },
+            "250": {
+              "position_m": 0.04889156856899922,
+              "velocity_mps": 0.23727315445813804,
+              "attitude_deg": 9.656108660085824,
+              "body_rate_radps": 1.1152719442188315
+            },
+            "500": {
+              "position_m": 0.17181550432229914,
+              "velocity_mps": 0.8466827932565156,
+              "attitude_deg": 19.003876294946355,
+              "body_rate_radps": 1.1416038349094977
+            }
+          }
+        }
+      }
+    }
+  }
+}

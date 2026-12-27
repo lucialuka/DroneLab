@@ -1,0 +1,388 @@
+{
+  "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+  "training_flights": [
+    "A1b_multisine_sysid_rep1",
+    "A1b_multisine_sysid_rep2",
+    "B2_circle_slow_rep1",
+    "B3_figure8_medium_rep1",
+    "B5_helix_fast_rep1",
+    "C4_battery_drain_rep1"
+  ],
+  "development_flights": [
+    "B2_circle_medium_rep1",
+    "B3_figure8_slow_rep1",
+    "B5_helix_slow_rep1",
+    "B7_oval_medium_rep3"
+  ],
+  "evaluation_flights": [
+    "B8_star_slow_rep1",
+    "B8_star_fast_rep2",
+    "B9_trefoil_medium_rep6",
+    "B9_trefoil_fast_rep7",
+    "B12_staircase_climb_rep1",
+    "B6_linear_ramp_rep2"
+  ],
+  "selected_fit": "trim_damping_and_inertia",
+  "development_normalized_rms": {
+    "trim_and_damping": 0.7527732992197625,
+    "trim_damping_and_inertia": 0.7465989561706734
+  },
+  "applied_parameters": [
+    -0.33306006590235004,
+    0.6099893538211235,
+    0.39999999815046355,
+    0.3999999535790004,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "applied_development_normalized_rms": 0.8959902746841993,
+  "fit_parameters": {
+    "trim_and_damping": [
+      -0.3315462453990009,
+      0.6072683065268171,
+      0.0,
+      0.0,
+      0.7999993605244595,
+      0.7999999845659559,
+      -0.7674282144297007
+    ],
+    "trim_damping_and_inertia": [
+      -0.33306006590235004,
+      0.6099893538211235,
+      0.39999999815046355,
+      0.3999999535790004,
+      0.799991115899358,
+      0.7999994456007519,
+      -0.7714737339914917
+    ]
+  },
+  "results": {
+    "reference": {
+      "windows": 387,
+      "horizons": {
+        "100": {
+          "position_rmse_m": 0.0029177292637510475,
+          "velocity_rmse_mps": 0.04953741763652515,
+          "attitude_rmse_deg": 2.912419789648255,
+          "body_rate_rmse_radps": 0.6532914481202845
+        },
+        "250": {
+          "position_rmse_m": 0.018643411733786107,
+          "velocity_rmse_mps": 0.19006423175350567,
+          "attitude_rmse_deg": 7.701908351472382,
+          "body_rate_rmse_radps": 0.6558270149323463
+        },
+        "500": {
+          "position_rmse_m": 0.1158768867325537,
+          "velocity_rmse_mps": 0.6424950788365896,
+          "attitude_rmse_deg": 15.111309002444061,
+          "body_rate_rmse_radps": 0.6679465837618367
+        }
+      },
+      "flights": {
+        "B8_star_slow_rep1.csv": {
+          "windows": 68,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0015647992575737505,
+              "velocity_rmse_mps": 0.030802887095119635,
+              "attitude_rmse_deg": 2.133390877482082,
+              "body_rate_rmse_radps": 0.5079292318433202
+            },
+            "250": {
+              "position_rmse_m": 0.011016489354198323,
+              "velocity_rmse_mps": 0.11461954884797385,
+              "attitude_rmse_deg": 5.993072264711518,
+              "body_rate_rmse_radps": 0.5710158683114991
+            },
+            "500": {
+              "position_rmse_m": 0.07191640746523068,
+              "velocity_rmse_mps": 0.426202416749636,
+              "attitude_rmse_deg": 11.44098077131482,
+              "body_rate_rmse_radps": 0.5336456835414981
+            }
+          }
+        },
+        "B8_star_fast_rep2.csv": {
+          "windows": 65,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.005134707651727772,
+              "velocity_rmse_mps": 0.0588818038924527,
+              "attitude_rmse_deg": 4.083699807433117,
+              "body_rate_rmse_radps": 0.9121562965205526
+            },
+            "250": {
+              "position_rmse_m": 0.02134335820534787,
+              "velocity_rmse_mps": 0.2184423395613585,
+              "attitude_rmse_deg": 9.785646801632549,
+              "body_rate_rmse_radps": 0.8184541614033749
+            },
+            "500": {
+              "position_rmse_m": 0.13003532373119275,
+              "velocity_rmse_mps": 0.7165138233305696,
+              "attitude_rmse_deg": 17.00358406570039,
+              "body_rate_rmse_radps": 0.9120371162658243
+            }
+          }
+        },
+        "B9_trefoil_medium_rep6.csv": {
+          "windows": 68,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0013207107906774967,
+              "velocity_rmse_mps": 0.02795365583272187,
+              "attitude_rmse_deg": 1.9120628617816584,
+              "body_rate_rmse_radps": 0.49420092392648846
+            },
+            "250": {
+              "position_rmse_m": 0.010220599436285763,
+              "velocity_rmse_mps": 0.10168807072018529,
+              "attitude_rmse_deg": 4.175827769646543,
+              "body_rate_rmse_radps": 0.4679716506906968
+            },
+            "500": {
+              "position_rmse_m": 0.05963253989230195,
+              "velocity_rmse_mps": 0.3247657621025008,
+              "attitude_rmse_deg": 7.681066249267997,
+              "body_rate_rmse_radps": 0.49100801125763194
+            }
+          }
+        },
+        "B9_trefoil_fast_rep7.csv": {
+          "windows": 68,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0034358090522289895,
+              "velocity_rmse_mps": 0.0756231390303584,
+              "attitude_rmse_deg": 4.250048214116947,
+              "body_rate_rmse_radps": 0.9199731762789467
+            },
+            "250": {
+              "position_rmse_m": 0.03038080248938317,
+              "velocity_rmse_mps": 0.3175342981538919,
+              "attitude_rmse_deg": 12.19598764431401,
+              "body_rate_rmse_radps": 0.9877343160051398
+            },
+            "500": {
+              "position_rmse_m": 0.19755744447892115,
+              "velocity_rmse_mps": 1.1029286879960032,
+              "attitude_rmse_deg": 25.557262209131835,
+              "body_rate_rmse_radps": 0.9838027961467263
+            }
+          }
+        },
+        "B12_staircase_climb_rep1.csv": {
+          "windows": 74,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0010098967467538922,
+              "velocity_rmse_mps": 0.019043636729989388,
+              "attitude_rmse_deg": 1.1758669303528255,
+              "body_rate_rmse_radps": 0.27476624587533155
+            },
+            "250": {
+              "position_rmse_m": 0.006354600098557579,
+              "velocity_rmse_mps": 0.061937627339482756,
+              "attitude_rmse_deg": 3.179274668931139,
+              "body_rate_rmse_radps": 0.26215349266177623
+            },
+            "500": {
+              "position_rmse_m": 0.03860894025127954,
+              "velocity_rmse_mps": 0.22541651618451128,
+              "attitude_rmse_deg": 6.360339589718786,
+              "body_rate_rmse_radps": 0.26512235096236053
+            }
+          }
+        },
+        "B6_linear_ramp_rep2.csv": {
+          "windows": 44,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0030804906499503843,
+              "velocity_rmse_mps": 0.065876430166714,
+              "attitude_rmse_deg": 2.6540439346369253,
+              "body_rate_rmse_radps": 0.559945841885076
+            },
+            "250": {
+              "position_rmse_m": 0.023254743104813805,
+              "velocity_rmse_mps": 0.2206312094882843,
+              "attitude_rmse_deg": 7.137822651863734,
+              "body_rate_rmse_radps": 0.5724605505908726
+            },
+            "500": {
+              "position_rmse_m": 0.12964516825230768,
+              "velocity_rmse_mps": 0.6805744804677668,
+              "attitude_rmse_deg": 14.504642360038874,
+              "body_rate_rmse_radps": 0.5182556677513132
+            }
+          }
+        }
+      }
+    },
+    "refined": {
+      "windows": 387,
+      "horizons": {
+        "100": {
+          "position_rmse_m": 0.0028603359530917764,
+          "velocity_rmse_mps": 0.047257493396893335,
+          "attitude_rmse_deg": 2.5849491890908314,
+          "body_rate_rmse_radps": 0.6195931146077378
+        },
+        "250": {
+          "position_rmse_m": 0.01726516076589539,
+          "velocity_rmse_mps": 0.17406592520236072,
+          "attitude_rmse_deg": 7.133311203838437,
+          "body_rate_rmse_radps": 0.6390861783676876
+        },
+        "500": {
+          "position_rmse_m": 0.10658574182182674,
+          "velocity_rmse_mps": 0.596572333508747,
+          "attitude_rmse_deg": 14.297733960728774,
+          "body_rate_rmse_radps": 0.6466787078176722
+        }
+      },
+      "flights": {
+        "B8_star_slow_rep1.csv": {
+          "windows": 68,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0015898862256523512,
+              "velocity_rmse_mps": 0.03099298712240084,
+              "attitude_rmse_deg": 1.9034110044529342,
+              "body_rate_rmse_radps": 0.4845024592016023
+            },
+            "250": {
+              "position_rmse_m": 0.010821714089677529,
+              "velocity_rmse_mps": 0.11060957952590766,
+              "attitude_rmse_deg": 5.857141540529775,
+              "body_rate_rmse_radps": 0.5865376443785618
+            },
+            "500": {
+              "position_rmse_m": 0.07057787049356389,
+              "velocity_rmse_mps": 0.42468683169848015,
+              "attitude_rmse_deg": 11.665122112008513,
+              "body_rate_rmse_radps": 0.5384307714782574
+            }
+          }
+        },
+        "B8_star_fast_rep2.csv": {
+          "windows": 65,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.005065391466810893,
+              "velocity_rmse_mps": 0.05675927310892229,
+              "attitude_rmse_deg": 3.941445321661161,
+              "body_rate_rmse_radps": 0.9113294237042388
+            },
+            "250": {
+              "position_rmse_m": 0.020270954156021523,
+              "velocity_rmse_mps": 0.21006304840447398,
+              "attitude_rmse_deg": 9.693528491040443,
+              "body_rate_rmse_radps": 0.8277342245415644
+            },
+            "500": {
+              "position_rmse_m": 0.12698148962849087,
+              "velocity_rmse_mps": 0.716759651393464,
+              "attitude_rmse_deg": 17.527904973122986,
+              "body_rate_rmse_radps": 0.9239347381155514
+            }
+          }
+        },
+        "B9_trefoil_medium_rep6.csv": {
+          "windows": 68,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0013027960768627646,
+              "velocity_rmse_mps": 0.027602429980645774,
+              "attitude_rmse_deg": 1.98538531801618,
+              "body_rate_rmse_radps": 0.5361841551501184
+            },
+            "250": {
+              "position_rmse_m": 0.010222395888208119,
+              "velocity_rmse_mps": 0.10539913512213836,
+              "attitude_rmse_deg": 4.7170832812807255,
+              "body_rate_rmse_radps": 0.5138530512938431
+            },
+            "500": {
+              "position_rmse_m": 0.06464151758069199,
+              "velocity_rmse_mps": 0.37015727210263727,
+              "attitude_rmse_deg": 9.269420489550614,
+              "body_rate_rmse_radps": 0.5143649413852845
+            }
+          }
+        },
+        "B9_trefoil_fast_rep7.csv": {
+          "windows": 68,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0033132737878221893,
+              "velocity_rmse_mps": 0.07116637432636151,
+              "attitude_rmse_deg": 3.578288775600546,
+              "body_rate_rmse_radps": 0.8522500890245444
+            },
+            "250": {
+              "position_rmse_m": 0.027952288234682116,
+              "velocity_rmse_mps": 0.28951493272426426,
+              "attitude_rmse_deg": 11.12654275052235,
+              "body_rate_rmse_radps": 0.9503060150690738
+            },
+            "500": {
+              "position_rmse_m": 0.18130580691571282,
+              "velocity_rmse_mps": 1.0187380582500436,
+              "attitude_rmse_deg": 23.821592719718414,
+              "body_rate_rmse_radps": 0.9332949869237839
+            }
+          }
+        },
+        "B12_staircase_climb_rep1.csv": {
+          "windows": 74,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0009846644794460214,
+              "velocity_rmse_mps": 0.017727986143860598,
+              "attitude_rmse_deg": 0.9012028948322397,
+              "body_rate_rmse_radps": 0.21907505597646335
+            },
+            "250": {
+              "position_rmse_m": 0.00511223620236418,
+              "velocity_rmse_mps": 0.042443396604554776,
+              "attitude_rmse_deg": 2.439772524187445,
+              "body_rate_rmse_radps": 0.21526410270949087
+            },
+            "500": {
+              "position_rmse_m": 0.02478756935066532,
+              "velocity_rmse_mps": 0.14624071128324556,
+              "attitude_rmse_deg": 4.927640200735322,
+              "body_rate_rmse_radps": 0.22923938447932235
+            }
+          }
+        },
+        "B6_linear_ramp_rep2.csv": {
+          "windows": 44,
+          "horizons": {
+            "100": {
+              "position_rmse_m": 0.0029883426806714387,
+              "velocity_rmse_mps": 0.06217466447081136,
+              "attitude_rmse_deg": 1.7252199357414166,
+              "body_rate_rmse_radps": 0.373243370008575
+            },
+            "250": {
+              "position_rmse_m": 0.0205139751712846,
+              "velocity_rmse_mps": 0.1807260631945091,
+              "attitude_rmse_deg": 4.471398530651365,
+              "body_rate_rmse_radps": 0.40846276713948265
+            },
+            "500": {
+              "position_rmse_m": 0.10054722163304387,
+              "velocity_rmse_mps": 0.49089413274566746,
+              "attitude_rmse_deg": 9.123235455761657,
+              "body_rate_rmse_radps": 0.3544911516900001
+            }
+          }
+        }
+      }
+    }
+  }
+}

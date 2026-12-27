@@ -408,6 +408,7 @@ class PhysicsEngine:
             self.robot.dimensions_m,
         )
         self._I_inv = np.linalg.inv(self._I)
+        self._sync_flight_allocator()
 
     def set_thermal_config(self, cfg: ThermalConfig) -> None:
         self.thermal.set_config(cfg)
@@ -425,6 +426,15 @@ class PhysicsEngine:
         self.env.physics.humidity_pct = float(cond.humidity_pct)
         self.env.physics.air_density_kgm3 = float(cond.air_density_kgm3)
         self.env.physics.wind_mps = list(cond.wind_mps)
+        self._sync_flight_allocator()
+
+    def _rotor_density_scale(self) -> float:
+        return max(0.05, self._effective_rho / RHO_STD) if self.env.physics.air_density_thrust_scaling else 1.0
+
+    def _sync_flight_allocator(self) -> None:
+        self.mixer.set_flight_environment(
+            self.total_mass * self.env.physics.gravity_mps2, self._rotor_density_scale(),
+        )
 
     def set_include_thermo_obs(self, enabled: bool) -> None:
         self._include_thermo_obs = bool(enabled)
@@ -696,6 +706,7 @@ class PhysicsEngine:
         self.omega = np.zeros(3, dtype=np.float64)
 
         # Initialize multirotors near hover RPM so episodes start cleanly airborne
+        self._sync_flight_allocator()
         self.mixer.reset()
         n_act = max(1, len(self.robot.actuators))
         self.motor_omegas = np.zeros(n_act, dtype=np.float64)
@@ -855,6 +866,7 @@ class PhysicsEngine:
         R_T = R.T
         mass = self.total_mass
         rho = self._effective_rho
+        rotor_density_scale = self._rotor_density_scale()
         com = np.array(self.robot.com_offset_m[:3], dtype=np.float64)
 
         # Gravity
@@ -893,10 +905,9 @@ class PhysicsEngine:
                 drag_q = sign_w * float(act.torque_coeff_kq) * (w_m * w_m)
 
                 # Air-density thrust & torque scaling (exact 1.0 at sea-level rho == RHO_STD)
-                if act.type == "rotor" and bool(getattr(p, "air_density_thrust_scaling", True)):
-                    rho_scale = max(0.05, rho / RHO_STD)
-                    thrust *= rho_scale
-                    drag_q *= rho_scale
+                if act.type == "rotor":
+                    thrust *= rotor_density_scale
+                    drag_q *= rotor_density_scale
 
                 # Coaxial interference efficiency (e.g., 0.84 on lower stacked rotors)
                 if act.type == "rotor":

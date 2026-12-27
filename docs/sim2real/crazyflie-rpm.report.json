@@ -1,0 +1,809 @@
+{
+  "dataset": "https://github.com/IMRCLab/crazyflie-data-collection/tree/4d777a5aef86ec45fb957f70dddb5b7fec2dfbe5/brushed_flights",
+  "mass_kg": 0.0347,
+  "training_flights": [
+    "jana00",
+    "jana02",
+    "jana04",
+    "jana06",
+    "jana10"
+  ],
+  "test_flights": [
+    "jana01",
+    "jana03",
+    "jana05",
+    "jana11"
+  ],
+  "duty_exponent": 0.8742126,
+  "voltage_exponent": 0.85,
+  "reference_voltage_v": 4.2,
+  "flight_logs": {
+    "jana00": {
+      "sha256": "924066914dffe93b8d272c91afab58be7e29f53579bde608e67296440389854a",
+      "recorded_samples": 4643,
+      "scored_samples": 4643,
+      "median_rate_hz": 507.0993915039476
+    },
+    "jana02": {
+      "sha256": "d532e53ea533799b60b021cae56fdbfc6c10e51f0cdc748404503d7430ad06c9",
+      "recorded_samples": 3900,
+      "scored_samples": 3900,
+      "median_rate_hz": 507.0993914820217
+    },
+    "jana04": {
+      "sha256": "45888ce8b422353980f11a666b65580209a565b2f2f2f0be6c4fbdc94d10d243",
+      "recorded_samples": 26039,
+      "scored_samples": 26039,
+      "median_rate_hz": 507.0993914820217
+    },
+    "jana06": {
+      "sha256": "bc1c36a28cc74a166f4efed489201ef41dd791e348e85df389239b1c27611874",
+      "recorded_samples": 11011,
+      "scored_samples": 11011,
+      "median_rate_hz": 509.4243504793596
+    },
+    "jana10": {
+      "sha256": "9a52021dd7fb450dd2684b820610f2136808b7831d77693ff9355020f1780f07",
+      "recorded_samples": 5994,
+      "scored_samples": 5994,
+      "median_rate_hz": 506.3291139254584
+    },
+    "jana01": {
+      "sha256": "87425400f56b11b321fdc581ffe0dd63bf613caab134e1bd8948a8c566648a5d",
+      "recorded_samples": 26037,
+      "scored_samples": 26037,
+      "median_rate_hz": 507.09939147471306
+    },
+    "jana03": {
+      "sha256": "e10743d31b7e9a5126dd57674a6b57d6ccaf27e0be79b9610030beb7269cba49",
+      "recorded_samples": 3908,
+      "scored_samples": 3908,
+      "median_rate_hz": 506.07287449598005
+    },
+    "jana05": {
+      "sha256": "254587a0ef24c7fcf7a5caa8fa49e44ccbae9e278bd5f6b06b235a5db62d7479",
+      "recorded_samples": 21015,
+      "scored_samples": 21015,
+      "median_rate_hz": 509.16496944985164
+    },
+    "jana11": {
+      "sha256": "21c7104d2c14f449726fc03cdb04adaa1f9292bd75de376cc9c916e73651faa8",
+      "recorded_samples": 3992,
+      "scored_samples": 3992,
+      "median_rate_hz": 507.0993914811081
+    }
+  },
+  "models": {
+    "instantaneous": {
+      "tau_s": 0.0,
+      "max_rpm_at_reference_voltage": [
+        29593.7303959275,
+        30239.29938026694,
+        29612.001734073016,
+        30897.214212696555
+      ],
+      "training_rmse_rpm": 1967.5525254536187,
+      "test": {
+        "all": {
+          "samples": 54952,
+          "rpm_rmse": 1907.7663603717688,
+          "collective_rpm_rmse": 697.5401509400863,
+          "differential_rpm_rmse": 1775.6717668512465
+        },
+        "per_flight": {
+          "jana01": {
+            "samples": 26037,
+            "rpm_rmse": 448.40683238412043,
+            "collective_rpm_rmse": 109.68113673822056,
+            "differential_rpm_rmse": 434.78585024420056
+          },
+          "jana03": {
+            "samples": 3908,
+            "rpm_rmse": 348.91465540097647,
+            "collective_rpm_rmse": 93.13039493992476,
+            "differential_rpm_rmse": 336.25610223744013
+          },
+          "jana05": {
+            "samples": 21015,
+            "rpm_rmse": 3038.0690449661315,
+            "collective_rpm_rmse": 1120.3783324604353,
+            "differential_rpm_rmse": 2823.9362447007543
+          },
+          "jana11": {
+            "samples": 3992,
+            "rpm_rmse": 285.42341739387723,
+            "collective_rpm_rmse": 53.490295642974964,
+            "differential_rpm_rmse": 280.366395041964
+          }
+        }
+      }
+    },
+    "nanobench_lag": {
+      "tau_s": 0.012,
+      "max_rpm_at_reference_voltage": [
+        29989.929062104984,
+        30440.42551812602,
+        29900.078880112622,
+        31105.972863637602
+      ],
+      "training_rmse_rpm": 562.7526677675417,
+      "test": {
+        "all": {
+          "samples": 54952,
+          "rpm_rmse": 397.58786514422354,
+          "collective_rpm_rmse": 271.10868724291447,
+          "differential_rpm_rmse": 290.81985869497436
+        },
+        "per_flight": {
+          "jana01": {
+            "samples": 26037,
+            "rpm_rmse": 290.4149982960184,
+            "collective_rpm_rmse": 185.40689618343274,
+            "differential_rpm_rmse": 223.52886633028447
+          },
+          "jana03": {
+            "samples": 3908,
+            "rpm_rmse": 245.0370845917194,
+            "collective_rpm_rmse": 159.9251366208219,
+            "differential_rpm_rmse": 185.6532345584663
+          },
+          "jana05": {
+            "samples": 21015,
+            "rpm_rmse": 533.1951771731524,
+            "collective_rpm_rmse": 371.52189109154864,
+            "differential_rpm_rmse": 382.4507568308224
+          },
+          "jana11": {
+            "samples": 3992,
+            "rpm_rmse": 265.5310727409813,
+            "collective_rpm_rmse": 189.46886624703455,
+            "differential_rpm_rmse": 186.03305973412265
+          }
+        }
+      }
+    },
+    "arpl_lag": {
+      "tau_s": 0.0733,
+      "max_rpm_at_reference_voltage": [
+        30008.2542935384,
+        30442.87811565604,
+        29914.701839609686,
+        31108.765482879728
+      ],
+      "training_rmse_rpm": 477.7966786863272,
+      "test": {
+        "all": {
+          "samples": 54952,
+          "rpm_rmse": 304.65911824470123,
+          "collective_rpm_rmse": 246.97500347573782,
+          "differential_rpm_rmse": 178.3830877291851
+        },
+        "per_flight": {
+          "jana01": {
+            "samples": 26037,
+            "rpm_rmse": 246.614752480199,
+            "collective_rpm_rmse": 171.66152982981583,
+            "differential_rpm_rmse": 177.0625745812962
+          },
+          "jana03": {
+            "samples": 3908,
+            "rpm_rmse": 178.17618102474756,
+            "collective_rpm_rmse": 155.3436857790766,
+            "differential_rpm_rmse": 87.26448746847217
+          },
+          "jana05": {
+            "samples": 21015,
+            "rpm_rmse": 386.81377735311685,
+            "collective_rpm_rmse": 333.6067991941551,
+            "differential_rpm_rmse": 195.78406952971778
+          },
+          "jana11": {
+            "samples": 3992,
+            "rpm_rmse": 249.50652867332133,
+            "collective_rpm_rmse": 194.80906042839925,
+            "differential_rpm_rmse": 155.89399547646218
+          }
+        }
+      }
+    },
+    "fitted_lag": {
+      "tau_s": 0.0754705427131647,
+      "max_rpm_at_reference_voltage": [
+        30008.643287838313,
+        30442.794345505295,
+        29915.049090956614,
+        31108.688658427673
+      ],
+      "training_rmse_rpm": 477.766929951239,
+      "test": {
+        "all": {
+          "samples": 54952,
+          "rpm_rmse": 304.4537412092992,
+          "collective_rpm_rmse": 246.91511493338376,
+          "differential_rpm_rmse": 178.1151497031425
+        },
+        "per_flight": {
+          "jana01": {
+            "samples": 26037,
+            "rpm_rmse": 246.6805485509251,
+            "collective_rpm_rmse": 171.71439060925806,
+            "differential_rpm_rmse": 177.10296748241248
+          },
+          "jana03": {
+            "samples": 3908,
+            "rpm_rmse": 178.1252002868944,
+            "collective_rpm_rmse": 155.38483629380767,
+            "differential_rpm_rmse": 87.08696588579048
+          },
+          "jana05": {
+            "samples": 21015,
+            "rpm_rmse": 386.331520912944,
+            "collective_rpm_rmse": 333.43813418993824,
+            "differential_rpm_rmse": 195.1180532878524
+          },
+          "jana11": {
+            "samples": 3992,
+            "rpm_rmse": 249.6004167815962,
+            "collective_rpm_rmse": 194.9481279285193,
+            "differential_rpm_rmse": 155.8704445195182
+          }
+        }
+      }
+    }
+  },
+  "thrust_coeff_n_per_omega_squared": 1.994201620753538e-08,
+  "conditional_translation_replay": {
+    "constant_velocity": {
+      "100": {
+        "all": {
+          "windows": 1083,
+          "position_rmse_m": 0.0071854881001662966,
+          "altitude_rmse_m": 0.0003273221375576428
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 513,
+            "position_rmse_m": 0.0096951425915131,
+            "altitude_rmse_m": 0.000404884041858255
+          },
+          "jana03": {
+            "windows": 77,
+            "position_rmse_m": 0.008458866814797298,
+            "altitude_rmse_m": 0.000576495110364844
+          },
+          "jana05": {
+            "windows": 415,
+            "position_rmse_m": 0.00022612980263709415,
+            "altitude_rmse_m": 6.927774142791019e-05
+          },
+          "jana11": {
+            "windows": 78,
+            "position_rmse_m": 0.005269693291231098,
+            "altitude_rmse_m": 0.0002362444789229656
+          }
+        }
+      },
+      "250": {
+        "all": {
+          "windows": 432,
+          "position_rmse_m": 0.04138081898628405,
+          "altitude_rmse_m": 0.0019075916866893132
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 205,
+            "position_rmse_m": 0.05510740568248989,
+            "altitude_rmse_m": 0.002306871547375943
+          },
+          "jana03": {
+            "windows": 30,
+            "position_rmse_m": 0.05282893638736235,
+            "altitude_rmse_m": 0.0036003542467627787
+          },
+          "jana05": {
+            "windows": 166,
+            "position_rmse_m": 0.0013842634643317705,
+            "altitude_rmse_m": 0.00042586088523883706
+          },
+          "jana11": {
+            "windows": 31,
+            "position_rmse_m": 0.03270120663279555,
+            "altitude_rmse_m": 0.0014151940107773615
+          }
+        }
+      },
+      "500": {
+        "all": {
+          "windows": 215,
+          "position_rmse_m": 0.1311243602845485,
+          "altitude_rmse_m": 0.005819065226818192
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 102,
+            "position_rmse_m": 0.16670052189038675,
+            "altitude_rmse_m": 0.006708392997615199
+          },
+          "jana03": {
+            "windows": 15,
+            "position_rmse_m": 0.20288149086083015,
+            "altitude_rmse_m": 0.012033677865947591
+          },
+          "jana05": {
+            "windows": 83,
+            "position_rmse_m": 0.005239464219860155,
+            "altitude_rmse_m": 0.001598064152416217
+          },
+          "jana11": {
+            "windows": 15,
+            "position_rmse_m": 0.1271343140849036,
+            "altitude_rmse_m": 0.0045156091917594975
+          }
+        }
+      }
+    },
+    "measured_rpm": {
+      "100": {
+        "all": {
+          "windows": 1083,
+          "position_rmse_m": 0.0014246810478947512,
+          "altitude_rmse_m": 0.00042139908144474074
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 513,
+            "position_rmse_m": 0.0016394264591844652,
+            "altitude_rmse_m": 0.0005276936615297765
+          },
+          "jana03": {
+            "windows": 77,
+            "position_rmse_m": 0.0023394609703041376,
+            "altitude_rmse_m": 0.0006208950596637332
+          },
+          "jana05": {
+            "windows": 415,
+            "position_rmse_m": 0.0008355024201317986,
+            "altitude_rmse_m": 0.0001609343660125334
+          },
+          "jana11": {
+            "windows": 78,
+            "position_rmse_m": 0.0011781066832764397,
+            "altitude_rmse_m": 0.0003403059737632773
+          }
+        }
+      },
+      "250": {
+        "all": {
+          "windows": 432,
+          "position_rmse_m": 0.007614052403097251,
+          "altitude_rmse_m": 0.0023933155260046192
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 205,
+            "position_rmse_m": 0.007860419978474314,
+            "altitude_rmse_m": 0.0029386456616349436
+          },
+          "jana03": {
+            "windows": 30,
+            "position_rmse_m": 0.014533678544143155,
+            "altitude_rmse_m": 0.0037694891646393378
+          },
+          "jana05": {
+            "windows": 166,
+            "position_rmse_m": 0.005166384761128372,
+            "altitude_rmse_m": 0.0009571634787151837
+          },
+          "jana11": {
+            "windows": 31,
+            "position_rmse_m": 0.007208594687044125,
+            "altitude_rmse_m": 0.0020146094191236443
+          }
+        }
+      },
+      "500": {
+        "all": {
+          "windows": 215,
+          "position_rmse_m": 0.02702789380856205,
+          "altitude_rmse_m": 0.00754122812587632
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 102,
+            "position_rmse_m": 0.024591591012520068,
+            "altitude_rmse_m": 0.008835036348673046
+          },
+          "jana03": {
+            "windows": 15,
+            "position_rmse_m": 0.05838985600141776,
+            "altitude_rmse_m": 0.012837114213954717
+          },
+          "jana05": {
+            "windows": 83,
+            "position_rmse_m": 0.01994312723120806,
+            "altitude_rmse_m": 0.0034042492851733283
+          },
+          "jana11": {
+            "windows": 15,
+            "position_rmse_m": 0.02735300924510005,
+            "altitude_rmse_m": 0.007445004480993789
+          }
+        }
+      }
+    },
+    "nanobench_lag": {
+      "100": {
+        "all": {
+          "windows": 1083,
+          "position_rmse_m": 0.0018946342281228954,
+          "altitude_rmse_m": 0.001315302328769832
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 513,
+            "position_rmse_m": 0.0018398531966403232,
+            "altitude_rmse_m": 0.0009670631421719614
+          },
+          "jana03": {
+            "windows": 77,
+            "position_rmse_m": 0.002378915291983541,
+            "altitude_rmse_m": 0.000735811275287784
+          },
+          "jana05": {
+            "windows": 415,
+            "position_rmse_m": 0.0019054104198876517,
+            "altitude_rmse_m": 0.0017312697534780576
+          },
+          "jana11": {
+            "windows": 78,
+            "position_rmse_m": 0.0016352977855280564,
+            "altitude_rmse_m": 0.0011782319267647343
+          }
+        }
+      },
+      "250": {
+        "all": {
+          "windows": 432,
+          "position_rmse_m": 0.010913839592453787,
+          "altitude_rmse_m": 0.008140066460064925
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 205,
+            "position_rmse_m": 0.009448369024029513,
+            "altitude_rmse_m": 0.005834923265522252
+          },
+          "jana03": {
+            "windows": 30,
+            "position_rmse_m": 0.0147996231019081,
+            "altitude_rmse_m": 0.004447149913454859
+          },
+          "jana05": {
+            "windows": 166,
+            "position_rmse_m": 0.011877642727902414,
+            "altitude_rmse_m": 0.010807045550364797
+          },
+          "jana11": {
+            "windows": 31,
+            "position_rmse_m": 0.010105516661613259,
+            "altitude_rmse_m": 0.0073271303766150485
+          }
+        }
+      },
+      "500": {
+        "all": {
+          "windows": 215,
+          "position_rmse_m": 0.04071204889945532,
+          "altitude_rmse_m": 0.031283017949431786
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 102,
+            "position_rmse_m": 0.030733452220219552,
+            "altitude_rmse_m": 0.019877409866946794
+          },
+          "jana03": {
+            "windows": 15,
+            "position_rmse_m": 0.059028703673178064,
+            "altitude_rmse_m": 0.014562896634989698
+          },
+          "jana05": {
+            "windows": 83,
+            "position_rmse_m": 0.047112833377052646,
+            "altitude_rmse_m": 0.04307869012054879
+          },
+          "jana11": {
+            "windows": 15,
+            "position_rmse_m": 0.039596674711068224,
+            "altitude_rmse_m": 0.029317926295079347
+          }
+        }
+      }
+    },
+    "fitted_lag": {
+      "100": {
+        "all": {
+          "windows": 1083,
+          "position_rmse_m": 0.0018550422399758806,
+          "altitude_rmse_m": 0.0012578652127785929
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 513,
+            "position_rmse_m": 0.0017700838315393463,
+            "altitude_rmse_m": 0.0008297773194974673
+          },
+          "jana03": {
+            "windows": 77,
+            "position_rmse_m": 0.002378215027992134,
+            "altitude_rmse_m": 0.0007182992582719488
+          },
+          "jana05": {
+            "windows": 415,
+            "position_rmse_m": 0.0018823359210185678,
+            "altitude_rmse_m": 0.0017057829268933482
+          },
+          "jana11": {
+            "windows": 78,
+            "position_rmse_m": 0.0016546042901083267,
+            "altitude_rmse_m": 0.0012040606065226867
+          }
+        }
+      },
+      "250": {
+        "all": {
+          "windows": 432,
+          "position_rmse_m": 0.010665159091427663,
+          "altitude_rmse_m": 0.007812131288176509
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 205,
+            "position_rmse_m": 0.008951645248510373,
+            "altitude_rmse_m": 0.005022718868584041
+          },
+          "jana03": {
+            "windows": 30,
+            "position_rmse_m": 0.014788695887376592,
+            "altitude_rmse_m": 0.004398625519325711
+          },
+          "jana05": {
+            "windows": 166,
+            "position_rmse_m": 0.01174450202732055,
+            "altitude_rmse_m": 0.010659956450675462
+          },
+          "jana11": {
+            "windows": 31,
+            "position_rmse_m": 0.010243737136656753,
+            "altitude_rmse_m": 0.007511768391478533
+          }
+        }
+      },
+      "500": {
+        "all": {
+          "windows": 215,
+          "position_rmse_m": 0.04037714634901096,
+          "altitude_rmse_m": 0.03090816816821119
+        },
+        "per_flight": {
+          "jana01": {
+            "windows": 102,
+            "position_rmse_m": 0.030138290060247656,
+            "altitude_rmse_m": 0.01921039218756119
+          },
+          "jana03": {
+            "windows": 15,
+            "position_rmse_m": 0.05917212955456899,
+            "altitude_rmse_m": 0.014769046252839953
+          },
+          "jana05": {
+            "windows": 83,
+            "position_rmse_m": 0.046706945174842356,
+            "altitude_rmse_m": 0.04263184364688347
+          },
+          "jana11": {
+            "windows": 15,
+            "position_rmse_m": 0.04023380395294658,
+            "altitude_rmse_m": 0.030142416464233792
+          }
+        }
+      }
+    }
+  },
+  "prefix_calibration": {
+    "warmup_s": 1.0,
+    "calibration_s": 1.0,
+    "position_horizon_ms": 500,
+    "all": {
+      "global_gain": {
+        "samples": 50922,
+        "rpm_rmse": 307.08344632638324,
+        "collective_rpm_rmse": 249.6571223580711,
+        "differential_rpm_rmse": 178.80594023570862,
+        "windows": 198,
+        "position_rmse_m": 0.04007490327802167,
+        "altitude_rmse_m": 0.03142142774726387
+      },
+      "prefix_gain": {
+        "samples": 50922,
+        "rpm_rmse": 147.90174930049085,
+        "collective_rpm_rmse": 110.85647990296359,
+        "differential_rpm_rmse": 97.90693698440921,
+        "windows": 198,
+        "position_rmse_m": 0.029034475609610616,
+        "altitude_rmse_m": 0.014937598027467637
+      },
+      "measured_rpm": {
+        "samples": 50922,
+        "rpm_rmse": 0.0,
+        "collective_rpm_rmse": 0.0,
+        "differential_rpm_rmse": 0.0,
+        "windows": 198,
+        "position_rmse_m": 0.025993459419936457,
+        "altitude_rmse_m": 0.007507570414707659
+      }
+    },
+    "per_flight": {
+      "jana01": {
+        "calibration": {
+          "used_samples": 507,
+          "max_rpm_at_reference_voltage": [
+            29630.03294564676,
+            30637.769805553584,
+            29829.975770407716,
+            30527.923675158247
+          ]
+        },
+        "test": {
+          "global_gain": {
+            "samples": 25026,
+            "rpm_rmse": 247.01405016512595,
+            "collective_rpm_rmse": 172.6708837925789,
+            "differential_rpm_rmse": 176.63721824482252,
+            "windows": 98,
+            "position_rmse_m": 0.030515322706719656,
+            "altitude_rmse_m": 0.019466236887216957
+          },
+          "prefix_gain": {
+            "samples": 25026,
+            "rpm_rmse": 69.93320648297293,
+            "collective_rpm_rmse": 45.03859581006901,
+            "differential_rpm_rmse": 53.49932949530639,
+            "windows": 98,
+            "position_rmse_m": 0.024719797956070644,
+            "altitude_rmse_m": 0.008212992608293543
+          },
+          "measured_rpm": {
+            "samples": 25026,
+            "rpm_rmse": 0.0,
+            "collective_rpm_rmse": 0.0,
+            "differential_rpm_rmse": 0.0,
+            "windows": 98,
+            "position_rmse_m": 0.024823561204735133,
+            "altitude_rmse_m": 0.008765845142806063
+          }
+        }
+      },
+      "jana03": {
+        "calibration": {
+          "used_samples": 507,
+          "max_rpm_at_reference_voltage": [
+            29690.00930074141,
+            30315.695167355418,
+            29882.978635885534,
+            30768.184452153342
+          ]
+        },
+        "test": {
+          "global_gain": {
+            "samples": 2899,
+            "rpm_rmse": 171.90046821407844,
+            "collective_rpm_rmse": 151.927937636547,
+            "differential_rpm_rmse": 80.42184241687625,
+            "windows": 10,
+            "position_rmse_m": 0.05686770962136172,
+            "altitude_rmse_m": 0.014515052756565118
+          },
+          "prefix_gain": {
+            "samples": 2899,
+            "rpm_rmse": 109.27524516709225,
+            "collective_rpm_rmse": 42.73235173340001,
+            "differential_rpm_rmse": 100.57348219914185,
+            "windows": 10,
+            "position_rmse_m": 0.05642679705519293,
+            "altitude_rmse_m": 0.01430452265003562
+          },
+          "measured_rpm": {
+            "samples": 2899,
+            "rpm_rmse": 0.0,
+            "collective_rpm_rmse": 0.0,
+            "differential_rpm_rmse": 0.0,
+            "windows": 10,
+            "position_rmse_m": 0.056655385842936036,
+            "altitude_rmse_m": 0.0148890939422054
+          }
+        }
+      },
+      "jana05": {
+        "calibration": {
+          "used_samples": 501,
+          "max_rpm_at_reference_voltage": [
+            30590.156069902427,
+            30660.911465868616,
+            30725.660839145865,
+            31024.756698051504
+          ]
+        },
+        "test": {
+          "global_gain": {
+            "samples": 20013,
+            "rpm_rmse": 387.6420235720175,
+            "collective_rpm_rmse": 335.3546388536986,
+            "differential_rpm_rmse": 194.43149086069863,
+            "windows": 79,
+            "position_rmse_m": 0.04721155472128036,
+            "altitude_rmse_m": 0.0430424560955153
+          },
+          "prefix_gain": {
+            "samples": 20013,
+            "rpm_rmse": 215.57640201200758,
+            "collective_rpm_rmse": 167.85239552971817,
+            "differential_rpm_rmse": 135.27290349281984,
+            "windows": 79,
+            "position_rmse_m": 0.029002507791195457,
+            "altitude_rmse_m": 0.02107577685167564
+          },
+          "measured_rpm": {
+            "samples": 20013,
+            "rpm_rmse": 0.0,
+            "collective_rpm_rmse": 0.0,
+            "differential_rpm_rmse": 0.0,
+            "windows": 79,
+            "position_rmse_m": 0.020276373811966144,
+            "altitude_rmse_m": 0.0033913205928175066
+          }
+        }
+      },
+      "jana11": {
+        "calibration": {
+          "used_samples": 507,
+          "max_rpm_at_reference_voltage": [
+            29913.81726609795,
+            29831.83181228369,
+            29361.73571974823,
+            31088.466077577265
+          ]
+        },
+        "test": {
+          "global_gain": {
+            "samples": 2984,
+            "rpm_rmse": 246.9838283862545,
+            "collective_rpm_rmse": 192.0968985851864,
+            "differential_rpm_rmse": 155.2410803823634,
+            "windows": 11,
+            "position_rmse_m": 0.04079499929326068,
+            "altitude_rmse_m": 0.029976636837335233
+          },
+          "prefix_gain": {
+            "samples": 2984,
+            "rpm_rmse": 94.83392087694975,
+            "collective_rpm_rmse": 44.37309797037482,
+            "differential_rpm_rmse": 83.81229459576372,
+            "windows": 11,
+            "position_rmse_m": 0.0281862692314697,
+            "altitude_rmse_m": 0.006271219458603198
+          },
+          "measured_rpm": {
+            "samples": 2984,
+            "rpm_rmse": 0.0,
+            "collective_rpm_rmse": 0.0,
+            "differential_rpm_rmse": 0.0,
+            "windows": 11,
+            "position_rmse_m": 0.02830750468921361,
+            "altitude_rmse_m": 0.0067705035180583885
+          }
+        }
+      }
+    }
+  }
+}

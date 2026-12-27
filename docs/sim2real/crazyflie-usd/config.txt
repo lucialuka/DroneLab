@@ -1,0 +1,15 @@
+1
+1024
+motors
+0
+on:fixedFrequency
+500
+1
+motor.m1
+motor.m2
+motor.m3
+motor.m4
+gyro.x
+gyro.y
+gyro.z
+pm.vbat

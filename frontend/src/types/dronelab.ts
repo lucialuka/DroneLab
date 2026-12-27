@@ -75,6 +75,7 @@ export interface ActuatorSpec {
   motor_time_constant_s: number
   motor_tau_down_s?: number | null
   pwm_speed_exponent?: number | null
+  voltage_speed_exponent?: number | null
   coaxial_efficiency?: number
   blade_flapping_coeff?: number
   rotor_inertia_kgm2: number

@@ -16,6 +16,7 @@ const BYOK_PROVIDERS = [
   { value: 'qwen', label: 'Qwen (DashScope)' },
   { value: 'nvidia', label: 'NVIDIA NIM' },
   { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'lucagate', label: 'LucaGate' },
   { value: 'ollama', label: 'Ollama / Custom' },
 ]
 
@@ -55,11 +56,24 @@ export function ConnectionSettings() {
   const [tab, setTab] = useState<Tab>(
     aiStatus.mode === 'byok' ? 'byok' : aiStatus.mode === 'oauth' ? 'oauth' : 'free',
   )
-  const [provider, setProvider] = useState('anthropic')
+  const [provider, setProvider] = useState(() =>
+    BYOK_PROVIDERS.some(({ value }) => value === aiStatus.active_provider)
+      ? aiStatus.active_provider
+      : 'anthropic',
+  )
   const [key, setKey] = useState('')
   const [model, setModel] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [saving, setSaving] = useState(false)
+  const providerStatus = aiStatus.providers?.[provider]
+
+  const selectProvider = (value: string | null) => {
+    if (!value || value === provider) return
+    setProvider(value)
+    setKey('')
+    setModel('')
+    setBaseUrl('')
+  }
 
   const [oauthDetail, setOauthDetail] = useState<Partial<Record<OAuthProviderId, AIOAuthStatus>>>({})
   const [authUrl, setAuthUrl] = useState<Partial<Record<OAuthProviderId, string>>>({})
@@ -316,45 +330,56 @@ export function ConnectionSettings() {
             label="Provider"
             className="w-full"
             value={provider}
-            onValueChange={(v) => v && setProvider(v)}
+            onValueChange={selectProvider}
             options={BYOK_PROVIDERS}
           />
-          {aiStatus.providers?.[provider]?.configured && (
+          {providerStatus?.configured && (
             <div className="flex items-center gap-1.5 text-[11px] text-emerald-400">
               <HugeiconsIcon icon={Key01Icon} className="size-3.5" />
-              <span>Saved: {aiStatus.providers[provider].masked || 'configured'}</span>
+              <span>Saved: {providerStatus.masked || 'configured'}</span>
             </div>
           )}
           <input
             type="password"
             value={key}
             onChange={(e) => setKey(e.target.value)}
-            placeholder="Paste API key (stays on this Mac)"
+            placeholder={provider === 'lucagate' ? 'LucaGate API key' : 'Paste API key (stays on this Mac)'}
             className="studio-input h-9 w-full"
           />
           <input
             type="text"
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="Model (optional)"
+            placeholder={provider === 'lucagate' ? providerStatus?.model || 'lucia' : 'Model (optional)'}
             className="studio-input h-9 w-full"
           />
-          {provider === 'ollama' && (
+          {(provider === 'ollama' || provider === 'lucagate') && (
             <>
               <input
                 type="text"
+                aria-label="API base URL"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="http://127.0.0.1:11434/v1"
+                placeholder={providerStatus?.base_url || (provider === 'lucagate'
+                  ? 'https://lucialuka-lucagate.hf.space/v1'
+                  : 'http://127.0.0.1:11434/v1')}
                 className="studio-input h-9 w-full font-mono text-[11px]"
               />
-              <p className="text-[10.5px] leading-snug text-neutral-500">
-                Works with Ollama (127.0.0.1:11434/v1) or LM Studio (127.0.0.1:1234/v1) — no API key required.
-              </p>
+              {provider === 'ollama' && (
+                <p className="text-[10.5px] leading-snug text-neutral-500">
+                  Works with Ollama (127.0.0.1:11434/v1) or LM Studio (127.0.0.1:1234/v1) — no API key required.
+                </p>
+              )}
             </>
           )}
           <div className="flex gap-2">
-            <GlassButton size="sm" material="tinted" disabled={saving} onClick={saveKey} className="flex-1 bg-ink text-black">
+            <GlassButton
+              size="sm"
+              material="tinted"
+              disabled={saving || (provider === 'lucagate' && !key.trim() && !providerStatus?.configured)}
+              onClick={saveKey}
+              className="flex-1 bg-ink text-black"
+            >
               Save and use
             </GlassButton>
             <GlassButton size="sm" material="tinted" onClick={test} className="bg-raised text-white">

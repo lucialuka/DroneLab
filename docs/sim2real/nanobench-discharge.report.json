@@ -1,0 +1,112 @@
+{
+  "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+  "airborne_selection": {
+    "minimum_altitude_m": 0.38,
+    "minimum_pwm_fraction": 0.15,
+    "maximum_pwm_fraction": 1.0
+  },
+  "fit": {
+    "fit_seconds_after_first_airborne_sample": [
+      6,
+      15
+    ],
+    "temperature_c": 20.0,
+    "nominal_hover_load_w": 8.879316443430566,
+    "fixed_pack_capacity_mah": 250,
+    "battery_step_s": 0.1,
+    "initial_soc_input": "median terminal voltage during the first 1.5 s, treated as open-circuit voltage",
+    "voltage_trace": "one sample per second over the recorded airborne interval",
+    "validation_seconds_after_first_airborne_sample": "after 15 s"
+  },
+  "constant_load_comparison": {
+    "C4_battery_drain_rep1.csv": {
+      "initial_open_circuit_proxy_v": 4.154252052,
+      "assumed_hover_power_w": 8.879316443430566,
+      "baseline_resistance_ohm": 0.12,
+      "effective_resistance_ohm": 0.2242710189147303,
+      "held_out_seconds": 31,
+      "baseline_rmse_v": 0.4657176463715561,
+      "fitted_rmse_v": 0.05409591906264749,
+      "measured_hover_tail_v": 3.1673047480719547,
+      "stock_hover_tail_v": 3.6013905856675885,
+      "fitted_hover_tail_v": 3.083342636609021,
+      "other_pack_fit_rmse_v": 0.2824484970742105,
+      "flight_sha256": "c49dd14407167278d5a6b992e25f5892ce1d8888fedf1e3cf3737022f8cf2b91"
+    },
+    "C4_battery_drain_rep2.csv": {
+      "initial_open_circuit_proxy_v": 4.175366402,
+      "assumed_hover_power_w": 8.879316443430566,
+      "baseline_resistance_ohm": 0.12,
+      "effective_resistance_ohm": 0.16335579890881438,
+      "held_out_seconds": 78,
+      "baseline_rmse_v": 0.22334182006119058,
+      "fitted_rmse_v": 0.04713867666964604,
+      "measured_hover_tail_v": 3.382896336198922,
+      "stock_hover_tail_v": 3.499336969130608,
+      "fitted_hover_tail_v": 3.2920842813317317,
+      "other_pack_fit_rmse_v": 0.3049017608039389,
+      "flight_sha256": "2c922d35bc4e781225d5c7709fcdd1db8ba1f1ac757ace44bd2fc48e80778511"
+    }
+  },
+  "studio_hover": {
+    "flight": "C4_battery_drain_rep2.csv",
+    "temperature_c": 20.0,
+    "starting_altitude_m": 1.0,
+    "control_step_s": 0.03333333333333333,
+    "command": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "simulated_seconds": 93,
+    "before_environment_aware_allocation": {
+      "baseline": {
+        "resistance_ohm": 0.12,
+        "held_out_rmse_v": 0.27071193071586097,
+        "max_observed_voltage_error_v": 0.341245450749148,
+        "end_voltage_v": 3.569314155373886,
+        "final_altitude_m": 0.08,
+        "crashed": false,
+        "median_power_w": 8.877060909696498
+      },
+      "fitted": {
+        "resistance_ohm": 0.16335579890881438,
+        "held_out_rmse_v": 0.11660487314129332,
+        "max_observed_voltage_error_v": 0.18101077572039204,
+        "end_voltage_v": 3.4085686840547993,
+        "final_altitude_m": 0.08,
+        "crashed": false,
+        "median_power_w": 8.877224426482512
+      },
+      "ambient_c": 20.0,
+      "initial_soc": 0.9692080024999996,
+      "held_out_seconds": 78,
+      "end_measured_voltage_v": 3.382896336198922
+    },
+    "with_environment_aware_allocation": {
+      "baseline": {
+        "resistance_ohm": 0.12,
+        "held_out_rmse_v": 0.2687707763811036,
+        "max_observed_voltage_error_v": 0.33907280476013746,
+        "end_voltage_v": 3.567023946673817,
+        "final_altitude_m": 1.0000000000077252,
+        "crashed": false,
+        "median_power_w": 8.906800987145646
+      },
+      "fitted": {
+        "resistance_ohm": 0.16335579890881438,
+        "held_out_rmse_v": 0.1141603822858473,
+        "max_observed_voltage_error_v": 0.1780898873326593,
+        "end_voltage_v": 3.405512119860255,
+        "final_altitude_m": 1.0000000000077252,
+        "crashed": false,
+        "median_power_w": 8.90696562504911
+      },
+      "ambient_c": 20.0,
+      "initial_soc": 0.9692080024999996,
+      "held_out_seconds": 78,
+      "end_measured_voltage_v": 3.382896336198922
+    }
+  }
+}

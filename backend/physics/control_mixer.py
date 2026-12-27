@@ -68,7 +68,7 @@ def actuator_max_drag_torque(act) -> float:
     return 0.0
 
 
-def compute_allocation_matrix(robot: RobotSpec) -> Tuple[np.ndarray, int]:
+def compute_allocation_matrix(robot: RobotSpec, *, rotor_density_scale: float = 1.0) -> Tuple[np.ndarray, int]:
     """Build 6xN wrench allocation matrix B mapping normalized actuator commands to [Fx,Fy,Fz,Tx,Ty,Tz]."""
     n = len(robot.actuators)
     if n == 0:
@@ -89,6 +89,9 @@ def compute_allocation_matrix(robot: RobotSpec) -> Tuple[np.ndarray, int]:
         f_max = actuator_max_force(act)
         q_max = actuator_max_drag_torque(act)
 
+        if act.type == "rotor":
+            f_max *= rotor_density_scale
+            q_max *= rotor_density_scale
         if act.type in ("rotor", "thruster"):
             force_vec = f_max * axis
             torque_vec = np.cross(pos, force_vec) + float(act.spin_direction) * q_max * axis
@@ -217,13 +220,10 @@ class ControlMixer:
 
     def __init__(self, robot: RobotSpec) -> None:
         self.robot = robot
-        self.B, self.rank = compute_allocation_matrix(robot)
         self.n_actuators = len(robot.actuators)
-        self._B_pinv = (
-            np.linalg.pinv(self.B, rcond=1e-3)
-            if self.n_actuators > 0
-            else np.zeros((0, 6), dtype=np.float64)
-        )
+        self._rotor_density_scale = 1.0
+        self._weight_n = max(MIN_ROBOT_MASS_KG, robot.mass_kg + robot.payload_kg) * G0
+        self._rebuild_allocation()
         # Platform-specific control engineering profile with safe defaults
         cp = robot.control_profile if isinstance(robot.control_profile, dict) else {}
         self.rate_kp = _parse_profile_vec3(cp.get("rate_kp"), (10.0, 10.0, 6.0), min_val=0.1)
@@ -249,24 +249,35 @@ class ControlMixer:
         self._d_err_filt = np.zeros(3, dtype=np.float64)
         self._saturated_axes = np.zeros(3, dtype=bool)
 
-        # Precompute weighted pseudoinverse for multirotors (prioritize Fz, Tx, Ty, Tz)
+        self._hover_norm = self._estimate_hover_throttle()
+
+    def _rebuild_allocation(self) -> None:
+        self.B, self.rank = compute_allocation_matrix(self.robot, rotor_density_scale=self._rotor_density_scale)
         if self.n_actuators > 0:
+            self._B_pinv = np.linalg.pinv(self.B, rcond=1e-3)
+            # Prioritize lift and body torques in the rotor allocator.
             W = np.diag([0.2, 0.2, 1.0, 2.5, 2.5, 1.8])
             BW = W @ self.B
             self._B_att_pinv = np.linalg.pinv(BW, rcond=1e-3) @ W
         else:
             self._B_att_pinv = np.zeros((0, 6), dtype=np.float64)
+            self._B_pinv = np.zeros((0, 6), dtype=np.float64)
 
-        self._hover_norm = self._estimate_hover_throttle()
+    def set_flight_environment(self, weight_n: float, rotor_density_scale: float) -> None:
+        """Match thrust and torque requests to the local plant in wrench-based flight modes."""
+        if self.robot.control_mode not in ("ctbr", "attitude"):
+            return
+        self._weight_n = weight_n
+        if rotor_density_scale != self._rotor_density_scale:
+            self._rotor_density_scale = rotor_density_scale
+            self._rebuild_allocation()
 
     def _estimate_hover_throttle(self) -> float:
-        total_mass = max(MIN_ROBOT_MASS_KG, self.robot.mass_kg + self.robot.payload_kg)
-        weight_n = total_mass * G0
         max_z = float(np.sum(np.maximum(0.0, self.B[2, :]))) if self.n_actuators > 0 else 0.0
         if max_z <= 1e-3:
             return 0.5
         # Since thrust ~ cmd^2 in omega space, hover_cmd ~ sqrt(weight / max_z)
-        ratio = max(0.05, min(0.92, weight_n / max_z))
+        ratio = max(0.05, min(0.92, self._weight_n / max_z))
         return math.sqrt(ratio)
 
     def reset(self) -> None:
@@ -296,8 +307,7 @@ class ControlMixer:
         cmds = np.zeros(self.n_actuators, dtype=np.float64)
         if self.n_actuators == 0:
             return cmds
-        weight_n = (self.robot.mass_kg + self.robot.payload_kg) * G0
-        desired_wrench = np.array([0.0, 0.0, weight_n, 0.0, 0.0, 0.0], dtype=np.float64)
+        desired_wrench = np.array([0.0, 0.0, self._weight_n, 0.0, 0.0, 0.0], dtype=np.float64)
         f_norm = self._B_att_pinv @ desired_wrench
         for i, act in enumerate(self.robot.actuators):
             if act.type in ("rotor", "thruster"):
@@ -424,8 +434,7 @@ class ControlMixer:
 
         if mode == "ctbr":
             # a4 = [collective_throttle (-1..1), roll_rate (-1..1), pitch_rate (-1..1), yaw_rate (-1..1)]
-            total_mass = max(MIN_ROBOT_MASS_KG, self.robot.mass_kg + self.robot.payload_kg)
-            weight_n = total_mass * G0
+            weight_n = self._weight_n
             max_z = max(weight_n * 1.2, float(np.sum(np.maximum(0.0, self.B[2, :]))))
             # Tilt-compensated hover baseline so banking/pitching does not drop altitude; level hover equals weight_n
             roll, pitch, _ = _quat_to_euler(quat)
@@ -442,8 +451,7 @@ class ControlMixer:
 
         if mode == "attitude":
             # a4 = [throttle (-1..1), roll_angle (-1..1), pitch_angle (-1..1), yaw_rate (-1..1)]
-            total_mass = max(MIN_ROBOT_MASS_KG, self.robot.mass_kg + self.robot.payload_kg)
-            weight_n = total_mass * G0
+            weight_n = self._weight_n
             max_z = max(weight_n * 1.2, float(np.sum(np.maximum(0.0, self.B[2, :]))))
             roll, pitch, _ = _quat_to_euler(quat)
             des_roll = float(np.clip(a4[1], -1.0, 1.0)) * self.max_tilt_rad

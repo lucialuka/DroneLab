@@ -1,0 +1,2947 @@
+{
+  "dataset": "https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c",
+  "window_s": 0.5,
+  "low_voltage_threshold_v": 3.4,
+  "flight_sha256": {
+    "A1b_multisine_sysid_rep1": "fa4bc4d57cd9ad7b0e2f862e2e3adec7d10ba27bf2b28f11c26ad779cc519c1d",
+    "A1b_multisine_sysid_rep2": "39d7e4fc8deeec12e5e871715d8392be573a646525f4aadb9ab963a0474485d9",
+    "C4_battery_drain_rep1": "c49dd14407167278d5a6b992e25f5892ce1d8888fedf1e3cf3737022f8cf2b91",
+    "B2_circle_fast_rep1": "221e337203c009491d27e4feef7baef246f971e3219ffa305d1b71641e64afd7",
+    "B5_helix_medium_rep1": "b4c2a87c43dc5b19511d863cc8456b2ed7ffbe1dcf29579a05f232a292dae38c",
+    "B7_oval_medium_rep1": "b4825e2f086219e24fb43eb8642c71d305547100ab03d762357b4a6d5809c1c8",
+    "B10_lissajous_slow_rep1": "c5abd2383d5286c622b5b5d76fee2f277d391c35bebcfa1b789f47c191b346b3",
+    "B11_random_waypoints_rep1": "30537453b0314d228ef0ba2141927b2044f83f65882730f24d96da05d662b230",
+    "C4_battery_drain_rep2": "2c922d35bc4e781225d5c7709fcdd1db8ba1f1ac757ace44bd2fc48e80778511",
+    "B2_circle_fast_rep3": "ed504a1251de09183d50996aff5743c503e197d682baad7e1f3327197291b985",
+    "B2_circle_slow_rep3": "6a01162904e4941fa56505d2995205224aa61e8702782c6e6f670ac83eaaf50f",
+    "B3_figure8_fast_rep2": "19572a96f0b2a054a21d20b67797e16cc1f90e287286fa0fade30cea40de2bf4",
+    "B3_figure8_slow_rep3": "cab5b947fb953b91bf891a6c988c081a91db94cd127eafc57b26dca21df77320",
+    "B5_helix_fast_rep3": "d5c2ed3976d34ec647cf1beba23dde5c523a2ee4bac15d456de7b1373a896304",
+    "B6_linear_ramp_rep3": "396d2d7ff2cff6cf34fc782ef5314c60c772ca17bd68608e0875b9d4ace92455",
+    "B7_oval_fast_rep2": "7a2a281d5de1cbf14c4d440b3d5c87a2039017d64ff2a3993ca67c49efe4b68e",
+    "B8_star_fast_rep3": "cbe36b229507ea17919eba3fc9e036ec150e0c5a5ebbfda649e0f0433d9c2dc1",
+    "B9_trefoil_fast_rep2": "4100440f610594833689830cc003f4719d132fe47dd24baeb0486f98d2a1b3e5",
+    "B9_trefoil_medium_rep4": "244189a27fb5dd3a3734fc3f7da7c694661c32f4b7f4108bde8d539595aa7543",
+    "B9_trefoil_slow_rep3": "b0a9b6e1837eb17f2bf79ac57bfc08baa81097ef7d0edf009e8a5c3b5e2c9567",
+    "B9_trefoil_fast_rep1": "eda77d5c1ab200626fb567fca93ff7ba312c04966bf8dcf79e5b4a89d0758be3",
+    "B9_trefoil_medium_rep2": "00965900cb9619c819653ba43b0f1db8d8a4fe448e49fdc92a3e38cedda135c0",
+    "B9_trefoil_medium_rep3": "d92fa8ab440d87d0d2373489e658d470c61778dc65f434df9bd2368653f83a1e",
+    "B9_trefoil_slow_rep4": "b1c73ea56c9655b2cb17f09202a65492086d7b03796dbbeb3181d912b072d907",
+    "B9_trefoil_slow_rep6": "3f5a07df1da17f7ed93cc529083ddb5814857c6979bbe39352112186305844ff",
+    "B9_trefoil_medium_rep1": "438921c52bed7bb4dd66965cd15bd87a4627087e4b69f58654b3be97ceb5afd6",
+    "B9_trefoil_slow_rep1": "db2d70b006a8469bce4b7ba26ce84d0ba7b944d5a75389f18b13f473a66b0c7a",
+    "B9_trefoil_slow_rep2": "755c754c75eb3f9b8d6a7bcfda9210052b23e93bb25a6341289b8e55e821de49",
+    "B9_trefoil_slow_rep5": "e6d4e5c5c57594e9e2d60a183248e29454b1044c443c077b13a1640ffb485aac",
+    "B2_circle_medium_rep2": "fc5579b60c791bf9045779c09d480fb81baef99d618a9197475e03afa1a52098",
+    "B3_figure8_medium_rep2": "6c5e7d6feb79c3e99c2f222c53a089a4884c09caf7e7397b3056437ccd0f6f2e",
+    "B5_helix_medium_rep3": "5414cd1d0f83edbc87b5d7b42f60b9fa277e80dcc6936fa4e347d8bef53561b5",
+    "B6_linear_ramp_rep4": "a8a45a5177207b35c0c8b93d9b37c6dedd1c27213b265d0c9b7d07d1fc035b30",
+    "B7_oval_fast_rep3": "c2c8ae41503edcc25a77ceb339786421afb0badfa2c3708916ad2567254ccd62",
+    "B8_star_medium_rep2": "1b6b7427176c8c75a5196cbedefabe14134b883f712eab3d6bac2e5a38adeb93",
+    "B9_trefoil_fast_rep10": "985baaa6dfaf062835e127851f69ea23f6ee49c348b3aa8d51b9a490edf9e11f",
+    "B9_trefoil_fast_rep15": "9b8db5ba4a0c885cec5df9c096162fe0e2b4cf564dfc860202ed2c0a4096906f"
+  },
+  "exported_variant": "duty_only",
+  "variants": {
+    "reference": {
+      "gain_at_pivot": 1.0,
+      "duty_exponent": 0.85,
+      "voltage_exponent": 0.85,
+      "rated_thrust_gain": 1.0,
+      "fold_parameters": {
+        "A1b": [
+          1.0,
+          0.85,
+          0.85
+        ],
+        "B10": [
+          1.0,
+          0.85,
+          0.85
+        ],
+        "B11": [
+          1.0,
+          0.85,
+          0.85
+        ],
+        "B2": [
+          1.0,
+          0.85,
+          0.85
+        ],
+        "B5": [
+          1.0,
+          0.85,
+          0.85
+        ],
+        "B7": [
+          1.0,
+          0.85,
+          0.85
+        ],
+        "C4": [
+          1.0,
+          0.85,
+          0.85
+        ]
+      },
+      "cohorts": {
+        "training": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.1938969207914029,
+          "flight_balanced_rmse_mps2": 0.1884882665350673,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.2073632342994189,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.22599664371848718,
+              "bias_mps2": -0.07723768211274445,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.12802005564150815
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.17333183483148215,
+              "bias_mps2": -0.009408715373804218,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.185858390815124
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.3336259022185748,
+              "bias_mps2": -0.32690551596294454,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.3348162450407958
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.125906710695038,
+              "bias_mps2": 0.06765301890749677,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.16476703028927722
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.1468211962686828,
+              "bias_mps2": -0.03460978026495545,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.14100869390618748
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.15720819228121338,
+              "bias_mps2": 0.10790099385255184,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.158366856293067
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.1457087404209025,
+              "bias_mps2": 0.06457155793868442,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.0918887706672886,
+              "bias_mps2": 2.496230064279528e-06,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.06400939018810128
+            }
+          }
+        },
+        "test": {
+          "flights": 21,
+          "windows": 1113,
+          "window_rmse_mps2": 0.316085206259739,
+          "flight_balanced_rmse_mps2": 0.3269723430793073,
+          "low_voltage_windows": 427,
+          "low_voltage_rmse_mps2": 0.4021308632772668,
+          "per_flight": {
+            "C4_battery_drain_rep2": {
+              "windows": 6,
+              "rmse_mps2": 0.18023474409291732,
+              "bias_mps2": 0.07263423917396472,
+              "voltage_range_v": [
+                3.345464902620354,
+                3.589276372376002
+              ],
+              "low_voltage_windows": 2,
+              "low_voltage_rmse_mps2": 0.20060401618221527
+            },
+            "B2_circle_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.20985236644156138,
+              "bias_mps2": -0.19660700651379975,
+              "voltage_range_v": [
+                3.3615940536754105,
+                3.5170476144738245
+              ],
+              "low_voltage_windows": 22,
+              "low_voltage_rmse_mps2": 0.18698841673474823
+            },
+            "B2_circle_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.16885686201033956,
+              "bias_mps2": 0.1311044495375808,
+              "voltage_range_v": [
+                3.3173460700824844,
+                3.5795064327858883
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.17429604040787855
+            },
+            "B3_figure8_fast_rep2": {
+              "windows": 66,
+              "rmse_mps2": 0.28494668662630135,
+              "bias_mps2": -0.26878120049952103,
+              "voltage_range_v": [
+                3.228599539304754,
+                3.3981858382917163
+              ],
+              "low_voltage_windows": 66,
+              "low_voltage_rmse_mps2": 0.28494668662630135
+            },
+            "B3_figure8_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.29542753646168946,
+              "bias_mps2": 0.2562222196605424,
+              "voltage_range_v": [
+                3.4419395635376473,
+                3.6066344182996932
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B5_helix_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.23964451262174613,
+              "bias_mps2": -0.22592717422444197,
+              "voltage_range_v": [
+                3.2076556085676167,
+                3.454439685157918
+              ],
+              "low_voltage_windows": 50,
+              "low_voltage_rmse_mps2": 0.23012766340018936
+            },
+            "B6_linear_ramp_rep3": {
+              "windows": 48,
+              "rmse_mps2": 0.352152307665511,
+              "bias_mps2": -0.34285503626083563,
+              "voltage_range_v": [
+                3.265227643362248,
+                3.4885640796654593
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.3550901192754432
+            },
+            "B7_oval_fast_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.10546187547458469,
+              "bias_mps2": 0.022667516877372163,
+              "voltage_range_v": [
+                3.3646757021335065,
+                3.592129621793987
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.12749472453076327
+            },
+            "B8_star_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.3932138554417018,
+              "bias_mps2": -0.2665044964542112,
+              "voltage_range_v": [
+                3.247515528056035,
+                3.5492493986453963
+              ],
+              "low_voltage_windows": 58,
+              "low_voltage_rmse_mps2": 0.27145634041934436
+            },
+            "B9_trefoil_fast_rep2": {
+              "windows": 31,
+              "rmse_mps2": 0.6891886312133,
+              "bias_mps2": -0.6506970564616518,
+              "voltage_range_v": [
+                3.17440779684753,
+                3.451992297035072
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.732211821800372
+            },
+            "B9_trefoil_medium_rep4": {
+              "windows": 61,
+              "rmse_mps2": 0.28521373213920437,
+              "bias_mps2": -0.2753605940675312,
+              "voltage_range_v": [
+                3.591228600107499,
+                3.7815805095509085
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep3": {
+              "windows": 38,
+              "rmse_mps2": 0.37520412251600244,
+              "bias_mps2": -0.3676904521595018,
+              "voltage_range_v": [
+                3.6504267243245168,
+                3.7778899075570713
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.2558161195627251,
+              "bias_mps2": -0.1651631795591273,
+              "voltage_range_v": [
+                3.4685690719189375,
+                3.7639851624888636
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.6222030235335253,
+              "bias_mps2": -0.6162813148213708,
+              "voltage_range_v": [
+                3.073029330609352,
+                3.347907521047789
+              ],
+              "low_voltage_windows": 67,
+              "low_voltage_rmse_mps2": 0.6222030235335253
+            },
+            "B9_trefoil_medium_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.10011517375233239,
+              "bias_mps2": 0.0018885501490075564,
+              "voltage_range_v": [
+                3.5439104427729458,
+                3.736782256319563
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.3857419633783533,
+              "bias_mps2": -0.3719077178971575,
+              "voltage_range_v": [
+                3.484009565208373,
+                3.7107857227694576
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep6": {
+              "windows": 38,
+              "rmse_mps2": 0.4787418003686301,
+              "bias_mps2": -0.4700696389751378,
+              "voltage_range_v": [
+                3.298961356256986,
+                3.4530839085928107
+              ],
+              "low_voltage_windows": 36,
+              "low_voltage_rmse_mps2": 0.4884853947369123
+            },
+            "B9_trefoil_medium_rep1": {
+              "windows": 67,
+              "rmse_mps2": 0.09035031401440213,
+              "bias_mps2": 0.04022476384370785,
+              "voltage_range_v": [
+                3.560339057604982,
+                3.756161033832039
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep1": {
+              "windows": 38,
+              "rmse_mps2": 0.10056298515542601,
+              "bias_mps2": -0.02060435285753054,
+              "voltage_range_v": [
+                3.5021087154990687,
+                3.7178338940610565
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep2": {
+              "windows": 38,
+              "rmse_mps2": 0.09323362754716175,
+              "bias_mps2": 0.000760080817665084,
+              "voltage_range_v": [
+                3.517798139105112,
+                3.653802801738296
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep5": {
+              "windows": 38,
+              "rmse_mps2": 0.2444895511182287,
+              "bias_mps2": -0.22688457326031286,
+              "voltage_range_v": [
+                3.5302615589173616,
+                3.707531526076648
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            }
+          }
+        },
+        "confirmation": {
+          "flights": 8,
+          "windows": 437,
+          "window_rmse_mps2": 0.4018466943058209,
+          "flight_balanced_rmse_mps2": 0.4120121854801545,
+          "low_voltage_windows": 253,
+          "low_voltage_rmse_mps2": 0.5129031732670357,
+          "per_flight": {
+            "B2_circle_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.16681694306129996,
+              "bias_mps2": 0.031899673859385025,
+              "voltage_range_v": [
+                3.180500365038348,
+                3.513491724328801
+              ],
+              "low_voltage_windows": 61,
+              "low_voltage_rmse_mps2": 0.15460759236711005
+            },
+            "B3_figure8_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.8302913831855482,
+              "bias_mps2": -0.8218935065586567,
+              "voltage_range_v": [
+                2.9744793118012116,
+                3.302800428354867
+              ],
+              "low_voltage_windows": 68,
+              "low_voltage_rmse_mps2": 0.8302913831855482
+            },
+            "B5_helix_medium_rep3": {
+              "windows": 65,
+              "rmse_mps2": 0.09988476885389248,
+              "bias_mps2": 0.03283755322456927,
+              "voltage_range_v": [
+                3.44477751791016,
+                3.612445700162299
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B6_linear_ramp_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.30442317732881097,
+              "bias_mps2": -0.2989733253272552,
+              "voltage_range_v": [
+                3.262170076,
+                3.382028732035081
+              ],
+              "low_voltage_windows": 38,
+              "low_voltage_rmse_mps2": 0.30442317732881097
+            },
+            "B7_oval_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.11374358599785339,
+              "bias_mps2": 0.007085140293253237,
+              "voltage_range_v": [
+                3.2954168669594206,
+                3.5954106596986715
+              ],
+              "low_voltage_windows": 60,
+              "low_voltage_rmse_mps2": 0.11249368504772748
+            },
+            "B8_star_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.10881004719132195,
+              "bias_mps2": 0.053724034340303185,
+              "voltage_range_v": [
+                3.5238506680315833,
+                3.687733742054241
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep10": {
+              "windows": 32,
+              "rmse_mps2": 0.1959884925719684,
+              "bias_mps2": -0.0736557085478021,
+              "voltage_range_v": [
+                3.5719635843784996,
+                3.8103541663384486
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep15": {
+              "windows": 31,
+              "rmse_mps2": 0.6891890143484242,
+              "bias_mps2": -0.6506959933757452,
+              "voltage_range_v": [
+                3.1744077946029297,
+                3.451993893518658
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.7322129935394119
+            }
+          }
+        },
+        "cross_validation": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.1938969207914029,
+          "flight_balanced_rmse_mps2": 0.1884882665350673,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.2073632342994189,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.22599664371848718,
+              "bias_mps2": -0.07723768211274445,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.12802005564150815
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.17333183483148215,
+              "bias_mps2": -0.009408715373804218,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.185858390815124
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.1457087404209025,
+              "bias_mps2": 0.06457155793868442,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.0918887706672886,
+              "bias_mps2": 2.496230064279528e-06,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.06400939018810128
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.125906710695038,
+              "bias_mps2": 0.06765301890749677,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.16476703028927722
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.1468211962686828,
+              "bias_mps2": -0.03460978026495545,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.14100869390618748
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.15720819228121338,
+              "bias_mps2": 0.10790099385255184,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.158366856293067
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.3336259022185748,
+              "bias_mps2": -0.32690551596294454,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.3348162450407958
+            }
+          }
+        }
+      }
+    },
+    "gain_only": {
+      "gain_at_pivot": 1.0016895356702116,
+      "duty_exponent": 0.85,
+      "voltage_exponent": 0.85,
+      "rated_thrust_gain": 1.0016895356702116,
+      "fold_parameters": {
+        "A1b": [
+          1.0006963175269654,
+          0.85,
+          0.85
+        ],
+        "B10": [
+          1.003088328528252,
+          0.85,
+          0.85
+        ],
+        "B11": [
+          1.0020166450945696,
+          0.85,
+          0.85
+        ],
+        "B2": [
+          1.003022842127056,
+          0.85,
+          0.85
+        ],
+        "B5": [
+          1.0015407736747697,
+          0.85,
+          0.85
+        ],
+        "B7": [
+          1.0038531005346545,
+          0.85,
+          0.85
+        ],
+        "C4": [
+          0.9978399579565188,
+          0.85,
+          0.85
+        ]
+      },
+      "cohorts": {
+        "training": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.1912339662717361,
+          "flight_balanced_rmse_mps2": 0.1870991093418171,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.20198422194590618,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.22106004696557074,
+              "bias_mps2": -0.06083559424519454,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.14161691044778893
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.17314222684107497,
+              "bias_mps2": 0.007108006144129878,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.18605573901844036
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.3179820599857457,
+              "bias_mps2": -0.3109202994718902,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.31914465791451213
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.13554897419229073,
+              "bias_mps2": 0.0842151721991339,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17165702920470866
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.14391187319914248,
+              "bias_mps2": -0.01814855110514509,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.13787802199764942
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.16919327522779154,
+              "bias_mps2": 0.12458814903248895,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.1741179397813614
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.15389792566363625,
+              "bias_mps2": 0.081184508064001,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.09324784512887792,
+              "bias_mps2": 0.016535581479231072,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.06767925541971308
+            }
+          }
+        },
+        "test": {
+          "flights": 21,
+          "windows": 1113,
+          "window_rmse_mps2": 0.30772253904648067,
+          "flight_balanced_rmse_mps2": 0.3182328828603849,
+          "low_voltage_windows": 427,
+          "low_voltage_rmse_mps2": 0.3900681836651124,
+          "per_flight": {
+            "C4_battery_drain_rep2": {
+              "windows": 6,
+              "rmse_mps2": 0.18782099103934422,
+              "bias_mps2": 0.08935865406211517,
+              "voltage_range_v": [
+                3.345464902620354,
+                3.589276372376002
+              ],
+              "low_voltage_windows": 2,
+              "low_voltage_rmse_mps2": 0.20060729238578592
+            },
+            "B2_circle_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.1947806835117455,
+              "bias_mps2": -0.18043033454174234,
+              "voltage_range_v": [
+                3.3615940536754105,
+                3.5170476144738245
+              ],
+              "low_voltage_windows": 22,
+              "low_voltage_rmse_mps2": 0.1716593679920164
+            },
+            "B2_circle_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.18219696291967077,
+              "bias_mps2": 0.14782973274238023,
+              "voltage_range_v": [
+                3.3173460700824844,
+                3.5795064327858883
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.1880159731950998
+            },
+            "B3_figure8_fast_rep2": {
+              "windows": 66,
+              "rmse_mps2": 0.2698318052076742,
+              "bias_mps2": -0.25270921977662386,
+              "voltage_range_v": [
+                3.228599539304754,
+                3.3981858382917163
+              ],
+              "low_voltage_windows": 66,
+              "low_voltage_rmse_mps2": 0.2698318052076742
+            },
+            "B3_figure8_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.31032436381009043,
+              "bias_mps2": 0.27315916389757555,
+              "voltage_range_v": [
+                3.4419395635376473,
+                3.6066344182996932
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B5_helix_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.22450092706950175,
+              "bias_mps2": -0.20975257179458867,
+              "voltage_range_v": [
+                3.2076556085676167,
+                3.454439685157918
+              ],
+              "low_voltage_windows": 50,
+              "low_voltage_rmse_mps2": 0.21485347042852468
+            },
+            "B6_linear_ramp_rep3": {
+              "windows": 48,
+              "rmse_mps2": 0.3366708972504751,
+              "bias_mps2": -0.3269535567121156,
+              "voltage_range_v": [
+                3.265227643362248,
+                3.4885640796654593
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.3395491830454065
+            },
+            "B7_oval_fast_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.11021639134548675,
+              "bias_mps2": 0.039215078019352055,
+              "voltage_range_v": [
+                3.3646757021335065,
+                3.592129621793987
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.1433390605991792
+            },
+            "B8_star_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.38267802434881987,
+              "bias_mps2": -0.2504330038347805,
+              "voltage_range_v": [
+                3.247515528056035,
+                3.5492493986453963
+              ],
+              "low_voltage_windows": 58,
+              "low_voltage_rmse_mps2": 0.256894357012274
+            },
+            "B9_trefoil_fast_rep2": {
+              "windows": 31,
+              "rmse_mps2": 0.6744046381307235,
+              "bias_mps2": -0.6352133415621055,
+              "voltage_range_v": [
+                3.17440779684753,
+                3.451992297035072
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.7170298304984084
+            },
+            "B9_trefoil_medium_rep4": {
+              "windows": 61,
+              "rmse_mps2": 0.26973801604054215,
+              "bias_mps2": -0.25929410626258637,
+              "voltage_range_v": [
+                3.591228600107499,
+                3.7815805095509085
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep3": {
+              "windows": 38,
+              "rmse_mps2": 0.3596921948436911,
+              "bias_mps2": -0.35188040590877245,
+              "voltage_range_v": [
+                3.6504267243245168,
+                3.7778899075570713
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.2452912530706993,
+              "bias_mps2": -0.1488876694880458,
+              "voltage_range_v": [
+                3.4685690719189375,
+                3.7639851624888636
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.6068690004538096,
+              "bias_mps2": -0.6008092367280524,
+              "voltage_range_v": [
+                3.073029330609352,
+                3.347907521047789
+              ],
+              "low_voltage_windows": 67,
+              "low_voltage_rmse_mps2": 0.6068690004538096
+            },
+            "B9_trefoil_medium_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.10184291669427965,
+              "bias_mps2": 0.018413858647028734,
+              "voltage_range_v": [
+                3.5439104427729458,
+                3.736782256319563
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.37039769686803564,
+              "bias_mps2": -0.35607765961088494,
+              "voltage_range_v": [
+                3.484009565208373,
+                3.7107857227694576
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep6": {
+              "windows": 38,
+              "rmse_mps2": 0.4633497426930419,
+              "bias_mps2": -0.45441890043499045,
+              "voltage_range_v": [
+                3.298961356256986,
+                3.4530839085928107
+              ],
+              "low_voltage_windows": 36,
+              "low_voltage_rmse_mps2": 0.4729654474711889
+            },
+            "B9_trefoil_medium_rep1": {
+              "windows": 67,
+              "rmse_mps2": 0.09886544541859596,
+              "bias_mps2": 0.05681435492126666,
+              "voltage_range_v": [
+                3.560339057604982,
+                3.756161033832039
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep1": {
+              "windows": 38,
+              "rmse_mps2": 0.09842477956789986,
+              "bias_mps2": -0.004159816633328656,
+              "voltage_range_v": [
+                3.5021087154990687,
+                3.7178338940610565
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep2": {
+              "windows": 38,
+              "rmse_mps2": 0.09478527574285407,
+              "bias_mps2": 0.01720885248196166,
+              "voltage_range_v": [
+                3.517798139105112,
+                3.653802801738296
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep5": {
+              "windows": 38,
+              "rmse_mps2": 0.2296368936466718,
+              "bias_mps2": -0.2108336200528858,
+              "voltage_range_v": [
+                3.5302615589173616,
+                3.707531526076648
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            }
+          }
+        },
+        "confirmation": {
+          "flights": 8,
+          "windows": 437,
+          "window_rmse_mps2": 0.3950615355675769,
+          "flight_balanced_rmse_mps2": 0.40421957794390484,
+          "low_voltage_windows": 253,
+          "low_voltage_rmse_mps2": 0.5035730722745614,
+          "per_flight": {
+            "B2_circle_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.17092635450996044,
+              "bias_mps2": 0.04845508972443731,
+              "voltage_range_v": [
+                3.180500365038348,
+                3.513491724328801
+              ],
+              "low_voltage_windows": 61,
+              "low_voltage_rmse_mps2": 0.16215725093344488
+            },
+            "B3_figure8_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.8153266648668794,
+              "bias_mps2": -0.8067767566930893,
+              "voltage_range_v": [
+                2.9744793118012116,
+                3.302800428354867
+              ],
+              "low_voltage_windows": 68,
+              "low_voltage_rmse_mps2": 0.8153266648668794
+            },
+            "B5_helix_medium_rep3": {
+              "windows": 65,
+              "rmse_mps2": 0.10656213235875235,
+              "bias_mps2": 0.049392896538500625,
+              "voltage_range_v": [
+                3.44477751791016,
+                3.612445700162299
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B6_linear_ramp_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.2886994903345415,
+              "bias_mps2": -0.28295492119773735,
+              "voltage_range_v": [
+                3.262170076,
+                3.382028732035081
+              ],
+              "low_voltage_windows": 38,
+              "low_voltage_rmse_mps2": 0.2886994903345415
+            },
+            "B7_oval_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.11598252121461992,
+              "bias_mps2": 0.023607055778781073,
+              "voltage_range_v": [
+                3.2954168669594206,
+                3.5954106596986715
+              ],
+              "low_voltage_windows": 60,
+              "low_voltage_rmse_mps2": 0.11655021945535914
+            },
+            "B8_star_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.11809652748673957,
+              "bias_mps2": 0.07031617689260165,
+              "voltage_range_v": [
+                3.5238506680315833,
+                3.687733742054241
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep10": {
+              "windows": 32,
+              "rmse_mps2": 0.1903957657453402,
+              "bias_mps2": -0.05728941622253595,
+              "voltage_range_v": [
+                3.5719635843784996,
+                3.8103541663384486
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep15": {
+              "windows": 31,
+              "rmse_mps2": 0.6744050578238766,
+              "bias_mps2": -0.635212276723154,
+              "voltage_range_v": [
+                3.1744077946029297,
+                3.451993893518658
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.7170310269748094
+            }
+          }
+        },
+        "cross_validation": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.20201548223980065,
+          "flight_balanced_rmse_mps2": 0.1987579596667403,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.21717615122717576,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.22382946608163434,
+              "bias_mps2": -0.07047780041129945,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.13352032830140165
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.17306263531927807,
+              "bias_mps2": -0.0026015890824106318,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.18575738672832365
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.1616593003422797,
+              "bias_mps2": 0.0949386278473161,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.09384610719762795,
+              "bias_mps2": 0.019736536684893648,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.06883387212729421
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.14405096090369626,
+              "bias_mps2": 0.09728528744578079,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17804644118898194
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.14409486785693915,
+              "bias_mps2": -0.019597946545806672,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.13807731147381822
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.18560580343417415,
+              "bias_mps2": 0.14595718152548004,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.19455620065015272
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.3536709782344393,
+              "bias_mps2": -0.3473423379274682,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.35489640156363705
+            }
+          }
+        }
+      }
+    },
+    "duty_only": {
+      "gain_at_pivot": 0.998772596751558,
+      "duty_exponent": 0.8742126206398905,
+      "voltage_exponent": 0.85,
+      "rated_thrust_gain": 1.0084171037520981,
+      "fold_parameters": {
+        "A1b": [
+          0.9933462623708051,
+          0.9137253826216448,
+          0.85
+        ],
+        "B10": [
+          1.0011507544818439,
+          0.8641487453249074,
+          0.85
+        ],
+        "B11": [
+          0.9988848765255778,
+          0.8771111852807495,
+          0.85
+        ],
+        "B2": [
+          1.0003599813314388,
+          0.8716517618685672,
+          0.85
+        ],
+        "B5": [
+          0.9979310950678635,
+          0.8825766440744581,
+          0.85
+        ],
+        "B7": [
+          1.0010317929412378,
+          0.8726054656525597,
+          0.85
+        ],
+        "C4": [
+          0.9986802707635155,
+          0.8427824719594761,
+          0.85
+        ]
+      },
+      "cohorts": {
+        "training": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.19084611701247897,
+          "flight_balanced_rmse_mps2": 0.18586528291660456,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.1984543328502132,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.23159271859902947,
+              "bias_mps2": -0.07245168104648847,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.1572209445007224
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.17272000594382086,
+              "bias_mps2": 0.019541700462213988,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.18524520309200332
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.3070103052463126,
+              "bias_mps2": -0.298560875165858,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.3073155797565429
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.13254004753971338,
+              "bias_mps2": 0.08018994359885438,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17408370248517815
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.1476993851028737,
+              "bias_mps2": -0.006428481486348417,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.14259402961604786
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.16859632505436709,
+              "bias_mps2": 0.11818516097625999,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.18068707370853637
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.14838112838799797,
+              "bias_mps2": 0.05664421817327399,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.09391942938215203,
+              "bias_mps2": 0.021205308724398388,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.06951461080870679
+            }
+          }
+        },
+        "test": {
+          "flights": 21,
+          "windows": 1113,
+          "window_rmse_mps2": 0.31352671882049005,
+          "flight_balanced_rmse_mps2": 0.32540809861458,
+          "low_voltage_windows": 427,
+          "low_voltage_rmse_mps2": 0.3852036887337462,
+          "per_flight": {
+            "C4_battery_drain_rep2": {
+              "windows": 6,
+              "rmse_mps2": 0.17978871513595493,
+              "bias_mps2": 0.07826699659019225,
+              "voltage_range_v": [
+                3.345464902620354,
+                3.589276372376002
+              ],
+              "low_voltage_windows": 2,
+              "low_voltage_rmse_mps2": 0.20679891528613897
+            },
+            "B2_circle_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.20242652520062604,
+              "bias_mps2": -0.1879742509868149,
+              "voltage_range_v": [
+                3.3615940536754105,
+                3.5170476144738245
+              ],
+              "low_voltage_windows": 22,
+              "low_voltage_rmse_mps2": 0.1729128219895062
+            },
+            "B2_circle_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.185978883149769,
+              "bias_mps2": 0.15067643701308672,
+              "voltage_range_v": [
+                3.3173460700824844,
+                3.5795064327858883
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.19442046169171934
+            },
+            "B3_figure8_fast_rep2": {
+              "windows": 66,
+              "rmse_mps2": 0.26191281181660925,
+              "bias_mps2": -0.24356229335194035,
+              "voltage_range_v": [
+                3.228599539304754,
+                3.3981858382917163
+              ],
+              "low_voltage_windows": 66,
+              "low_voltage_rmse_mps2": 0.26191281181660925
+            },
+            "B3_figure8_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.304428935598143,
+              "bias_mps2": 0.26242922994796686,
+              "voltage_range_v": [
+                3.4419395635376473,
+                3.6066344182996932
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B5_helix_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.22071267342808823,
+              "bias_mps2": -0.20488879160332468,
+              "voltage_range_v": [
+                3.2076556085676167,
+                3.454439685157918
+              ],
+              "low_voltage_windows": 50,
+              "low_voltage_rmse_mps2": 0.20604575936789368
+            },
+            "B6_linear_ramp_rep3": {
+              "windows": 48,
+              "rmse_mps2": 0.335454553193774,
+              "bias_mps2": -0.3258732183372987,
+              "voltage_range_v": [
+                3.265227643362248,
+                3.4885640796654593
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.33784622763170447
+            },
+            "B7_oval_fast_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.11009469878649306,
+              "bias_mps2": 0.030960146127605923,
+              "voltage_range_v": [
+                3.3646757021335065,
+                3.592129621793987
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.15226340040281947
+            },
+            "B8_star_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.3835019915200746,
+              "bias_mps2": -0.24695061444307348,
+              "voltage_range_v": [
+                3.247515528056035,
+                3.5492493986453963
+              ],
+              "low_voltage_windows": 58,
+              "low_voltage_rmse_mps2": 0.2505725616078765
+            },
+            "B9_trefoil_fast_rep2": {
+              "windows": 31,
+              "rmse_mps2": 0.6697023219570056,
+              "bias_mps2": -0.6366955266881424,
+              "voltage_range_v": [
+                3.17440779684753,
+                3.451992297035072
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.7079379051995742
+            },
+            "B9_trefoil_medium_rep4": {
+              "windows": 61,
+              "rmse_mps2": 0.3133337466848051,
+              "bias_mps2": -0.30358497602700285,
+              "voltage_range_v": [
+                3.591228600107499,
+                3.7815805095509085
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep3": {
+              "windows": 38,
+              "rmse_mps2": 0.41094871356818585,
+              "bias_mps2": -0.404495615245938,
+              "voltage_range_v": [
+                3.6504267243245168,
+                3.7778899075570713
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.2598182792752778,
+              "bias_mps2": -0.1795458611961981,
+              "voltage_range_v": [
+                3.4685690719189375,
+                3.7639851624888636
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.5944192220811696,
+              "bias_mps2": -0.5885347154525625,
+              "voltage_range_v": [
+                3.073029330609352,
+                3.347907521047789
+              ],
+              "low_voltage_windows": 67,
+              "low_voltage_rmse_mps2": 0.5944192220811696
+            },
+            "B9_trefoil_medium_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.10587029106586177,
+              "bias_mps2": -0.012956579541914589,
+              "voltage_range_v": [
+                3.5439104427729458,
+                3.736782256319563
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.4084607881185674,
+              "bias_mps2": -0.39689099306638054,
+              "voltage_range_v": [
+                3.484009565208373,
+                3.7107857227694576
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep6": {
+              "windows": 38,
+              "rmse_mps2": 0.4724149579697171,
+              "bias_mps2": -0.4644565905474587,
+              "voltage_range_v": [
+                3.298961356256986,
+                3.4530839085928107
+              ],
+              "low_voltage_windows": 36,
+              "low_voltage_rmse_mps2": 0.481308280546609
+            },
+            "B9_trefoil_medium_rep1": {
+              "windows": 67,
+              "rmse_mps2": 0.08814984387082367,
+              "bias_mps2": 0.024531630692170802,
+              "voltage_range_v": [
+                3.560339057604982,
+                3.756161033832039
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep1": {
+              "windows": 38,
+              "rmse_mps2": 0.10474090257992053,
+              "bias_mps2": -0.03571521190415863,
+              "voltage_range_v": [
+                3.5021087154990687,
+                3.7178338940610565
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep2": {
+              "windows": 38,
+              "rmse_mps2": 0.09558567955234519,
+              "bias_mps2": -0.009001054211920781,
+              "voltage_range_v": [
+                3.517798139105112,
+                3.653802801738296
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep5": {
+              "windows": 38,
+              "rmse_mps2": 0.26190938651406814,
+              "bias_mps2": -0.24554909564779182,
+              "voltage_range_v": [
+                3.5302615589173616,
+                3.707531526076648
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            }
+          }
+        },
+        "confirmation": {
+          "flights": 8,
+          "windows": 437,
+          "window_rmse_mps2": 0.3898098450559021,
+          "flight_balanced_rmse_mps2": 0.39984614605706564,
+          "low_voltage_windows": 253,
+          "low_voltage_rmse_mps2": 0.4953958843124989,
+          "per_flight": {
+            "B2_circle_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.18291388173562917,
+              "bias_mps2": 0.06202264846783101,
+              "voltage_range_v": [
+                3.180500365038348,
+                3.513491724328801
+              ],
+              "low_voltage_windows": 61,
+              "low_voltage_rmse_mps2": 0.1736278103145887
+            },
+            "B3_figure8_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.798161520282313,
+              "bias_mps2": -0.7900864044364091,
+              "voltage_range_v": [
+                2.9744793118012116,
+                3.302800428354867
+              ],
+              "low_voltage_windows": 68,
+              "low_voltage_rmse_mps2": 0.798161520282313
+            },
+            "B5_helix_medium_rep3": {
+              "windows": 65,
+              "rmse_mps2": 0.10377207248158,
+              "bias_mps2": 0.031078523792879585,
+              "voltage_range_v": [
+                3.44477751791016,
+                3.612445700162299
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B6_linear_ramp_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.2825248668046156,
+              "bias_mps2": -0.2767574363746932,
+              "voltage_range_v": [
+                3.262170076,
+                3.382028732035081
+              ],
+              "low_voltage_windows": 38,
+              "low_voltage_rmse_mps2": 0.2825248668046156
+            },
+            "B7_oval_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.11991682010064696,
+              "bias_mps2": 0.0268569329084811,
+              "voltage_range_v": [
+                3.2954168669594206,
+                3.5954106596986715
+              ],
+              "low_voltage_windows": 60,
+              "low_voltage_rmse_mps2": 0.12024806800708594
+            },
+            "B8_star_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.11112942841005417,
+              "bias_mps2": 0.04595356997472648,
+              "voltage_range_v": [
+                3.5238506680315833,
+                3.687733742054241
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep10": {
+              "windows": 32,
+              "rmse_mps2": 0.20658082757146282,
+              "bias_mps2": -0.09565324148259571,
+              "voltage_range_v": [
+                3.5719635843784996,
+                3.8103541663384486
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep15": {
+              "windows": 31,
+              "rmse_mps2": 0.6697028059001562,
+              "bias_mps2": -0.6366944396782089,
+              "voltage_range_v": [
+                3.1744077946029297,
+                3.451993893518658
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.7079392535606626
+            }
+          }
+        },
+        "cross_validation": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.20947950055147788,
+          "flight_balanced_rmse_mps2": 0.20394371142826376,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.22107510430189303,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.2545247584778673,
+              "bias_mps2": -0.09781113036682537,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17785130493123535
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.17624367224554097,
+              "bias_mps2": 0.03335260129629078,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.1881350761220811
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.15565797528680705,
+              "bias_mps2": 0.07830889344863083,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.09532911326863193,
+              "bias_mps2": 0.02629543783174814,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.07251608771011436
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.14083465051159585,
+              "bias_mps2": 0.09318054272973665,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.18047106582206748
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.14941688688294438,
+              "bias_mps2": -0.0007554514273233252,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.144611086229731
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.18369900831726177,
+              "bias_mps2": 0.13905546861343399,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.1998142178951365
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.35731979952143395,
+              "bias_mps2": -0.35124950968530066,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.35878276462406133
+            }
+          }
+        }
+      }
+    },
+    "voltage_only": {
+      "gain_at_pivot": 0.9972108416214397,
+      "duty_exponent": 0.85,
+      "voltage_exponent": 0.7732861089937031,
+      "rated_thrust_gain": 0.9697022169995607,
+      "fold_parameters": {
+        "A1b": [
+          0.9931961394409089,
+          0.85,
+          0.7276266692223504
+        ],
+        "B10": [
+          0.996867830205823,
+          0.85,
+          0.7662448080191913
+        ],
+        "B11": [
+          0.9973217573567924,
+          0.85,
+          0.7608863195697237
+        ],
+        "B2": [
+          0.9986198875850718,
+          0.85,
+          0.778319882242502
+        ],
+        "B5": [
+          0.9969908022892863,
+          0.85,
+          0.7563030901251041
+        ],
+        "B7": [
+          0.9993300947731885,
+          0.85,
+          0.7784779260425408
+        ],
+        "C4": [
+          0.9980717365143644,
+          0.85,
+          0.8545938958454647
+        ]
+      },
+      "cohorts": {
+        "training": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.18699098815864001,
+          "flight_balanced_rmse_mps2": 0.1796036847426597,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.18261527131484526,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.25299108315218005,
+              "bias_mps2": -0.10755026209567341,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.14225335141428766
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.17750320656420815,
+              "bias_mps2": 0.029591958441912206,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.19069986394334826
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.2522321939230005,
+              "bias_mps2": -0.23784301751637313,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.25158778976119384
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.1244731625827279,
+              "bias_mps2": 0.06804630423406534,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17328013694197864
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.1565233323300308,
+              "bias_mps2": 0.028716266003457717,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.15157559087962003
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.16238011656305454,
+              "bias_mps2": 0.1004784258951709,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.18087658939696133
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.14542455489736839,
+              "bias_mps2": 0.007102256169964397,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.10685591817795485,
+              "bias_mps2": 0.03794797829837357,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.08983895031068806
+            }
+          }
+        },
+        "test": {
+          "flights": 21,
+          "windows": 1113,
+          "window_rmse_mps2": 0.30856755771681216,
+          "flight_balanced_rmse_mps2": 0.3220609732594859,
+          "low_voltage_windows": 427,
+          "low_voltage_rmse_mps2": 0.34602084707357694,
+          "per_flight": {
+            "C4_battery_drain_rep2": {
+              "windows": 6,
+              "rmse_mps2": 0.15410424247774435,
+              "bias_mps2": 0.05267843845076014,
+              "voltage_range_v": [
+                3.345464902620354,
+                3.589276372376002
+              ],
+              "low_voltage_windows": 2,
+              "low_voltage_rmse_mps2": 0.19592814297772676
+            },
+            "B2_circle_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.20473422101572383,
+              "bias_mps2": -0.18862452901757912,
+              "voltage_range_v": [
+                3.3615940536754105,
+                3.5170476144738245
+              ],
+              "low_voltage_windows": 22,
+              "low_voltage_rmse_mps2": 0.1651815234393861
+            },
+            "B2_circle_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.19048807484417274,
+              "bias_mps2": 0.15462887639678802,
+              "voltage_range_v": [
+                3.3173460700824844,
+                3.5795064327858883
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.20254490680141962
+            },
+            "B3_figure8_fast_rep2": {
+              "windows": 66,
+              "rmse_mps2": 0.22904029203244422,
+              "bias_mps2": -0.20587144530618923,
+              "voltage_range_v": [
+                3.228599539304754,
+                3.3981858382917163
+              ],
+              "low_voltage_windows": 66,
+              "low_voltage_rmse_mps2": 0.22904029203244422
+            },
+            "B3_figure8_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.2750051850999447,
+              "bias_mps2": 0.2248354439533797,
+              "voltage_range_v": [
+                3.4419395635376473,
+                3.6066344182996932
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B5_helix_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.20078191067023027,
+              "bias_mps2": -0.18157267286029458,
+              "voltage_range_v": [
+                3.2076556085676167,
+                3.454439685157918
+              ],
+              "low_voltage_windows": 50,
+              "low_voltage_rmse_mps2": 0.17502906995849044
+            },
+            "B6_linear_ramp_rep3": {
+              "windows": 48,
+              "rmse_mps2": 0.29919091216850735,
+              "bias_mps2": -0.28780221313872334,
+              "voltage_range_v": [
+                3.265227643362248,
+                3.4885640796654593
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.3011886232522612
+            },
+            "B7_oval_fast_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.11169149613284178,
+              "bias_mps2": 0.015540567843681005,
+              "voltage_range_v": [
+                3.3646757021335065,
+                3.592129621793987
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.1499830988782334
+            },
+            "B8_star_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.37211977246456157,
+              "bias_mps2": -0.22644915709626723,
+              "voltage_range_v": [
+                3.247515528056035,
+                3.5492493986453963
+              ],
+              "low_voltage_windows": 58,
+              "low_voltage_rmse_mps2": 0.23017859167086582
+            },
+            "B9_trefoil_fast_rep2": {
+              "windows": 31,
+              "rmse_mps2": 0.6257858447028375,
+              "bias_mps2": -0.593433782685748,
+              "voltage_range_v": [
+                3.17440779684753,
+                3.451992297035072
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.6611472791582876
+            },
+            "B9_trefoil_medium_rep4": {
+              "windows": 61,
+              "rmse_mps2": 0.3758112852864711,
+              "bias_mps2": -0.36630299779105,
+              "voltage_range_v": [
+                3.591228600107499,
+                3.7815805095509085
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep3": {
+              "windows": 38,
+              "rmse_mps2": 0.478892267602516,
+              "bias_mps2": -0.4727952709868684,
+              "voltage_range_v": [
+                3.6504267243245168,
+                3.7778899075570713
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.30532898641726824,
+              "bias_mps2": -0.23706794025419947,
+              "voltage_range_v": [
+                3.4685690719189375,
+                3.7639851624888636
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.5086053287176509,
+              "bias_mps2": -0.5013021518687699,
+              "voltage_range_v": [
+                3.073029330609352,
+                3.347907521047789
+              ],
+              "low_voltage_windows": 67,
+              "low_voltage_rmse_mps2": 0.5086053287176509
+            },
+            "B9_trefoil_medium_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.13307727065957053,
+              "bias_mps2": -0.07187593902541076,
+              "voltage_range_v": [
+                3.5439104427729458,
+                3.736782256319563
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.452816574148751,
+              "bias_mps2": -0.4412830139629647,
+              "voltage_range_v": [
+                3.484009565208373,
+                3.7107857227694576
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep6": {
+              "windows": 38,
+              "rmse_mps2": 0.443724462197647,
+              "bias_mps2": -0.4352566929594634,
+              "voltage_range_v": [
+                3.298961356256986,
+                3.4530839085928107
+              ],
+              "low_voltage_windows": 36,
+              "low_voltage_rmse_mps2": 0.4520805997428171
+            },
+            "B9_trefoil_medium_rep1": {
+              "windows": 67,
+              "rmse_mps2": 0.10020444811820772,
+              "bias_mps2": -0.03963820951637752,
+              "voltage_range_v": [
+                3.560339057604982,
+                3.756161033832039
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep1": {
+              "windows": 38,
+              "rmse_mps2": 0.13838535766909468,
+              "bias_mps2": -0.09215404632989406,
+              "voltage_range_v": [
+                3.5021087154990687,
+                3.7178338940610565
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep2": {
+              "windows": 38,
+              "rmse_mps2": 0.11307943134708112,
+              "bias_mps2": -0.05268894304133586,
+              "voltage_range_v": [
+                3.517798139105112,
+                3.653802801738296
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep5": {
+              "windows": 38,
+              "rmse_mps2": 0.30276646173200383,
+              "bias_mps2": -0.28742844919092575,
+              "voltage_range_v": [
+                3.5302615589173616,
+                3.707531526076648
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            }
+          }
+        },
+        "confirmation": {
+          "flights": 8,
+          "windows": 437,
+          "window_rmse_mps2": 0.351477452975091,
+          "flight_balanced_rmse_mps2": 0.36542963938586887,
+          "low_voltage_windows": 253,
+          "low_voltage_rmse_mps2": 0.4407859628771778,
+          "per_flight": {
+            "B2_circle_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.20573849088082244,
+              "bias_mps2": 0.09594968081880405,
+              "voltage_range_v": [
+                3.180500365038348,
+                3.513491724328801
+              ],
+              "low_voltage_windows": 61,
+              "low_voltage_rmse_mps2": 0.20085047563225217
+            },
+            "B3_figure8_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.6863909902454075,
+              "bias_mps2": -0.6781750987328155,
+              "voltage_range_v": [
+                2.9744793118012116,
+                3.302800428354867
+              ],
+              "low_voltage_windows": 68,
+              "low_voltage_rmse_mps2": 0.6863909902454075
+            },
+            "B5_helix_medium_rep3": {
+              "windows": 65,
+              "rmse_mps2": 0.10556911854105783,
+              "bias_mps2": -0.0024166173841390494,
+              "voltage_range_v": [
+                3.44477751791016,
+                3.612445700162299
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B6_linear_ramp_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.24560729138800172,
+              "bias_mps2": -0.2384658871947425,
+              "voltage_range_v": [
+                3.262170076,
+                3.382028732035081
+              ],
+              "low_voltage_windows": 38,
+              "low_voltage_rmse_mps2": 0.24560729138800172
+            },
+            "B7_oval_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.1288746050529172,
+              "bias_mps2": 0.03795286543231577,
+              "voltage_range_v": [
+                3.2954168669594206,
+                3.5954106596986715
+              ],
+              "low_voltage_windows": 60,
+              "low_voltage_rmse_mps2": 0.12915125072372766
+            },
+            "B8_star_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.10404048765131418,
+              "bias_mps2": -0.009282664307701026,
+              "voltage_range_v": [
+                3.5238506680315833,
+                3.687733742054241
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep10": {
+              "windows": 32,
+              "rmse_mps2": 0.25365372620912163,
+              "bias_mps2": -0.17375401432124887,
+              "voltage_range_v": [
+                3.5719635843784996,
+                3.8103541663384486
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep15": {
+              "windows": 31,
+              "rmse_mps2": 0.6257863633245554,
+              "bias_mps2": -0.5934326852820162,
+              "voltage_range_v": [
+                3.1744077946029297,
+                3.451993893518658
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.661148668258739
+            }
+          }
+        },
+        "cross_validation": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.21748202231632846,
+          "flight_balanced_rmse_mps2": 0.2089913225967646,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.22624633004484615,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.2819313795504997,
+              "bias_mps2": -0.14837200805094602,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.13150482520443482
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.18087741868669618,
+              "bias_mps2": 0.0296216613353829,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.19325285490348643
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.14662803017717918,
+              "bias_mps2": 0.000989791945013709,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.11379018779833291,
+              "bias_mps2": 0.049641045503509465,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.10165805060048522
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.13152202394952808,
+              "bias_mps2": 0.08007221844046539,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17869399121150067
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.16344989485973718,
+              "bias_mps2": 0.04670295034883315,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.15896869671603034
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.17459185183363554,
+              "bias_mps2": 0.12008395608874904,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.19766221138120652
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.3581519625619716,
+              "bias_mps2": -0.3520206535881868,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.35947617306762564
+            }
+          }
+        }
+      }
+    },
+    "independent": {
+      "gain_at_pivot": 1.0077657714494446,
+      "duty_exponent": 0.6760698094605466,
+      "voltage_exponent": 0.5979382759297464,
+      "rated_thrust_gain": 0.8579495180489766,
+      "fold_parameters": {
+        "A1b": [
+          1.0118463695166573,
+          0.5386961497040319,
+          0.44537267763096394
+        ],
+        "B10": [
+          1.0074764615153846,
+          0.681897724416317,
+          0.6015055674368897
+        ],
+        "B11": [
+          1.0100101023491097,
+          0.6455548421249071,
+          0.5584775920163362
+        ],
+        "B2": [
+          1.0091645938794378,
+          0.6736488148964732,
+          0.6008785179249244
+        ],
+        "B5": [
+          1.007698095301977,
+          0.6768208424588408,
+          0.582722355511544
+        ],
+        "B7": [
+          1.009059620451724,
+          0.687694307384983,
+          0.6154382012221091
+        ],
+        "C4": [
+          0.9994332436345905,
+          0.8269188212292915,
+          0.8283138851244461
+        ]
+      },
+      "cohorts": {
+        "training": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.18221268938795102,
+          "flight_balanced_rmse_mps2": 0.17213813504955602,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.1672874824572723,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.2591677846906428,
+              "bias_mps2": -0.13074006320836373,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.0848512263717991
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.19650742367137966,
+              "bias_mps2": -0.007640119687611686,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.21162800663224607
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.1783112098790863,
+              "bias_mps2": -0.1585403880362267,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.17950654064686827
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.12806543492306965,
+              "bias_mps2": 0.06007081835733861,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17217813022603579
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.15661682044645847,
+              "bias_mps2": 0.05099261720793911,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.1429352942303069
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.15051907023516886,
+              "bias_mps2": 0.09072959645250492,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.14910958610393124
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.1366270753987597,
+              "bias_mps2": 0.012360344162794476,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.13123175017304375,
+              "bias_mps2": 0.052378756954003056,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.11790215788059821
+            }
+          }
+        },
+        "test": {
+          "flights": 21,
+          "windows": 1113,
+          "window_rmse_mps2": 0.26306833458860596,
+          "flight_balanced_rmse_mps2": 0.27397186341545576,
+          "low_voltage_windows": 427,
+          "low_voltage_rmse_mps2": 0.28272387180712183,
+          "per_flight": {
+            "C4_battery_drain_rep2": {
+              "windows": 6,
+              "rmse_mps2": 0.13995662906242248,
+              "bias_mps2": 0.04749670824722247,
+              "voltage_range_v": [
+                3.345464902620354,
+                3.589276372376002
+              ],
+              "low_voltage_windows": 2,
+              "low_voltage_rmse_mps2": 0.15609410597366524
+            },
+            "B2_circle_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.17307302206015557,
+              "bias_mps2": -0.15039066130868584,
+              "voltage_range_v": [
+                3.3615940536754105,
+                3.5170476144738245
+              ],
+              "low_voltage_windows": 22,
+              "low_voltage_rmse_mps2": 0.1390791006060089
+            },
+            "B2_circle_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.18404181117890822,
+              "bias_mps2": 0.1486258370775129,
+              "voltage_range_v": [
+                3.3173460700824844,
+                3.5795064327858883
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.19022131837150677
+            },
+            "B3_figure8_fast_rep2": {
+              "windows": 66,
+              "rmse_mps2": 0.19288906877471254,
+              "bias_mps2": -0.1619083075724722,
+              "voltage_range_v": [
+                3.228599539304754,
+                3.3981858382917163
+              ],
+              "low_voltage_windows": 66,
+              "low_voltage_rmse_mps2": 0.19288906877471254
+            },
+            "B3_figure8_slow_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.23521344860746032,
+              "bias_mps2": 0.1905390053884082,
+              "voltage_range_v": [
+                3.4419395635376473,
+                3.6066344182996932
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B5_helix_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.16864659151639327,
+              "bias_mps2": -0.14874923167610868,
+              "voltage_range_v": [
+                3.2076556085676167,
+                3.454439685157918
+              ],
+              "low_voltage_windows": 50,
+              "low_voltage_rmse_mps2": 0.143396427680936
+            },
+            "B6_linear_ramp_rep3": {
+              "windows": 48,
+              "rmse_mps2": 0.2233598088135129,
+              "bias_mps2": -0.2035039890792352,
+              "voltage_range_v": [
+                3.265227643362248,
+                3.4885640796654593
+              ],
+              "low_voltage_windows": 47,
+              "low_voltage_rmse_mps2": 0.22554669618792247
+            },
+            "B7_oval_fast_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.1168347938730173,
+              "bias_mps2": 0.019967069937333954,
+              "voltage_range_v": [
+                3.3646757021335065,
+                3.592129621793987
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.10322957113416725
+            },
+            "B8_star_fast_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.34050599316145563,
+              "bias_mps2": -0.19354068547390582,
+              "voltage_range_v": [
+                3.247515528056035,
+                3.5492493986453963
+              ],
+              "low_voltage_windows": 58,
+              "low_voltage_rmse_mps2": 0.2138433136565745
+            },
+            "B9_trefoil_fast_rep2": {
+              "windows": 31,
+              "rmse_mps2": 0.5606292085869938,
+              "bias_mps2": -0.4863801019979947,
+              "voltage_range_v": [
+                3.17440779684753,
+                3.451992297035072
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.6072062098815115
+            },
+            "B9_trefoil_medium_rep4": {
+              "windows": 61,
+              "rmse_mps2": 0.30816099372464933,
+              "bias_mps2": -0.29527930208104025,
+              "voltage_range_v": [
+                3.591228600107499,
+                3.7815805095509085
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep3": {
+              "windows": 38,
+              "rmse_mps2": 0.3883665308146812,
+              "bias_mps2": -0.3738848083414616,
+              "voltage_range_v": [
+                3.6504267243245168,
+                3.7778899075570713
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.3401326350706951,
+              "bias_mps2": -0.21933270630260218,
+              "voltage_range_v": [
+                3.4685690719189375,
+                3.7639851624888636
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.3749367368787259,
+              "bias_mps2": -0.3613935508353493,
+              "voltage_range_v": [
+                3.073029330609352,
+                3.347907521047789
+              ],
+              "low_voltage_windows": 67,
+              "low_voltage_rmse_mps2": 0.3749367368787259
+            },
+            "B9_trefoil_medium_rep3": {
+              "windows": 67,
+              "rmse_mps2": 0.12257244431889924,
+              "bias_mps2": -0.05493817485606935,
+              "voltage_range_v": [
+                3.5439104427729458,
+                3.736782256319563
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.3745895464530653,
+              "bias_mps2": -0.3444989628627219,
+              "voltage_range_v": [
+                3.484009565208373,
+                3.7107857227694576
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep6": {
+              "windows": 38,
+              "rmse_mps2": 0.3389275404367229,
+              "bias_mps2": -0.3192589183207009,
+              "voltage_range_v": [
+                3.298961356256986,
+                3.4530839085928107
+              ],
+              "low_voltage_windows": 36,
+              "low_voltage_rmse_mps2": 0.3480334971938287
+            },
+            "B9_trefoil_medium_rep1": {
+              "windows": 67,
+              "rmse_mps2": 0.10270154418734037,
+              "bias_mps2": -0.030297030345148388,
+              "voltage_range_v": [
+                3.560339057604982,
+                3.756161033832039
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep1": {
+              "windows": 38,
+              "rmse_mps2": 0.14988464372478438,
+              "bias_mps2": -0.06822605301845754,
+              "voltage_range_v": [
+                3.5021087154990687,
+                3.7178338940610565
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep2": {
+              "windows": 38,
+              "rmse_mps2": 0.11397504577242219,
+              "bias_mps2": -0.025996369672965643,
+              "voltage_range_v": [
+                3.517798139105112,
+                3.653802801738296
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_slow_rep5": {
+              "windows": 38,
+              "rmse_mps2": 0.24458126699569652,
+              "bias_mps2": -0.21492338195127378,
+              "voltage_range_v": [
+                3.5302615589173616,
+                3.707531526076648
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            }
+          }
+        },
+        "confirmation": {
+          "flights": 8,
+          "windows": 437,
+          "window_rmse_mps2": 0.2890862876467791,
+          "flight_balanced_rmse_mps2": 0.30858103449195357,
+          "low_voltage_windows": 253,
+          "low_voltage_rmse_mps2": 0.3583708406146758,
+          "per_flight": {
+            "B2_circle_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.197085601755237,
+              "bias_mps2": 0.10626246771586798,
+              "voltage_range_v": [
+                3.180500365038348,
+                3.513491724328801
+              ],
+              "low_voltage_windows": 61,
+              "low_voltage_rmse_mps2": 0.20003711911510302
+            },
+            "B3_figure8_medium_rep2": {
+              "windows": 68,
+              "rmse_mps2": 0.5149552502956826,
+              "bias_mps2": -0.502402591863209,
+              "voltage_range_v": [
+                2.9744793118012116,
+                3.302800428354867
+              ],
+              "low_voltage_windows": 68,
+              "low_voltage_rmse_mps2": 0.5149552502956826
+            },
+            "B5_helix_medium_rep3": {
+              "windows": 65,
+              "rmse_mps2": 0.10643792426999009,
+              "bias_mps2": 0.009243104111785675,
+              "voltage_range_v": [
+                3.44477751791016,
+                3.612445700162299
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B6_linear_ramp_rep4": {
+              "windows": 38,
+              "rmse_mps2": 0.18970629911752204,
+              "bias_mps2": -0.1771488638960321,
+              "voltage_range_v": [
+                3.262170076,
+                3.382028732035081
+              ],
+              "low_voltage_windows": 38,
+              "low_voltage_rmse_mps2": 0.18970629911752204
+            },
+            "B7_oval_fast_rep3": {
+              "windows": 68,
+              "rmse_mps2": 0.13371551941019194,
+              "bias_mps2": 0.046561750257120504,
+              "voltage_range_v": [
+                3.2954168669594206,
+                3.5954106596986715
+              ],
+              "low_voltage_windows": 60,
+              "low_voltage_rmse_mps2": 0.13328316446146188
+            },
+            "B8_star_medium_rep2": {
+              "windows": 67,
+              "rmse_mps2": 0.08938537293343085,
+              "bias_mps2": -0.01762079808200619,
+              "voltage_range_v": [
+                3.5238506680315833,
+                3.687733742054241
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep10": {
+              "windows": 32,
+              "rmse_mps2": 0.2650734378332835,
+              "bias_mps2": -0.16546062462134406,
+              "voltage_range_v": [
+                3.5719635843784996,
+                3.8103541663384486
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B9_trefoil_fast_rep15": {
+              "windows": 31,
+              "rmse_mps2": 0.5606294412894925,
+              "bias_mps2": -0.48637911193694816,
+              "voltage_range_v": [
+                3.1744077946029297,
+                3.451993893518658
+              ],
+              "low_voltage_windows": 26,
+              "low_voltage_rmse_mps2": 0.607206903614069
+            }
+          }
+        },
+        "cross_validation": {
+          "flights": 8,
+          "windows": 713,
+          "window_rmse_mps2": 0.23134906838895167,
+          "flight_balanced_rmse_mps2": 0.21757574664114487,
+          "low_voltage_windows": 363,
+          "low_voltage_rmse_mps2": 0.23860515093616813,
+          "per_flight": {
+            "A1b_multisine_sysid_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.3064307182361465,
+              "bias_mps2": -0.18804847955415044,
+              "voltage_range_v": [
+                3.392699309286714,
+                3.758679233851998
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.17401593941758792
+            },
+            "A1b_multisine_sysid_rep2": {
+              "windows": 128,
+              "rmse_mps2": 0.23626287194686646,
+              "bias_mps2": -0.06322043282693315,
+              "voltage_range_v": [
+                3.236770938989725,
+                3.518183492283985
+              ],
+              "low_voltage_windows": 92,
+              "low_voltage_rmse_mps2": 0.2561423857805411
+            },
+            "B10_lissajous_slow_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.13711521447706435,
+              "bias_mps2": 0.011905859821864468,
+              "voltage_range_v": [
+                3.4985417176917064,
+                3.7145872825755397
+              ],
+              "low_voltage_windows": 0,
+              "low_voltage_rmse_mps2": null
+            },
+            "B11_random_waypoints_rep1": {
+              "windows": 128,
+              "rmse_mps2": 0.14301042100790576,
+              "bias_mps2": 0.06623455717244332,
+              "voltage_range_v": [
+                3.2074847672876508,
+                3.584950782413672
+              ],
+              "low_voltage_windows": 87,
+              "low_voltage_rmse_mps2": 0.13267375716700908
+            },
+            "B2_circle_fast_rep1": {
+              "windows": 35,
+              "rmse_mps2": 0.13362914244783858,
+              "bias_mps2": 0.07020011837761501,
+              "voltage_range_v": [
+                3.384668530685399,
+                3.543977314834554
+              ],
+              "low_voltage_windows": 6,
+              "low_voltage_rmse_mps2": 0.1737230525761692
+            },
+            "B5_helix_medium_rep1": {
+              "windows": 66,
+              "rmse_mps2": 0.1651452467117752,
+              "bias_mps2": 0.06965557723535665,
+              "voltage_range_v": [
+                3.186756284425126,
+                3.4230792575859694
+              ],
+              "low_voltage_windows": 64,
+              "low_voltage_rmse_mps2": 0.15233862795390027
+            },
+            "B7_oval_medium_rep1": {
+              "windows": 68,
+              "rmse_mps2": 0.16179122130282006,
+              "bias_mps2": 0.10940402262127906,
+              "voltage_range_v": [
+                3.339055041484346,
+                3.606758612788777
+              ],
+              "low_voltage_windows": 18,
+              "low_voltage_rmse_mps2": 0.1662637246641447
+            },
+            "C4_battery_drain_rep1": {
+              "windows": 92,
+              "rmse_mps2": 0.34414394139787724,
+              "bias_mps2": -0.3377204332265656,
+              "voltage_range_v": [
+                3.1249866573918053,
+                3.456946492475199
+              ],
+              "low_voltage_windows": 90,
+              "low_voltage_rmse_mps2": 0.3456626513493381
+            }
+          }
+        }
+      }
+    }
+  }
+}

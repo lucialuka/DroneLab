@@ -1,0 +1,45 @@
+diff --git a/bindings/cffirmware.i b/bindings/cffirmware.i
+index c952864..86a7428 100755
+--- a/bindings/cffirmware.i
++++ b/bindings/cffirmware.i
+@@ -34,6 +34,7 @@
+ %include "stabilizer_types.h"
+ %include "collision_avoidance.h"
+ %include "controller_pid.h"
++void positionControllerRestoreAltitudeIntegrals(float positionIntegral, float velocityIntegral);
+ %include "imu_types.h"
+ %include "controller_mellinger.h"
+ %include "controller_brescianini.h"
+diff --git a/src/modules/interface/controller/position_controller.h b/src/modules/interface/controller/position_controller.h
+index 87a1545..5eb040e 100644
+--- a/src/modules/interface/controller/position_controller.h
++++ b/src/modules/interface/controller/position_controller.h
+@@ -33,6 +33,9 @@
+ void positionControllerInit();
+ void positionControllerResetAllPID(float xActual, float yActual, float zActual);
+ void positionControllerResetAllfilters();
++#ifdef UNIT_TEST_MODE
++void positionControllerRestoreAltitudeIntegrals(float positionIntegral, float velocityIntegral);
++#endif
+ void positionController(float* thrust, attitude_t *attitude, const setpoint_t *setpoint,
+                                                              const state_t *state);
+ void velocityController(float* thrust, attitude_t *attitude, const Axis3f *setpoint_velocity,
+diff --git a/src/modules/src/controller/position_controller_pid.c b/src/modules/src/controller/position_controller_pid.c
+index ab87fdf..3b634ac 100644
+--- a/src/modules/src/controller/position_controller_pid.c
++++ b/src/modules/src/controller/position_controller_pid.c
+@@ -266,6 +266,14 @@ void velocityController(float* thrust, attitude_t *attitude, const Axis3f* setpo
+   *thrust = constrain(*thrust, 0, UINT16_MAX);
+ }
+ 
++#ifdef UNIT_TEST_MODE
++void positionControllerRestoreAltitudeIntegrals(float positionIntegral, float velocityIntegral)
++{
++  this.pidZ.pid.integ = positionIntegral;
++  this.pidVZ.pid.integ = velocityIntegral;
++}
++#endif
++
+ void positionControllerResetAllPID(float xActual, float yActual, float zActual)
+ {
+   pidReset(&this.pidX.pid, xActual);

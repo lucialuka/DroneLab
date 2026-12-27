@@ -82,6 +82,47 @@ def test_default_live_models_configured() -> None:
     assert config.OPENROUTER_MUSE_MODEL == "nvidia/nemotron-3.5-lightning:free"
 
 
+def test_switching_to_lucagate_uses_its_alias_and_gateway_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    gateway_key = "test-lucagate-key-is-private"
+    gateway_url = "http://127.0.0.1:18787/v1"
+    resolved_model = "kilo/kilo-auto/free"
+
+    def complete(request: httpx.Request) -> httpx.Response:
+        assert request.url == f"{gateway_url}/chat/completions"
+        assert request.headers["Authorization"] == f"Bearer {gateway_key}"
+        body = json.loads(request.content)
+        assert body["model"] == "lucia"
+        reply = {"actions": [], "final": "Gateway replied."}
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps(reply)}}]},
+            headers={"X-LucaGate-Model": resolved_model},
+        )
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        providers.httpx, "AsyncClient",
+        lambda **kwargs: async_client(transport=httpx.MockTransport(complete), **kwargs),
+    )
+
+    with TestClient(app) as client:
+        client.put("/api/ai/config", json={"mode": "byok", "provider": "openai", "model": "gpt-4.1"})
+        response = client.put("/api/ai/config", json={
+            "mode": "byok", "provider": "lucagate", "api_key": gateway_key, "base_url": gateway_url,
+        })
+        assert response.json()["active_model"] == "lucia"
+        assert gateway_key not in response.text
+        assert client.get("/api/lucia/status").json()["provider"] == "lucagate"
+
+        test = client.post("/api/ai/test", json={"provider": "lucagate"}).json()
+        assert test["ok"] is True
+        assert test["model"] == resolved_model
+        response = client.post("/api/lucia/chat", json={
+            "session_id": "gateway-test", "message": "Say hello.", "effort": "medium",
+        })
+        assert any(event.get("text") == "Gateway replied." for event in _sse_events(response.text))
+
+
 def test_role_routes_order_and_paid_filtering(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NVIDIA_API_KEY", "test-nvidia-key-123")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key-123")

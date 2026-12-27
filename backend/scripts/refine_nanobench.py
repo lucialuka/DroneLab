@@ -206,6 +206,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path, help="Path to NanoBench's datasets/dataset directory")
     parser.add_argument("reference", type=Path, help="Initial calibrated NanoBench RobotSpec JSON")
+    parser.add_argument("--preserve-angular-damping", action="store_true",
+                        help="Export the fitted trim and inertia with the reference angular damping")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     reference = RobotSpec.model_validate_json(args.reference.read_text())
@@ -223,10 +225,22 @@ def main() -> None:
     if scores[chosen] >= 1:
         raise ValueError("No candidate improved on the development flights")
     print("Development selection", chosen, scores, flush=True)
-    robot = apply_parameters(reference, params_by_fit[chosen]).model_copy(update={
-        "id": "crazyflie_21_nanobench_refined",
-        "name": "Crazyflie 2.1 (NanoBench Rollout Calibrated)",
-        "description": "40.85 g NanoBench lab airframe with trim and angular response fitted to flight rollouts.",
+    parameters = params_by_fit[chosen].copy()
+    profile_id = "refined"
+    profile_name = "Rollout Calibrated"
+    description = "40.85 g NanoBench lab airframe with trim and angular response fitted to flight rollouts."
+    if args.preserve_angular_damping:
+        parameters[4:7] = 0.0
+        profile_id = "trim_inertia"
+        profile_name = "Trim and Inertia"
+        description = "40.85 g NanoBench lab airframe with fitted trim and inertia and reference angular damping."
+    development_score = float(np.mean(_rms(development(parameters)) / base))
+    if development_score >= 1:
+        raise ValueError("The export configuration did not improve on the development flights")
+    robot = apply_parameters(reference, parameters).model_copy(update={
+        "id": f"crazyflie_21_nanobench_{profile_id}",
+        "name": f"Crazyflie 2.1 (NanoBench {profile_name})",
+        "description": description,
         "derived_metrics": None,
     })
     tests = [segment for name in EVALUATION for segment in read_segments(args.dataset / f"{name}.csv")]
@@ -244,6 +258,8 @@ def main() -> None:
         "evaluation_flights": EVALUATION,
         "selected_fit": chosen,
         "development_normalized_rms": scores,
+        "applied_parameters": parameters.tolist(),
+        "applied_development_normalized_rms": development_score,
         "fit_parameters": {name: params.tolist() for name, params in params_by_fit.items()},
         "results": results,
     }

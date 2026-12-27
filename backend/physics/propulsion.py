@@ -19,13 +19,13 @@ def motor_target_speed(
 ) -> float:
     """Return the signed angular speed target in rad/s."""
     fraction = abs(command)
-    exponent = motor.pwm_speed_exponent
-    if exponent is None:
+    duty_exponent = motor.pwm_speed_exponent
+    voltage_exponent = motor.voltage_speed_exponent or duty_exponent
+    if voltage_exponent is None:
         voltage_limit = min(1.0, max(0.65, voltage_v / max(1.0, nominal_voltage_v)))
     else:
-        voltage_limit = min(1.0, max(0.0, voltage_v / max(1.0, full_voltage_v))) ** exponent
+        voltage_limit = min(1.0, max(0.0, voltage_v / max(1.0, full_voltage_v))) ** voltage_exponent
         if raw_pwm:
-            # The applied duty cycle times terminal voltage drives a brushed motor.
-            fraction = fraction ** exponent * voltage_limit
+            fraction = fraction ** (duty_exponent or 1.0) * voltage_limit
     speed = motor.max_rpm * (2.0 * math.pi / 60.0) * min(fraction, voltage_limit * thermal_speed_limit)
     return math.copysign(speed, command)

@@ -91,6 +91,12 @@ BYOK_DEFAULTS: Dict[str, Dict[str, str]] = {
         "model": "qwen-plus",
         "protocol": "openai",
     },
+    "lucagate": {
+        "label": "LucaGate",
+        "base_url": "https://lucialuka-lucagate.hf.space/v1",
+        "model": "lucia",
+        "protocol": "openai",
+    },
     "ollama": {
         "label": "Ollama / Custom OpenAI",
         "base_url": "http://127.0.0.1:11434/v1",
@@ -222,6 +228,7 @@ class AIProviderStore:
         base_url: Optional[str] = None,
         active_provider: Optional[str] = None,
     ) -> None:
+        previous_provider = self.get_active_provider()
         if mode and mode in ("triad", "byok", "oauth"):
             self._state["mode"] = mode
         if provider:
@@ -248,6 +255,8 @@ class AIProviderStore:
             self._state["active_provider"] = active_provider.lower()
         if model and not provider:
             self._state["active_model"] = model.strip()
+        elif self.get_mode() == "byok" and self.get_active_provider() != previous_provider:
+            self._state["active_model"] = self.get_provider_entry(self.get_active_provider())["model"]
         self._save()
 
     def build_triad_routes(self) -> Dict[str, Dict[str, Any]]:
@@ -793,7 +802,9 @@ async def chat_completion(
                 choices = data.get("choices", [])
                 msg = choices[0].get("message", {}) if choices else {}
                 text = str(msg.get("content") or "").strip()
-                if not text:
+                if p == "lucagate":
+                    eff_model = resp.headers.get("X-LucaGate-Model") or eff_model
+                elif not text:
                     # Handle reasoning models (DeepSeek-V4.1-Flash uses `reasoning`, NVIDIA uses `reasoning_content`)
                     rc = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
                     if not rc and isinstance(msg.get("reasoning_details"), list):
