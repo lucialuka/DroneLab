@@ -159,8 +159,6 @@ function copyBackend(appDir) {
     if (parts[0] === 'tests' || parts[0] === 'scripts') return true;
     return name.startsWith('.env');
   });
-  const relay = (process.env.DRONELAB_LUCIA_RELAY_URL || '').trim();
-  if (relay) fs.writeFileSync(path.join(appDir, 'backend', 'ai', 'lucia', 'relay_url.txt'), `${relay}\n`);
 }
 
 function buildUi(uiDir) {

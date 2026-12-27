@@ -13,6 +13,7 @@ import { ModelSelector } from './ModelSelector'
 import { InlineNotice, SegmentedBar } from './PanelPrimitives'
 import { RewardBuilder } from './RewardBuilder'
 import { RunsAndHubTab } from './RunsAndHubTab'
+import { deduceTrainingDefaults, resolveSelectedCases, VALID_POLICY_TYPES } from './trainingReadiness'
 import { api } from '@/lib/api'
 import { formatNum } from '@/lib/utils'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -23,93 +24,14 @@ import type {
   PolicyType,
   RewardConfig,
   RewardPreviewResponse,
-  RewardProfileSpec,
   RLConfig,
-  TrainingCaseId,
 } from '@/types/dronelab'
 
 type ModelPanelTab = 'setup' | 'hub'
 
-const VALID_POLICY_TYPES = new Set<PolicyType>([
-  'edge_mlp',
-  'edge_gru',
-  'lidar_cnn',
-  'hf_backbone_adapter',
-  'decision_transformer',
-  'tcn_decision',
-])
-
-function resolveSelectedCases(reward: RewardConfig, profiles: RewardProfileSpec[]): TrainingCaseId[] {
-  const deduped: TrainingCaseId[] = []
-  if (Array.isArray(reward.selected_cases)) {
-    for (const id of reward.selected_cases) {
-      if (id && !deduped.includes(id)) deduped.push(id)
-    }
-  }
-  if (deduped.length > 0) return deduped
-  const fallback =
-    reward.case_id ??
-    profiles.find((p) => p.id === reward.preset_name)?.id ??
-    profiles[0]?.id ??
-    'obstacle_avoidance'
-  return [fallback]
-}
-
-function deduceTrainingDefaults(params: {
-  rlConfig: RLConfig
-  selectedModelId: string
-  computeTarget: ComputeExecutionTarget
-  selectedCases: TrainingCaseId[]
-  rewardProfiles: RewardProfileSpec[]
-}): RLConfig {
-  const { rlConfig, selectedModelId, computeTarget, selectedCases, rewardProfiles } = params
-  const primaryId = selectedCases[0] ?? 'obstacle_avoidance'
-  const primaryProfile = rewardProfiles.find((p) => p.id === primaryId)
-  const caseWeights: Record<string, number> = { ...(rlConfig.reward.case_weights ?? {}) }
-  for (const cid of selectedCases) {
-    if (typeof caseWeights[cid] !== 'number' || !Number.isFinite(caseWeights[cid])) {
-      caseWeights[cid] = 1.0
-    }
-  }
-  const safePolicyType: PolicyType = VALID_POLICY_TYPES.has(rlConfig.policy_type)
-    ? rlConfig.policy_type
-    : VALID_POLICY_TYPES.has(selectedModelId as PolicyType)
-      ? (selectedModelId as PolicyType)
-      : 'edge_mlp'
-
-  const numEnvs =
-    typeof rlConfig.num_envs === 'number' && rlConfig.num_envs >= 1
-      ? Math.min(64, Math.round(rlConfig.num_envs))
-      : computeTarget === 'remote_ssh'
-        ? 8
-        : 4
-  const targetSimHz = Math.max(1, Math.min(240, Math.round(rlConfig.target_sim_hz || 30)))
-
-  return {
-    ...rlConfig,
-    algorithm: rlConfig.algorithm || 'ppo',
-    policy_type: safePolicyType,
-    selected_model_id: selectedModelId || safePolicyType,
-    task: primaryProfile?.recommended_task ?? rlConfig.task ?? 'obstacle_avoidance',
-    num_envs: numEnvs,
-    target_sim_hz: targetSimHz,
-    use_control_prior: rlConfig.use_control_prior ?? true,
-    execution_target: computeTarget,
-    enforce_onboard_budget: true,
-    reward: {
-      ...rlConfig.reward,
-      case_id: primaryId,
-      preset_name: primaryId,
-      selected_cases: selectedCases,
-      case_weights: caseWeights,
-    },
-  }
-}
-
 export function RLModelPanel() {
   const rlConfig = useDroneLabStore((s) => s.rlConfig)
   const setRLConfig = useDroneLabStore((s) => s.setRLConfig)
-  const saveRLConfig = useDroneLabStore((s) => s.saveRLConfig)
   const robot = useDroneLabStore((s) => s.robot)
   const simFrame = useDroneLabStore((s) => s.simFrame)
   const rankedModels = useDroneLabStore((s) => s.rankedModels)
@@ -379,8 +301,6 @@ export function RLModelPanel() {
         rewardProfiles,
       })
 
-      await saveRLConfig(cfgToStart).catch(() => {})
-
       if (useRemote) {
         const result = await api.sshSyncAndRun({ ssh: sshConfig, rl_config: cfgToStart })
         if (result.ok === false) {
@@ -398,14 +318,20 @@ export function RLModelPanel() {
           text: 'Remote SSH training started · streaming data back locally',
         })
       } else {
-        await api.startRL(cfgToStart)
+        const result = await api.startRL(cfgToStart)
+        const warnings = Array.isArray(result.advisory_warnings)
+          ? result.advisory_warnings.filter((warning): warning is string => typeof warning === 'string')
+          : []
+        setRLConfig(cfgToStart)
         setNotice(
           computeTarget === 'remote_ssh'
             ? {
                 kind: 'warning',
                 text: 'No SSH host configured — started locally instead.',
               }
-            : { kind: 'success', text: 'Online RL training started' },
+            : warnings.length > 0
+              ? { kind: 'warning', text: `Online RL started. ${warnings.join(' ')}` }
+              : { kind: 'success', text: 'Online RL training started' },
         )
       }
     } catch (err) {

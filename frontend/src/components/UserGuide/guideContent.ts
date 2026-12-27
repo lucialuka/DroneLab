@@ -168,7 +168,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
         title: 'Import Custom CAD & Robotics Models',
         tag: 'Universal Importer',
         tone: 'accent',
-        body: 'Click Import CAD / Model in the Device panel to load URDF, SDF, MJCF, STL, OBJ, GLB/GLTF, STEP, USD, or PX4 airframe specs. DroneLab automatically infers bounding geometry, mass properties, and actuator placement.',
+        body: 'Click Import CAD / Model in Device → Warehouse to load URDF, SDF, MJCF, STL, OBJ, GLB/GLTF, STEP, USD, or PX4 airframe specs. DroneLab automatically infers bounding geometry, mass properties, and actuator placement.',
       },
       {
         title: 'Flight Manual Parameter Extraction',
@@ -326,7 +326,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
         title: 'Real-World 3D Scenes & A* Routing',
         tag: 'OSM + Photorealistic 3D',
         tone: 'emerald',
-        body: 'Switch between Reconstructed 3D (OSM buildings + elevation DEM) and Google Photorealistic 3D Tiles. Open the HUD Navigation drawer to click-add waypoints on the 3D map and compute A* road-snapped flight corridors.',
+        body: 'Choose Draw Box on the satellite map and drag between its corners. After loading the scene, open Navigation to add waypoints or compute a road-snapped route.',
       },
     ],
     callout: {
@@ -361,7 +361,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
         title: 'Strict Hardware Realism Validation',
         tag: 'Zero Fake Sim2Real',
         tone: 'rose',
-        body: 'DroneLab blocks unrealistic combinations before training starts — for example, trying to run a 1.5B model on a low-TOPS MCU or insufficient VRAM, exceeding your control-loop period, or blowing the drone’s compute power budget. Each rejection explains the exact bottleneck and compatible models.',
+        body: 'Model fit warnings explain compute, memory and timing limits. You can start a simulator run and use those warnings to assess whether the trained policy fits your target hardware.',
       },
       {
         title: 'Per-Task Onboard NPU/GPU Compute Budget',

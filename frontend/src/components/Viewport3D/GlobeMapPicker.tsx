@@ -6,18 +6,11 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 if (typeof maplibregl.setWorkerUrl === 'function') {
   maplibregl.setWorkerUrl(`${import.meta.env.BASE_URL}maplibre-gl-worker.mjs`)
 }
-import {
-  TerraDraw,
-  TerraDrawRectangleMode,
-  TerraDrawSelectMode,
-  type GeoJSONStoreFeatures,
-} from 'terra-draw'
-import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter'
 import { GlassButton } from '@/components/liquid-glass'
 import { realworldApi } from '@/lib/realworldApi'
 import { apiUrl } from '@/lib/runtimeConfig'
 import { FEATURED_PLACES } from '@/realworld/featuredPlaces'
-import { bboxDimensionsM, bboxFromCenterAndMeters } from '@/realworld/geo'
+import { bboxDimensionsM, bboxFromCenterAndMeters, MAX_MAP_LATITUDE } from '@/realworld/geo'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type {
   FeaturedPlace,
@@ -97,41 +90,38 @@ function saveRecentSearch(entry: RecentSearchEntry): RecentSearchEntry[] {
   return next
 }
 
-function bboxToRectangleFeature(bbox: RealWorldBBox): GeoJSONStoreFeatures {
-  return {
+type MapPoint = [number, number]
+
+function boxFeatures(box: RealWorldBBox, handles: boolean): GeoJSON.FeatureCollection {
+  const corners: MapPoint[] = [
+    [box.west, box.north], [box.east, box.north],
+    [box.east, box.south], [box.west, box.south],
+  ]
+  const features: GeoJSON.Feature[] = [{
     type: 'Feature',
-    properties: { mode: 'rectangle' },
-    geometry: {
-      type: 'Polygon',
-      coordinates: [
-        [
-          [bbox.west, bbox.north],
-          [bbox.east, bbox.north],
-          [bbox.east, bbox.south],
-          [bbox.west, bbox.south],
-          [bbox.west, bbox.north],
-        ],
-      ],
-    },
+    properties: {},
+    geometry: { type: 'Polygon', coordinates: [[...corners, corners[0]]] },
+  }]
+  if (handles) {
+    const center: MapPoint = [(box.west + box.east) / 2, (box.south + box.north) / 2]
+    for (const [index, point] of [...corners, center].entries()) {
+      features.push({
+        type: 'Feature',
+        properties: { handle: index },
+        geometry: { type: 'Point', coordinates: point },
+      })
+    }
   }
+  return { type: 'FeatureCollection', features }
 }
 
-function featureToBBox(feature: GeoJSONStoreFeatures): RealWorldBBox | null {
-  if (feature.geometry.type !== 'Polygon') return null
-  const ring = feature.geometry.coordinates[0]
-  if (!ring || ring.length < 4) return null
-  let south = Infinity
-  let north = -Infinity
-  let west = Infinity
-  let east = -Infinity
-  for (const [lon, lat] of ring) {
-    if (lat < south) south = lat
-    if (lat > north) north = lat
-    if (lon < west) west = lon
-    if (lon > east) east = lon
+function boxFromCorners(a: maplibregl.LngLat, b: maplibregl.LngLat): RealWorldBBox {
+  return {
+    south: Math.min(a.lat, b.lat),
+    west: Math.min(a.lng, b.lng),
+    north: Math.max(a.lat, b.lat),
+    east: Math.max(a.lng, b.lng),
   }
-  if (!Number.isFinite(south) || north <= south || east <= west) return null
-  return { south, west, north, east }
 }
 
 interface GlobePointItem {
@@ -317,14 +307,12 @@ function SatelliteMapView({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const drawRef = useRef<TerraDraw | null>(null)
-  const syncingFromPropsRef = useRef(false)
-  const onBBoxChangeRef = useRef(onBBoxChange)
-  onBBoxChangeRef.current = onBBoxChange
-  const onCursorMoveRef = useRef(onCursorMove)
-  onCursorMoveRef.current = onCursorMove
-  const onCenterRef = useRef(onMapCenterChange)
-  onCenterRef.current = onMapCenterChange
+  const lastRenderedBox = useRef<RealWorldBBox | null>(null)
+  const renderSelection = useRef<(() => void) | null>(null)
+  const selection = useRef({ bbox, drawTool, onBBoxChange, onCursorMove, onMapCenterChange })
+  selection.current = { bbox, drawTool, onBBoxChange, onCursorMove, onMapCenterChange }
+  const overlays = useRef({ showOsmLabels, showOceanBathymetry })
+  overlays.current = { showOsmLabels, showOceanBathymetry }
 
   useEffect(() => {
     const container = containerRef.current
@@ -393,227 +381,200 @@ function SatelliteMapView({
       bearing: 0,
       maxZoom: 19,
       minZoom: 2,
+      renderWorldCopies: false,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
     })
 
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
+    map.touchZoomRotate.disableRotation()
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 140, unit: 'metric' }), 'bottom-left')
 
     mapRef.current = map
 
-    map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
-      onCursorMoveRef.current(e.lngLat.lat, e.lngLat.lng)
-    })
+    function updateOverlays() {
+      map.setPaintProperty('osm-labels-overlay', 'raster-opacity', overlays.current.showOsmLabels ? 0.42 : 0)
+      map.setPaintProperty('ocean-bathymetry-layer', 'raster-opacity', overlays.current.showOceanBathymetry ? 0.92 : 0)
+    }
+
+    function renderBox(box: RealWorldBBox, handles: boolean) {
+      map.getSource<maplibregl.GeoJSONSource>('selection')?.setData(boxFeatures(box, handles))
+    }
+
+    const canvas = map.getCanvas()
+    let gesture: {
+      id: number
+      origin: maplibregl.Point
+      start: maplibregl.LngLat
+      anchor: maplibregl.LngLat
+      box: RealWorldBBox
+      move: boolean
+    } | null = null
+
+    const pointerPosition = (event: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect()
+      return new maplibregl.Point(
+        Math.max(0, Math.min(rect.width, event.clientX - rect.left)),
+        Math.max(0, Math.min(rect.height, event.clientY - rect.top)),
+      )
+    }
+    const boundedCoordinate = (point: maplibregl.Point) => {
+      const coord = map.unproject(point)
+      return new maplibregl.LngLat(
+        Math.max(-180, Math.min(180, coord.lng)),
+        Math.max(-MAX_MAP_LATITUDE, Math.min(MAX_MAP_LATITUDE, coord.lat)),
+      )
+    }
+    const boxAt = (drag: NonNullable<typeof gesture>, point: maplibregl.Point) => {
+      const coord = boundedCoordinate(point)
+      if (!drag.move) return boxFromCorners(drag.anchor, coord)
+      const { box, start } = drag
+      const dx = Math.max(-180 - box.west, Math.min(180 - box.east, coord.lng - start.lng))
+      const dy = Math.max(-MAX_MAP_LATITUDE - box.south, Math.min(MAX_MAP_LATITUDE - box.north, coord.lat - start.lat))
+      return { south: box.south + dy, west: box.west + dx, north: box.north + dy, east: box.east + dx }
+    }
+    const handleAt = (point: maplibregl.Point) =>
+      map.queryRenderedFeatures(
+        [[point.x - 7, point.y - 7], [point.x + 7, point.y + 7]],
+        { layers: ['selection-handles'] },
+      )[0]
+
+    function startDrag(event: PointerEvent) {
+      if (!event.isPrimary || event.button !== 0 || !map.getSource('selection')) return
+      const { bbox: box, drawTool: tool } = selection.current
+      const origin = pointerPosition(event)
+      const start = boundedCoordinate(origin)
+      let anchor = start
+      let move = false
+      if (tool === 'select') {
+        const handle = handleAt(origin)
+        if (!handle) return
+        const index = Number(handle.properties.handle)
+        move = index === 4
+        if (!move) {
+          const east = index === 0 || index === 3
+          const north = index === 2 || index === 3
+          anchor = new maplibregl.LngLat(east ? box.east : box.west, north ? box.north : box.south)
+        }
+      }
+      event.preventDefault()
+      map.stop()
+      map.dragPan.disable()
+      map.scrollZoom.disable()
+      canvas.setPointerCapture(event.pointerId)
+      gesture = { id: event.pointerId, origin, start, anchor, box, move }
+      canvas.style.cursor = move ? 'grabbing' : 'crosshair'
+    }
+
+    function updateDrag(event: PointerEvent) {
+      const point = pointerPosition(event)
+      const coord = boundedCoordinate(point)
+      selection.current.onCursorMove(coord.lat, coord.lng)
+      if (gesture?.id === event.pointerId) {
+        renderBox(boxAt(gesture, point), false)
+      } else if (map.getLayer('selection-handles')) {
+        canvas.style.cursor = selection.current.drawTool === 'rectangle'
+          ? 'crosshair'
+          : handleAt(point) ? 'move' : ''
+      }
+    }
+
+    function endDrag(event?: PointerEvent) {
+      const drag = gesture
+      if (!drag || (event && drag.id !== event.pointerId)) return
+      gesture = null
+      if (canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id)
+      map.dragPan.enable()
+      map.scrollZoom.enable()
+      const point = event?.type === 'pointerup' ? pointerPosition(event) : null
+      const next = point && point.dist(drag.origin) >= 4 ? boxAt(drag, point) : null
+      if (next && next.north > next.south && next.east > next.west) {
+        lastRenderedBox.current = next
+        renderBox(next, true)
+        selection.current.onBBoxChange(next)
+      } else {
+        renderSelection.current?.()
+      }
+    }
+
+    function cancelDraw(event: KeyboardEvent) {
+      if (event.key === 'Escape') endDrag()
+    }
+
+    renderSelection.current = () => {
+      const { bbox: box, drawTool: tool } = selection.current
+      renderBox(box, tool === 'select')
+      canvas.style.cursor = tool === 'rectangle' ? 'crosshair' : ''
+      if (lastRenderedBox.current === box) return
+      lastRenderedBox.current = box
+      map.fitBounds([[box.west, box.south], [box.east, box.north]], {
+        padding: 70, duration: 0, maxZoom: 17,
+      })
+    }
 
     map.on('moveend', () => {
-      const c = map.getCenter()
-      onCenterRef.current(c.lat, c.lng)
+      const coord = map.getCenter()
+      selection.current.onMapCenterChange(coord.lat, coord.lng)
+    })
+    map.on('style.load', () => {
+      map.addSource('selection', { type: 'geojson', data: boxFeatures(selection.current.bbox, true) })
+      map.addLayer({
+        id: 'selection-fill', type: 'fill', source: 'selection',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.20 },
+      })
+      map.addLayer({
+        id: 'selection-outline', type: 'line', source: 'selection',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'line-color': '#38bdf8', 'line-width': 2.5 },
+      })
+      map.addLayer({
+        id: 'selection-handles', type: 'circle', source: 'selection',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 5, 'circle-color': '#075985',
+          'circle-stroke-color': '#fff', 'circle-stroke-width': 2,
+        },
+      })
+      lastRenderedBox.current = null
+      renderSelection.current?.()
+      updateOverlays()
     })
 
-    map.on('load', () => {
-      const draw = new TerraDraw({
-        adapter: new TerraDrawMapLibreGLAdapter({ map }),
-        modes: [
-          new TerraDrawRectangleMode({
-            styles: {
-              fillColor: '#38bdf8',
-              fillOpacity: 0.2,
-              outlineColor: '#38bdf8',
-              outlineWidth: 2.5,
-            },
-          }),
-          new TerraDrawSelectMode({
-            flags: {
-              rectangle: {
-                feature: {
-                  draggable: true,
-                  coordinates: {
-                    midpoints: false,
-                    draggable: true,
-                    deletable: false,
-                  },
-                },
-              },
-            },
-            styles: {
-              selectedPolygonColor: '#10b981',
-              selectedPolygonFillOpacity: 0.22,
-              selectedPolygonOutlineColor: '#10b981',
-              selectedPolygonOutlineWidth: 2.5,
-              selectionPointColor: '#10b981',
-              selectionPointOutlineColor: '#ffffff',
-              selectionPointWidth: 6,
-              selectionPointOutlineWidth: 2,
-            },
-          }),
-        ],
-      })
-
-      draw.start()
-      drawRef.current = draw
-
-      // Seed initial bbox rectangle
-      syncingFromPropsRef.current = true
-      const initialFeature = bboxToRectangleFeature(bbox)
-      draw.addFeatures([initialFeature])
-      draw.setMode(drawTool)
-      const snap = draw.getSnapshot()
-      if (drawTool === 'select' && snap[0]?.id !== undefined) {
-        try {
-          draw.selectFeature(snap[0].id)
-        } catch {
-          // ignore
-        }
-      }
-      syncingFromPropsRef.current = false
-
-      // Fit map cleanly around bbox
-      map.fitBounds(
-        [
-          [bbox.west, bbox.south],
-          [bbox.east, bbox.north],
-        ],
-        { padding: 70, duration: 0, maxZoom: 17 },
-      )
-
-      draw.on('change', () => {
-        if (syncingFromPropsRef.current) return
-        const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
-        if (feats.length === 0) return
-        // Keep only the latest rectangle
-        if (feats.length > 1) {
-          const toRemove = feats.slice(0, -1).map((f) => f.id).filter((id): id is string | number => id !== undefined)
-          if (toRemove.length > 0) {
-            syncingFromPropsRef.current = true
-            draw.removeFeatures(toRemove)
-            syncingFromPropsRef.current = false
-          }
-        }
-        const latest = feats[feats.length - 1]
-        const nextBbox = featureToBBox(latest)
-        if (nextBbox) {
-          onBBoxChangeRef.current(nextBbox)
-        }
-      })
-
-      draw.on('finish', (id) => {
-        const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
-        const stale = feats
-          .filter((f) => f.id !== id)
-          .map((f) => f.id)
-          .filter((fid): fid is string | number => fid !== undefined)
-        if (stale.length > 0) {
-          syncingFromPropsRef.current = true
-          draw.removeFeatures(stale)
-          syncingFromPropsRef.current = false
-        }
-      })
-    })
-
-    const ro = new ResizeObserver(() => {
-      map.resize()
-    })
+    canvas.addEventListener('pointerdown', startDrag)
+    canvas.addEventListener('pointermove', updateDrag)
+    canvas.addEventListener('pointerup', endDrag)
+    canvas.addEventListener('pointercancel', endDrag)
+    canvas.addEventListener('lostpointercapture', endDrag)
+    window.addEventListener('keydown', cancelDraw)
+    const ro = new ResizeObserver(() => map.resize())
     ro.observe(container)
-
     return () => {
       ro.disconnect()
-      if (drawRef.current) {
-        try {
-          drawRef.current.stop()
-        } catch {
-          // ignore
-        }
-        drawRef.current = null
-      }
+      canvas.removeEventListener('pointerdown', startDrag)
+      canvas.removeEventListener('pointermove', updateDrag)
+      canvas.removeEventListener('pointerup', endDrag)
+      canvas.removeEventListener('pointercancel', endDrag)
+      canvas.removeEventListener('lostpointercapture', endDrag)
+      window.removeEventListener('keydown', cancelDraw)
+      renderSelection.current = null
       map.remove()
       mapRef.current = null
     }
-    // Mount once per Satellite Map session; prop updates handled in effects below
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Toggle street labels overlay opacity
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !map.isStyleLoaded()) return
-    if (map.getLayer('osm-labels-overlay')) {
-      map.setPaintProperty('osm-labels-overlay', 'raster-opacity', showOsmLabels ? 0.42 : 0)
-    }
-  }, [showOsmLabels])
+    if (mapRef.current?.getSource('selection')) renderSelection.current?.()
+  }, [bbox, drawTool])
 
-  // Toggle ocean bathymetry overlay opacity
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !map.isStyleLoaded()) return
-    if (map.getLayer('ocean-bathymetry-layer')) {
+    if (map?.getLayer('osm-labels-overlay')) {
+      map.setPaintProperty('osm-labels-overlay', 'raster-opacity', showOsmLabels ? 0.42 : 0)
       map.setPaintProperty('ocean-bathymetry-layer', 'raster-opacity', showOceanBathymetry ? 0.92 : 0)
     }
-  }, [showOceanBathymetry])
-
-  // Switch TerraDraw mode between select (drag/resize) and rectangle (draw new)
-  useEffect(() => {
-    const draw = drawRef.current
-    if (!draw) return
-    draw.setMode(drawTool)
-    if (drawTool === 'select') {
-      const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
-      if (feats[0]?.id !== undefined) {
-        try {
-          draw.selectFeature(feats[0].id)
-        } catch {
-          // ignore
-        }
-      }
-    }
-  }, [drawTool])
-
-  // Sync external bbox changes (preset size buttons, search selection, sidebar click) into TerraDraw & map view
-  const bboxKey = `${bbox.south.toFixed(6)},${bbox.west.toFixed(6)},${bbox.north.toFixed(6)},${bbox.east.toFixed(6)}`
-  const lastSyncedKeyRef = useRef(bboxKey)
-  useEffect(() => {
-    if (lastSyncedKeyRef.current === bboxKey) return
-    lastSyncedKeyRef.current = bboxKey
-    const draw = drawRef.current
-    const map = mapRef.current
-    if (!draw || !map) return
-
-    // Check if TerraDraw already has essentially this exact bbox (from user drag)
-    const feats = draw.getSnapshot().filter((f) => f.geometry.type === 'Polygon')
-    if (feats.length === 1) {
-      const cur = featureToBBox(feats[0])
-      if (
-        cur &&
-        Math.abs(cur.south - bbox.south) < 1e-6 &&
-        Math.abs(cur.north - bbox.north) < 1e-6 &&
-        Math.abs(cur.west - bbox.west) < 1e-6 &&
-        Math.abs(cur.east - bbox.east) < 1e-6
-      ) {
-        return
-      }
-    }
-
-    syncingFromPropsRef.current = true
-    draw.clear()
-    draw.addFeatures([bboxToRectangleFeature(bbox)])
-    if (draw.getMode() === 'select') {
-      const nextSnap = draw.getSnapshot()
-      if (nextSnap[0]?.id !== undefined) {
-        try {
-          draw.selectFeature(nextSnap[0].id)
-        } catch {
-          // ignore
-        }
-      }
-    }
-    syncingFromPropsRef.current = false
-
-    map.fitBounds(
-      [
-        [bbox.west, bbox.south],
-        [bbox.east, bbox.north],
-      ],
-      { padding: 70, duration: 420, maxZoom: 17 },
-    )
-  }, [bbox, bboxKey])
+  }, [showOsmLabels, showOceanBathymetry])
 
   return <div ref={containerRef} className="h-full w-full bg-canvas" />
 }
@@ -759,6 +720,7 @@ export function GlobeMapPicker({
       enableBathymetry?: boolean,
     ) => {
       setPlaceName(name)
+      setDrawTool('select')
       setCenterLat(lat)
       setCenterLon(lon)
       setBbox(explicitBbox ?? bboxFromCenterAndMeters(lat, lon, spanM))
@@ -844,18 +806,19 @@ export function GlobeMapPicker({
 
   const dims = useMemo(() => bboxDimensionsM(bbox), [bbox])
   const maxAreaKm2 = geoCapabilities?.max_area_km2 ?? 25
-  const areaExceeded = dims.areaKm2 > maxAreaKm2
+  const areaExceeded = dims.areaKm2 > maxAreaKm2 || !Number.isFinite(dims.areaKm2)
+  const areaInvalid = dims.widthM <= 0 || dims.heightM <= 0 || bbox.east - bbox.west >= 180
   const estBuildMb = Math.max(1.2, Math.min(85, dims.areaKm2 * 6.5 + 1.8))
 
   const handleStartBuild = useCallback(async () => {
-    if (areaExceeded) return
+    if (areaExceeded || areaInvalid) return
     setInlineError(null)
     try {
       await buildRealWorldFromBbox(bbox, placeName)
     } catch (err) {
       setInlineError(err instanceof Error ? err.message : String(err))
     }
-  }, [areaExceeded, bbox, buildRealWorldFromBbox, placeName])
+  }, [areaExceeded, areaInvalid, bbox, buildRealWorldFromBbox, placeName])
 
   const handleReloadCachedScene = useCallback(
     async (sceneId: string, _name: string) => {
@@ -1210,6 +1173,7 @@ export function GlobeMapPicker({
                   <button
                     type="button"
                     onClick={() => setDrawTool('select')}
+                    aria-pressed={drawTool === 'select'}
                     className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                       drawTool === 'select' ? 'bg-go text-go-ink' : 'text-neutral-300 hover:text-white'
                     }`}
@@ -1219,6 +1183,7 @@ export function GlobeMapPicker({
                   <button
                     type="button"
                     onClick={() => setDrawTool('rectangle')}
+                    aria-pressed={drawTool === 'rectangle'}
                     className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                       drawTool === 'rectangle' ? 'bg-ink text-black' : 'text-neutral-300 hover:text-white'
                     }`}
@@ -1267,6 +1232,12 @@ export function GlobeMapPicker({
                 </button>
               </div>
 
+              {drawTool === 'rectangle' && (
+                <p role="status" className="pointer-events-none absolute top-14 left-3 z-20 rounded-lg bg-black/80 px-3 py-1.5 text-xs text-white">
+                  Drag on the map from one corner to the opposite corner.
+                </p>
+              )}
+
               {/* Live Cursor Lat/Lon Readout */}
               {cursorCoords && (
                 <div className="pointer-events-none absolute right-14 bottom-20 z-20 rounded-lg border border-white/12 bg-black/70 px-2.5 py-1 font-mono text-[10px] text-neutral-300 backdrop-blur-md">
@@ -1274,7 +1245,7 @@ export function GlobeMapPicker({
                 </div>
               )}
 
-              {/* MapLibre + TerraDraw Canvas */}
+              {/* MapLibre canvas */}
               <div className="min-h-0 flex-1">
                 <SatelliteMapView
                   centerLat={centerLat}
@@ -1283,7 +1254,11 @@ export function GlobeMapPicker({
                   showOsmLabels={showOsmLabels}
                   showOceanBathymetry={showOceanBathymetry}
                   drawTool={drawTool}
-                  onBBoxChange={setBbox}
+                  onBBoxChange={(next) => {
+                    setBbox(next)
+                    setDrawTool('select')
+                    setPlaceName('Selected map area')
+                  }}
                   onCursorMove={(lat, lon) => setCursorCoords({ lat, lon })}
                   onMapCenterChange={(lat, lon) => {
                     setCenterLat(lat)
@@ -1299,9 +1274,9 @@ export function GlobeMapPicker({
                   <div className="font-mono text-neutral-300">
                     {Math.round(dims.widthM)}m × {Math.round(dims.heightM)}m
                   </div>
-                  <div className={`font-mono font-semibold ${areaExceeded ? 'text-rose-400' : 'text-cyan-300'}`}>
-                    {dims.areaKm2.toFixed(2)} km²
-                    {areaExceeded && ` (max ${maxAreaKm2} km²)`}
+                  <div className={`font-mono font-semibold ${areaExceeded || areaInvalid ? 'text-rose-400' : 'text-cyan-300'}`}>
+                    {areaInvalid ? 'Draw a smaller box on one side of the date line' : `${dims.areaKm2.toFixed(2)} km²`}
+                    {areaExceeded && !areaInvalid && ` (max ${maxAreaKm2} km²)`}
                   </div>
                   <div className="font-mono text-neutral-400">Est. ~{estBuildMb.toFixed(1)} MB</div>
                   {inlineError && !buildError && (
@@ -1314,7 +1289,7 @@ export function GlobeMapPicker({
                 <GlassButton
                   size="md"
                   material="tinted"
-                  disabled={areaExceeded || isBuilding}
+                  disabled={areaExceeded || areaInvalid || isBuilding}
                   onClick={handleStartBuild}
                   className={areaExceeded ? 'bg-danger-soft text-rose-200' : 'bg-go text-go-ink'}
                 >
@@ -1330,7 +1305,7 @@ export function GlobeMapPicker({
               role="status"
               className="flex items-center justify-between gap-2 border-t border-rose-500/30 bg-rose-950/60 px-3 py-1.5 text-[11px] text-rose-200"
             >
-              <span className="truncate">{inlineError}</span>
+              <span className="min-w-0 break-words">{inlineError}</span>
               <button
                 type="button"
                 onClick={() => setInlineError(null)}

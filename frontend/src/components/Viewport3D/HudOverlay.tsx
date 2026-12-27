@@ -706,14 +706,19 @@ export function HudOverlay({
         {/* Row 1: Camera modes (left) | Studio/SIM toggle or Status pills (right) */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
-              {CAMERA_MODES.map((cm) => (
+            <div className="studio-hud-glass flex items-center gap-0.5 rounded-full border border-white/12 p-0.5">
+              {CAMERA_MODES.filter(({ id }) =>
+                activeStage === 'device' ? id === 'orbit' :
+                activeStage !== 'world' || id === 'orbit' || id === 'topdown' || id === 'freefly',
+              ).map((cm) => (
                 <button
                   key={cm.id}
                   type="button"
                   onClick={() => setCameraMode(cm.id)}
-                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 ${
-                    cameraMode === cm.id
+                  aria-pressed={cameraMode === cm.id || activeStage === 'device'}
+                  title={cm.id === 'topdown' ? 'Top view · drag to pan, scroll to zoom' : cm.id === 'freefly' ? 'Free-Fly · drag to look, WASD to move' : undefined}
+                  className={`pointer-events-auto min-h-7 cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 ${
+                    cameraMode === cm.id || activeStage === 'device'
                       ? 'bg-ink text-black'
                       : 'text-white/65 hover:bg-white/10 hover:text-white'
                   }`}
@@ -813,7 +818,7 @@ export function HudOverlay({
 
         {/* Row 2: Shader modes (left) | Debug gizmo toggles wrapping cleanly (right) */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
+          <div className="studio-hud-glass flex items-center gap-0.5 rounded-full border border-white/12 p-0.5">
             {SHADER_MODES.map((sm) => (
               <button
                 key={sm.id}

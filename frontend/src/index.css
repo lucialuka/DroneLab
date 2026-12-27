@@ -2,16 +2,16 @@
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
-  --font-serif: "Anthropic Serif", "Source Serif 4 Variable", "Tiempos Headline", "Iowan Old Style", Georgia, "Times New Roman", serif;
-  --font-sans: "Anthropic Sans", "Styrene B", "Hanken Grotesk Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  --font-mono: "Anthropic Mono", "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, monospace;
+  --font-serif: "Source Serif 4 Variable", "Iowan Old Style", "Times New Roman", serif;
+  --font-sans: "Hanken Grotesk Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, monospace;
 
-  --color-canvas: #000000;
-  --color-panel: #0a0a0a;
+  --color-canvas: #10100f;
+  --color-panel: #171715;
   --color-raised: #1f1f1f;
   --color-ink: #f5f4f0;
   --color-muted: #a3a19c;
-  --color-faint: #6f6e6a;
+  --color-faint: #99958d;
   --color-accent: #d97757;
   --color-go: #1f3b2b;
   --color-go-ink: #e6f7ec;
@@ -134,6 +134,11 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  :is(button, a, input, select, textarea):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
 }
 
 /* Custom sleek neutral scrollbars */
@@ -176,6 +181,24 @@ button:active:not(:disabled) {
 }
 
 @layer components {
+  .studio-workspace {
+    background: radial-gradient(ellipse at 38% 0%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 53%), var(--color-canvas);
+  }
+
+  .studio-glass {
+    background: color-mix(in srgb, var(--color-panel) 87%, transparent);
+    -webkit-backdrop-filter: blur(24px) saturate(145%);
+    backdrop-filter: blur(24px) saturate(145%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-white) 9%, transparent);
+  }
+
+  .studio-hud-glass {
+    background: color-mix(in srgb, var(--color-panel) 94%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(130%);
+    backdrop-filter: blur(14px) saturate(130%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-white) 13%, transparent), 0 3px 12px #0003;
+  }
+
   .studio-panel {
     background: color-mix(in srgb, var(--color-panel) 94%, transparent);
     backdrop-filter: blur(20px) saturate(150%);
@@ -251,8 +274,11 @@ button:active:not(:disabled) {
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .studio-panel {
+  .studio-panel,
+  .studio-glass,
+  .studio-hud-glass {
     background: var(--color-panel);
+    -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }

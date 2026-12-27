@@ -214,6 +214,7 @@ export interface RealWorldTerrainMeta {
   cell_m: [number, number]
   min_z: number
   max_z: number
+  sample_grid?: 'linear_latitude'
   heights_url: string
   source: string
 }

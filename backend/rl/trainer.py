@@ -1583,17 +1583,26 @@ class OnlineRLManager:
             batch_size = int(data.get("batch_size", 64) or 64)
         except (TypeError, ValueError):
             batch_size = 64
-        if batch_size < 8:
-            warnings.append(f"batch_size {batch_size} raised to 8.")
-            data["batch_size"] = 8
+        if not 8 <= batch_size <= 4096:
+            data["batch_size"] = max(8, min(batch_size, 4096))
+            warnings.append(f"Batch size adjusted to {data['batch_size']}.")
 
         try:
             rollout_steps = int(data.get("rollout_steps", 128) or 128)
         except (TypeError, ValueError):
             rollout_steps = 128
-        if rollout_steps < 16:
-            warnings.append(f"rollout_steps {rollout_steps} raised to 16.")
-            data["rollout_steps"] = 16
+        if not 16 <= rollout_steps <= 65536:
+            data["rollout_steps"] = max(16, min(rollout_steps, 65536))
+            warnings.append(f"Rollout steps adjusted to {data['rollout_steps']}.")
+
+        hidden_dims = data.get("hidden_dims") or []
+        if not 1 <= len(hidden_dims) <= 8 or any(not 1 <= width <= 4096 for width in hidden_dims):
+            data["hidden_dims"] = [128, 128]
+            warnings.append("Invalid policy layer sizes were replaced with the default architecture.")
+        seed = int(data["seed"])
+        if not -(2 ** 63) <= seed < 2 ** 64:
+            data["seed"] = 42
+            warnings.append("Seed was outside the supported range. Using 42.")
 
         try:
             max_ep = int(data.get("max_episode_steps", 1500) or 1500)

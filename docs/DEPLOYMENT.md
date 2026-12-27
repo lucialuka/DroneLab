@@ -32,7 +32,7 @@ Because the UI and API share this origin, the production frontend uses relative 
 | :--- | :--- | :--- |
 | `CNAME` | `dronelab-web` | the Railway hostname for this service |
 
-Point this record at the hostname supplied by your hosting provider when using Railway. GitHub Pages can still deploy to `https://lucialuka.github.io/DroneLab/`; that static build calls `https://dronelab-web.lucaf.me` for the API.
+Point this record at the hostname supplied by your hosting provider when using Railway. GitHub Pages can still deploy to `https://lucaf.me/DroneLab/`; that static build calls `https://dronelab-web.lucaf.me` for the API.
 
 If you later move the custom domain to GitHub Pages, add a second hostname for Railway (for example `api.dronelab-web.lucaf.me`) and set the Pages variable `VITE_API_BASE_URL` to that API host.
 
@@ -45,10 +45,9 @@ If you later move the custom domain to GitHub Pages, add a second hostname for R
    - **Custom domain**: leave this empty while `dronelab-web.lucaf.me` points at Railway. Do not set it to a `*.up.railway.app` hostname.
 2. Optional repository variable `VITE_API_BASE_URL`. If unset, the workflow builds with `https://dronelab-web.lucaf.me`.
 3. Push to `main` or run **Actions → Deploy Frontend to GitHub Pages**.
-   - `frontend/public/CNAME` is `dronelab-web.lucaf.me`.
    - The workflow typechecks, builds, checks `dist/` for leaked API key prefixes, and deploys.
 
-The workflow builds with base path `/DroneLab/` and points the static UI at the configured API host. Check the deployed Pages URL, custom-domain settings, and DNS together: `frontend/public/CNAME` contains `dronelab-web.lucaf.me`, while the workflow and this guide describe a project-path mirror. These settings must agree with the actual hostname before publishing.
+The Pages site inherits `lucaf.me` from the account site and serves the static UI at `https://lucaf.me/DroneLab/`. The workflow checks the legacy `CNAME` artifact and uses the custom domain set in GitHub Pages settings. The UI points API calls at Railway. The static download entry at `/DroneLab/download/` links to the latest GitHub Release.
 
 ---
 
@@ -77,7 +76,7 @@ After deploying, verify:
 
 ---
 
-## Desktop App (macOS — v1.2.3)
+## Desktop App (macOS — v1.2.4)
 
 Get the latest published `.dmg` for [Apple Silicon (`arm64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) or [Mac Intel (`x64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg). The macOS app starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
 

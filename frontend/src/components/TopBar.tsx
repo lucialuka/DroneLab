@@ -9,6 +9,7 @@ import {
   Copy01Icon,
   CpuIcon,
   Database01Icon,
+  Download01Icon,
   DroneIcon,
   Globe02Icon,
   Moon02Icon,
@@ -20,6 +21,7 @@ import {
   Sun03Icon,
 } from '@hugeicons/core-free-icons'
 import { GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { deduceTrainingDefaults, resolveSelectedCases } from '@/components/LeftPanel/trainingReadiness'
 import { DroneLabMark } from '@/components/DroneLabMark'
 import { api } from '@/lib/api'
 import { setTheme, useTheme } from '@/lib/theme'
@@ -128,6 +130,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   const [rlStatusSnapshot, setRlStatusSnapshot] = useState<Record<string, unknown> | null>(null)
   const [sshPollSnapshot, setSshPollSnapshot] = useState<Record<string, unknown> | null>(null)
   const errorContainerRef = useRef<HTMLDivElement>(null)
+  const errorDetailsRef = useRef<HTMLDivElement>(null)
   const copyTimerRef = useRef<number | null>(null)
 
   const mode = simFrame?.mode ?? backendMode ?? 'preview'
@@ -199,18 +202,9 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
     }
   }, [])
 
-  // Auto-dismiss after 15s ONLY while the Error Details Popover is closed.
-  useEffect(() => {
-    if (!inlineError || errorOpen) return
-    const timer = window.setTimeout(() => {
-      setInlineError(null)
-      setErrorCopied(false)
-    }, 15000)
-    return () => window.clearTimeout(timer)
-  }, [inlineError, errorOpen])
-
   useEffect(() => {
     if (!errorOpen) return
+    errorDetailsRef.current?.focus()
     const onPointerDown = (e: MouseEvent) => {
       if (
         errorContainerRef.current &&
@@ -270,7 +264,15 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
         if (typeof stopped.mode === 'string') setBackendMode(stopped.mode)
         else setBackendMode('stopped')
       } else {
-        const started = await api.startRL(rlConfig)
+        const { rewardProfiles, sshRemoteStatus } = useDroneLabStore.getState()
+        const requested = deduceTrainingDefaults({
+          rlConfig,
+          selectedModelId: rlConfig.selected_model_id ?? rlConfig.policy_type,
+          computeTarget: sshRemoteStatus.connected ? rlConfig.execution_target ?? 'local' : 'local',
+          selectedCases: resolveSelectedCases(rlConfig.reward, rewardProfiles),
+          rewardProfiles,
+        })
+        const started = await api.startRL(requested)
         if (typeof started.mode === 'string') setBackendMode(started.mode)
         if (activeStage !== 'train') setActiveStage('train')
       }
@@ -300,7 +302,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   }
 
   return (
-    <header className="app-titlebar relative flex h-13 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-black px-3">
+    <header className="studio-glass app-titlebar relative z-30 flex h-13 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-3">
       {/* Leading: Brand + Left panel toggle */}
       <div className="flex min-w-0 shrink-0 items-center gap-2">
         <GlassButton
@@ -365,6 +367,16 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
 
       {/* Trailing: Error pill + New Sim + Primary Action + Guide + Theme + Right Panel Toggle */}
       <div className="flex min-w-0 shrink-0 items-center gap-2">
+        {!window.dronelabDesktop && (
+          <a
+            href={`${import.meta.env.BASE_URL}download/`}
+            aria-label="Download DroneLab for macOS"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2.5 text-xs font-semibold text-ink hover:bg-accent/20"
+          >
+            <HugeiconsIcon icon={Download01Icon} className="size-4" />
+            <span className="hidden sm:inline">Download</span>
+          </a>
+        )}
         {inlineError && (
           <div ref={errorContainerRef} className="relative">
             <button
@@ -376,21 +388,19 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
               className="inline-flex h-8 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-full border border-[#FF453A]/45 bg-[#FF453A]/14 px-2.5 text-[11px] font-medium text-rose-200 transition-colors hover:border-[#FF453A]/70 hover:bg-[#FF453A]/22"
             >
               <HugeiconsIcon icon={Alert02Icon} className="size-3.5 shrink-0 text-rose-300" />
-              <span className="min-w-0 truncate">{inlineError.message}</span>
-              <span className="shrink-0 rounded-full border border-rose-300/30 bg-rose-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-rose-100">
-                Details
-              </span>
+              <span>Error details</span>
             </button>
 
             {errorOpen && (
               <div
+                ref={errorDetailsRef}
                 role="dialog"
+                tabIndex={-1}
                 aria-label="Error details"
-                className="absolute top-10 right-0 z-50 flex w-[min(92vw,420px)] flex-col gap-2.5 rounded-2xl border p-3.5 shadow-2xl"
+                className="studio-glass absolute top-10 right-0 z-50 flex w-[min(92vw,420px)] flex-col gap-2.5 rounded-2xl border p-3.5 shadow-2xl"
                 style={{
                   borderColor: 'color-mix(in srgb, #FF453A 38%, transparent)',
                   background: 'color-mix(in srgb, var(--color-raised) 95%, transparent)',
-                  backdropFilter: 'blur(24px) saturate(165%)',
                 }}
               >
                 <div className="flex items-start justify-between gap-2">

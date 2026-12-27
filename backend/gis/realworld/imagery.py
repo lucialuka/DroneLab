@@ -66,19 +66,16 @@ def _stitch_and_crop(
 
     fx0, fy0 = latlon_to_tile_float(north, west, zoom)
     fx1, fy1 = latlon_to_tile_float(south, east, zoom)
-    left = max(0, min(mosaic.width - 2, int(round((fx0 - tx0) * 256.0))))
-    top = max(0, min(mosaic.height - 2, int(round((fy0 - ty0) * 256.0))))
-    right = max(left + 2, min(mosaic.width, int(round((fx1 - tx0) * 256.0))))
-    bottom = max(top + 2, min(mosaic.height, int(round((fy1 - ty0) * 256.0))))
-
-    cropped = mosaic.crop((left, top, right, bottom))
-    w, h = cropped.size
-    if max(w, h) > MAX_IMAGERY_SIDE_PX:
-        scale = MAX_IMAGERY_SIDE_PX / float(max(w, h))
-        new_w = max(2, int(round(w * scale)))
-        new_h = max(2, int(round(h * scale)))
-        cropped = cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        w, h = cropped.size
+    left = max(0.0, (fx0 - tx0) * 256.0)
+    top = max(0.0, (fy0 - ty0) * 256.0)
+    right = min(float(mosaic.width), (fx1 - tx0) * 256.0)
+    bottom = min(float(mosaic.height), (fy1 - ty0) * 256.0)
+    width, height = right - left, bottom - top
+    scale = min(1.0, MAX_IMAGERY_SIDE_PX / max(1.0, width, height))
+    w, h = max(2, round(width * scale)), max(2, round(height * scale))
+    cropped = mosaic.transform(
+        (w, h), Image.Transform.EXTENT, (left, top, right, bottom), Image.Resampling.BICUBIC
+    )
 
     buf = io.BytesIO()
     cropped.save(buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)

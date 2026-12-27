@@ -42,30 +42,46 @@ const icon = spawnSync(process.execPath, [path.join(desktopDir, 'scripts', 'buil
 });
 if (icon.status !== 0) process.exit(icon.status ?? 1);
 
-const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-release-'));
 const builderCli = path.join(desktopDir, 'node_modules', 'electron-builder', 'cli.js');
-const builderArgs = [
-  ...electronBuilderArgs(process.argv.slice(2)),
-  `--config.directories.output=${tmpOut}`,
-];
+const args = process.argv.slice(2);
+const universalOnly = args.includes('--universal-dmg');
+const bothMacArchitectures = args.includes('--arm64') && args.includes('--x64');
 
-let status = 1;
-try {
-  const result = spawnSync(process.execPath, [builderCli, ...builderArgs], {
-    cwd: desktopDir,
-    stdio: 'inherit',
-    env: process.env,
-  });
-  status = result.status ?? 1;
-  if (status === 0) {
-    const copied = copyReleaseArtifacts(tmpOut, releaseDir);
+function packageMac(universalDmg) {
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-release-'));
+  const modeArgs = universalDmg
+    ? ['--mac', 'dmg', '--universal', '--config', 'electron-builder.universal.cjs']
+    : args;
+  try {
+    const result = spawnSync(process.execPath, [
+      ...electronBuilderArgs(modeArgs),
+      `--config.directories.output=${tmpOut}`,
+    ], {
+      cwd: desktopDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
+    if (result.status !== 0) return result.status ?? 1;
+
+    const copied = universalDmg
+      ? copyReleaseArtifacts(tmpOut, releaseDir, (name) => name === 'mac-universal' || name.includes('-universal.dmg'))
+      : copyReleaseArtifacts(tmpOut, releaseDir);
     if (!copied.some((name) => name.endsWith('.dmg') || name.startsWith('mac'))) {
       throw new Error(`Packaging finished but ${tmpOut} had no Mac artifacts to copy.`);
     }
+    if (universalDmg) {
+      const { version } = require('../package.json');
+      fs.copyFileSync(
+        path.join(releaseDir, `DroneLab-${version}-universal.dmg`),
+        path.join(releaseDir, 'DroneLab-macOS-universal.dmg'),
+      );
+    }
     console.log(`Copied Mac artifacts from ${tmpOut} to ${releaseDir}`);
+    return 0;
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
   }
-} finally {
-  fs.rmSync(tmpOut, { recursive: true, force: true });
 }
 
-process.exit(status);
+const status = packageMac(universalOnly);
+process.exit(status === 0 && bothMacArchitectures && !universalOnly ? packageMac(true) : status);

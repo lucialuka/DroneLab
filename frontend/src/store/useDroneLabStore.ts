@@ -553,7 +553,7 @@ export interface DroneLabState {
   // Real-World Actions
   loadGeoCapabilities: () => Promise<GeoCapabilities>
   loadRecentRealWorldScenes: () => Promise<CachedSceneSummary[]>
-  loadRealWorldScene: (sceneId: string) => Promise<RealWorldScene>
+  loadRealWorldScene: (sceneId: string, activate?: boolean) => Promise<RealWorldScene>
   clearRealWorldScene: () => void
   buildRealWorldFromBbox: (bbox: RealWorldBBox, name: string) => Promise<void>
   cancelRealWorldBuildJob: () => void
@@ -740,7 +740,12 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   leftPanelOpen: true,
   rightPanelOpen: true,
 
-  setActiveStage: (activeStage) => set({ activeStage, mapPickerOpen: false }),
+  setActiveStage: (activeStage) => set((state) => ({
+    activeStage,
+    mapPickerOpen: false,
+    cameraMode: activeStage === 'world' && (state.cameraMode === 'chase' || state.cameraMode === 'fpv')
+      ? 'orbit' : state.cameraMode,
+  })),
   setMapPickerOpen: (mapPickerOpen) => set({ mapPickerOpen }),
   setPickerInitialQuery: (pickerInitialQuery) => set({ pickerInitialQuery }),
   setShaderMode: (shaderMode) => set({ shaderMode }),
@@ -770,9 +775,32 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     return list
   },
 
-  loadRealWorldScene: async (sceneId) => {
+  loadRealWorldScene: async (sceneId, activate = true) => {
     const scene = await realworldApi.getScene(sceneId)
     const heights = await realworldApi.fetchTerrainF32(scene.terrain.heights_url)
+    if (heights.length !== scene.terrain.cols * scene.terrain.rows) {
+      throw new Error(`Terrain for ${scene.name} did not match its scene dimensions.`)
+    }
+    if (!isFixtureModeEnabled()) {
+      const env = activate
+        ? await api.updateActiveEnv({ real_world_scene_id: sceneId })
+        : get().env
+      if (env.real_world_scene_id !== sceneId) {
+        throw new Error(`Could not activate ${scene.name} in the simulator.`)
+      }
+      set({
+        realWorldScene: scene,
+        realWorldTerrain: heights,
+        realWorldRenderMode: 'reconstructed',
+        plannedRoadRoute: [],
+        googleAttributions: [],
+        env,
+        metricsHistory: [],
+        evalPolicy: { active: false, artifact_path: null, policy_type: null },
+      })
+      if (activate) void get().refreshControlStatus().catch(() => {})
+      return scene
+    }
     const centerZ = sampleTerrainCenterZ(scene, heights)
     const spawnZ = Number((centerZ + 30).toFixed(2))
     const spanX = scene.size_m[0] || 1000
@@ -826,13 +854,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       googleAttributions: [],
       env: nextEnv,
     })
-
-    // Persist to backend so PhysicsEngine loads the exact same RealWorldScene
-    try {
-      await get().saveEnv(nextEnv)
-    } catch {
-      // Allow offline / ?rwfixture=1 mode to work cleanly without backend
-    }
 
     return scene
   },
@@ -1893,13 +1914,13 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     // If backend active environment is already a real-world scene, hydrate its 3D data
     const activeEnv = patch.env ?? get().env
     if (activeEnv.source === 'real_world_map' && activeEnv.real_world_scene_id) {
-      get().loadRealWorldScene(activeEnv.real_world_scene_id).catch(() => {})
+      get().loadRealWorldScene(activeEnv.real_world_scene_id, false).catch(() => {})
     }
     get().validateHardwareRealism().catch(() => {})
   },
 }))
 
-// Wire Req #5 global Stop Training hook so clicking Stop in TopBar or Train panel
+// Clicking Stop in TopBar or Model
 // immediately stops local polling/jobs and resets viewport telemetry & trajectory.
 registerStopRLHooks({
   beforeStop: () => {

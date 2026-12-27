@@ -114,11 +114,12 @@ async function requestJson<T>(url: string, init?: RequestInit & { timeoutMs?: nu
       const data = await res.json()
       const detail = data.detail
       msg = typeof detail === 'string' ? detail
-        : Array.isArray(detail) ? detail.map((issue) => issue.msg).filter(Boolean).join('. ') || msg
-          : data.reason || data.error || data.message || msg
+        : Array.isArray(detail) ? detail.map((issue) => issue.msg).filter(Boolean).join('\n') || msg
+          : detail && typeof detail === 'object' ? JSON.stringify(detail, null, 2)
+            : data.reason || data.error || data.message || msg
     } catch {
       const text = await res.text().catch(() => '')
-      if (text) msg = text.slice(0, 240)
+      if (text) msg = text
     }
     throw new Error(msg)
   }
@@ -271,7 +272,7 @@ export const api = {
 
   patchRobotComponent: (
     componentId: string,
-    payload: { params: Record<string, unknown>; actuator_ids?: string[]; variant_name?: string },
+    payload: { params: Record<string, unknown>; actuator_ids?: string[]; variant_name?: string; expected_robot_id?: string },
   ) =>
     requestJson<{
       robot: RobotSpec
@@ -324,7 +325,7 @@ export const api = {
 
   getActiveEnv: () => requestJson<EnvironmentSpec>('/api/environments/active'),
 
-  updateActiveEnv: (env: EnvironmentSpec) =>
+  updateActiveEnv: (env: EnvironmentSpec | { real_world_scene_id: string }) =>
     requestJson<EnvironmentSpec>('/api/environments/active', {
       method: 'PUT',
       body: JSON.stringify(env),
@@ -395,12 +396,29 @@ export const api = {
       body: JSON.stringify(cfg),
     }),
   getRLStatus: () => requestJson<Record<string, unknown>>('/api/rl/status'),
-  startRL: (cfg?: Partial<RLConfig>) =>
-    requestJson<Record<string, unknown>>('/api/rl/start', {
-      method: 'POST',
-      body: JSON.stringify(cfg ?? {}),
-      timeoutMs: 20000,
-    }),
+  startRL: async (cfg?: Partial<RLConfig>) => {
+    let status: Record<string, unknown>
+    try {
+      status = await requestJson<Record<string, unknown>>('/api/rl/start', {
+        method: 'POST',
+        body: JSON.stringify(cfg ?? {}),
+        timeoutMs: 45000,
+      })
+    } catch (error) {
+      // A slow or interrupted response can arrive after the server started.
+      if (!(error instanceof TypeError) && !(error instanceof Error && error.message === 'Request timed out')) {
+        throw error
+      }
+      const live = await requestJson<Record<string, unknown>>('/api/rl/status', { timeoutMs: 5000 }).catch(() => null)
+      if (live?.mode !== 'training') throw error
+      return live
+    }
+    if (status.mode !== 'training') {
+      const remote = status.remote_job as { error?: string; message?: string } | undefined
+      throw new Error(remote?.error || remote?.message || `Training returned mode "${String(status.mode)}".`)
+    }
+    return status
+  },
   pauseRL: () => requestJson<Record<string, unknown>>('/api/rl/pause', { method: 'POST' }),
   resumeRL: () => requestJson<Record<string, unknown>>('/api/rl/resume', { method: 'POST' }),
   stopRL: async () => {

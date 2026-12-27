@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.ai.lucia import agent, llm
 from backend.ai.lucia.attachments import resolve_many, save_attachment
-from backend.ai.model_routes import available_routes, paid_allowed_on_server
 from backend.ai.router import _enforce_rate_limit
 from backend.config import AI_MAX_PROMPT_CHARS, AI_RATE_LIMIT_PER_DAY, AI_RATE_LIMIT_PER_MIN, is_public_mode
 
@@ -57,70 +56,22 @@ def _stream(gen: AsyncIterator[str]) -> StreamingResponse:
 @lucia_router.get("/status")
 async def status(refresh: bool = False) -> Dict[str, Any]:
     connection = llm.resolve_connection()
-    local_llm_detected = False
-
     if connection.kind == "lucagate":
         health = await llm.check_lucagate_health(force=refresh)
         reachable = bool(health.get("reachable"))
         models = ["Nemotron 3 Ultra Free", "Nemotron 3.5 Super VL Free", "GLM 5.3 Free"]
-        active_models = [llm.short_model(m) for m in (health.get("models") or [])] or models
+        active_models = [llm.short_model(m) for m in (health.get("models") or [])] if reachable else []
         detail = str(health.get("detail") or "Free Lucia routes through LucaGate.")
-    elif connection.kind == "relay":
-        health = await llm.check_relay_health(force=refresh)
-        reachable = bool(health.get("reachable"))
-        if not reachable and not is_public_mode():
-            local_conn = await llm.probe_local_llm(force=refresh)
-            if local_conn is not None:
-                connection = local_conn
-                local_llm_detected = True
-        if connection.kind == "relay":
-            models = ["DeepSeek-V4.1-Flash", "Nemotron 3.5 Super VL", "Nemotron 3.5 Lightning"]
-            active_models = [llm.short_model(m) for m in (health.get("models") or [])] or models
-            detail = str(health.get("detail") or "")
-        else:
-            models = [llm.short_model(connection.model or connection.provider)]
-            active_models = list(models)
-            reachable = True
-            detail = f"Using local {connection.provider} ({connection.model})."
-    elif connection.kind == "triad":
-        models = ["DeepSeek-V4.1-Flash", "Nemotron 3.5 Super VL", "Nemotron 3.5 Lightning"]
-        seen_models: List[str] = []
-        allow_paid = paid_allowed_on_server()
-        for role in ("analyst", "math", "builder"):
-            for _, model_id, _ in available_routes(role, allow_paid=allow_paid)[:1]:
-                sm = llm.short_model(model_id)
-                if sm and sm not in seen_models:
-                    seen_models.append(sm)
-        active_models = seen_models or models
-        reachable = bool(seen_models)
-        detail = f"Using configured API keys ({len(active_models)} active model(s))."
-    elif connection.kind == "offline":
-        if not is_public_mode():
-            local_conn = await llm.probe_local_llm(force=refresh)
-            if local_conn is not None:
-                connection = local_conn
-                local_llm_detected = True
-        if connection.kind == "local":
-            models = [llm.short_model(connection.model or connection.provider)]
-            active_models = list(models)
-            reachable = True
-            detail = f"Using local {connection.provider} ({connection.model})."
-        else:
-            models = []
-            active_models = []
-            reachable = False
-            detail = "Built-in local assistant is active. Use Default (LucaGate), add a BYOK API key, or run local Ollama in Settings for full AI."
-    elif connection.kind == "local":
-        local_llm_detected = True
+    elif connection.kind == "byok":
         models = [llm.short_model(connection.model or connection.provider)]
         active_models = list(models)
         reachable = True
-        detail = f"Using local {connection.provider} ({connection.model})."
+        detail = f"Using BYOK ({connection.provider})."
     else:
-        models = [llm.short_model(connection.model or connection.provider)]
-        active_models = list(models)
-        reachable = True
-        detail = f"Using {connection.kind} ({connection.provider})."
+        models = []
+        active_models = []
+        reachable = False
+        detail = "Built-in assistant is active. Select Default (LucaGate) or configure a BYOK provider for model access."
     return {
         "name": "Lucia",
         "connection": connection.kind,
@@ -129,7 +80,7 @@ async def status(refresh: bool = False) -> Dict[str, Any]:
         "active_models": active_models,
         "reachable": reachable,
         "builtin_ready": True,
-        "local_llm_detected": local_llm_detected,
+        "local_llm_detected": connection.kind == "byok" and connection.provider == "ollama",
         "detail": detail,
         "modes": list(agent.MODES),
         "efforts": list(agent.EFFORTS),

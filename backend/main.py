@@ -416,6 +416,7 @@ async def get_robot_catalog(
 
 
 class CustomizeComponentRequest(BaseModel):
+    expected_robot_id: Optional[str] = None
     params: Dict[str, Any] = Field(default_factory=dict)
     actuator_ids: Optional[List[str]] = None
     variant_name: Optional[str] = None
@@ -445,6 +446,8 @@ async def customize_active_robot_component(
     component_id: str,
     body: CustomizeComponentRequest,
 ) -> Dict[str, Any]:
+    if body.expected_robot_id is not None and body.expected_robot_id != app.state.active_robot.id:
+        raise HTTPException(status_code=409, detail="The active robot changed. Open the new robot in Studio to edit it.")
     try:
         updated, diff = apply_component_customization(
             app.state.active_robot,

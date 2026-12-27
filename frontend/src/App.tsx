@@ -216,7 +216,7 @@ export function App() {
   }, [setActiveStage])
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-black text-ink">
+    <div className="studio-workspace flex h-dvh w-screen flex-col overflow-hidden text-ink">
       <GlassStyles />
       <TopBar onOpenGuide={() => openGuide('quick-start')} guideOpen={guideOpen} />
       <OnboardingBanner

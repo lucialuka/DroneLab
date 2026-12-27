@@ -350,32 +350,20 @@ export function EnvironmentPanel() {
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Primary Hero CTA: Select on 3D Globe */}
       <button
         type="button"
         onClick={() => handleOpenGlobe()}
         aria-label="Select on 3D Globe"
-        className="group relative flex min-h-[60px] w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-emerald-300/60 bg-gradient-to-r from-emerald-500 via-emerald-400 to-cyan-400 px-4 py-3.5 text-left text-[#03130f] shadow-[0_8px_28px_-6px_rgba(16,185,129,0.55),inset_0_1px_0_rgba(255,255,255,0.45)] transition-all duration-150 hover:shadow-[0_10px_32px_-4px_rgba(34,211,238,0.6),inset_0_1px_0_rgba(255,255,255,0.6)] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 active:scale-[0.99]"
+        className="studio-glass group flex min-h-17 w-full cursor-pointer items-center gap-3 rounded-2xl border border-emerald-500/35 px-4 py-3 text-left text-ink transition-colors hover:border-emerald-400/70"
       >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-[#03130f]">
-            <HugeiconsIcon icon={Globe02Icon} className="size-6" />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-[14px] leading-tight font-bold tracking-[-0.015em]">
-              Select on 3D Globe
-            </div>
-            <div className="mt-0.5 truncate text-[11px] font-medium text-[#03130f]/80">
-              Pick any location on Earth to build a 3D world
-            </div>
-          </div>
-        </div>
-        <span
-          aria-hidden
-          className="shrink-0 text-[16px] font-bold transition-transform duration-150 group-hover:translate-x-0.5"
-        >
-          →
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-go text-go-ink">
+          <HugeiconsIcon icon={Globe02Icon} className="size-6" />
         </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-serif-display text-[19px] leading-tight">Select on 3D Globe</span>
+          <span className="mt-1 block text-xs text-muted">Choose an area to load into the simulator</span>
+        </span>
+        <span aria-hidden className="text-ink/70">→</span>
       </button>
 
       {/* Active World Header */}

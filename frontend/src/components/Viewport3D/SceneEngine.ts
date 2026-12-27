@@ -152,6 +152,7 @@ export class SceneEngine {
 
   // Pointer click detection for nav raycasting
   private downX = 0
+  private downPointerId: number | null = null
   private downY = 0
   private raycaster = new THREE.Raycaster()
   private pointerNdc = new THREE.Vector2()
@@ -319,6 +320,7 @@ export class SceneEngine {
     this.canvas.addEventListener('wheel', this.handleWheel, { passive: false })
     window.addEventListener('pointermove', this.handlePointerMove)
     window.addEventListener('pointerup', this.handlePointerUp)
+    window.addEventListener('pointercancel', this.handlePointerCancel)
     window.addEventListener('keydown', this.handleKeyDown)
     window.addEventListener('keyup', this.handleKeyUp)
     window.addEventListener('blur', this.handleBlur)
@@ -364,7 +366,7 @@ export class SceneEngine {
 
   private handleKeyDown = (e: KeyboardEvent) => {
     if (this.cameraMode !== 'freefly' || this.stage === 'device') return
-    if (this.isManualDroneLocked()) return
+    if (this.stage !== 'world' && this.isManualDroneLocked()) return
     if (e.target instanceof HTMLElement && (IGNORED_INPUT_TAGS.has(e.target.tagName) || e.target.isContentEditable)) {
       return
     }
@@ -391,9 +393,12 @@ export class SceneEngine {
     this.freeflyKeys.clear()
     this.freeflyVelocity.set(0, 0, 0)
     this.freeflyLooking = false
+    this.downPointerId = null
   }
 
   private handlePointerDown = (e: PointerEvent) => {
+    if (!e.isPrimary) return
+    this.downPointerId = e.pointerId
     this.downX = e.clientX
     this.downY = e.clientY
     this.camAnimActive = false
@@ -405,7 +410,7 @@ export class SceneEngine {
   }
 
   private handlePointerMove = (e: PointerEvent) => {
-    if (!this.freeflyLooking || this.cameraMode !== 'freefly') return
+    if (e.pointerId !== this.downPointerId || !this.freeflyLooking || this.cameraMode !== 'freefly') return
     const dx = e.clientX - this.lastPointerX
     const dy = e.clientY - this.lastPointerY
     this.lastPointerX = e.clientX
@@ -480,6 +485,8 @@ export class SceneEngine {
   }
 
   private handlePointerUp = (e: PointerEvent) => {
+    if (e.pointerId !== this.downPointerId) return
+    this.downPointerId = null
     this.freeflyLooking = false
     if (e.button !== 0) return
     if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 5) return
@@ -556,6 +563,12 @@ export class SceneEngine {
       ]
       this.onNavClickWaypoint?.(enu)
     }
+  }
+
+  private handlePointerCancel = (e: PointerEvent) => {
+    if (e.pointerId !== this.downPointerId) return
+    this.downPointerId = null
+    this.freeflyLooking = false
   }
 
   private handleResize(): void {
@@ -720,15 +733,19 @@ export class SceneEngine {
 
   private applyControlsConfigForStage(): void {
     const isDevice = this.stage === 'device'
+    const topView = this.stage === 'world' && this.cameraMode === 'topdown'
     this.controls.enableDamping = true
-    this.controls.dampingFactor = 0.08
+    this.controls.dampingFactor = isDevice ? 0.08 : 0.14
     this.controls.rotateSpeed = 0.72
-    this.controls.zoomSpeed = 1.15
+    this.controls.zoomSpeed = 0.95
     this.controls.panSpeed = 1.0
     this.controls.zoomToCursor = true
     this.controls.screenSpacePanning = isDevice
-    this.controls.minPolarAngle = isDevice ? 0.05 : 0.02
-    this.controls.maxPolarAngle = isDevice ? Math.PI * 0.92 : Math.PI * 0.492
+    this.controls.mouseButtons.LEFT = topView ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
+    this.controls.touches.ONE = topView ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE
+    this.controls.enableRotate = !topView
+    this.controls.minPolarAngle = topView ? 0.001 : isDevice ? 0.05 : 0.02
+    this.controls.maxPolarAngle = topView ? 0.001 : isDevice ? Math.PI * 0.92 : Math.PI * 0.492
   }
 
   private sampleGroundHeightAtThree(x: number, z: number): number {
@@ -784,7 +801,9 @@ export class SceneEngine {
 
   private snapWorldTopDown(): void {
     const t = this.controls.target
-    const height = this.realWorldRenderer ? 140 : 65
+    const [width, depth] = this.rwSceneData?.size_m ?? [100, 100]
+    const halfVisibleSpan = Math.max(width / Math.max(this.camera.aspect, 0.25), depth) / 2
+    const height = halfVisibleSpan / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 1.12
     const groundY = this.sampleGroundHeightAtThree(t.x, t.z)
     this.camAnimActive = false
     this.camera.position.set(t.x, Math.max(groundY + height, t.y + height), t.z + 0.01)
@@ -832,7 +851,7 @@ export class SceneEngine {
         return
       }
       const rwSpan = this.rwSceneData
-        ? Math.min(800, Math.max(220, Math.max(this.rwSceneData.size_m[0], this.rwSceneData.size_m[1]) * 0.45))
+        ? Math.max(40, Math.max(this.rwSceneData.size_m[0], this.rwSceneData.size_m[1]) * 0.83)
         : Math.min(180, Math.max(60, (this.envSpec.terrain?.size_m ?? 200) * 0.48))
       this.camera.position.set(
         spawn.x + rwSpan * 0.52,
@@ -1026,6 +1045,7 @@ export class SceneEngine {
     this.cameraMode = mode
     this.camAnimActive = false
     this.freeflyVelocity.set(0, 0, 0)
+    this.applyControlsConfigForStage()
     if (mode === 'freefly') {
       this.syncFreeflyAnglesFromCamera()
       this.controls.enabled = false
@@ -1094,7 +1114,7 @@ export class SceneEngine {
       this.camera.quaternion.setFromEuler(this.tmpEuler)
 
       const desiredVel = this.tmpVec.set(0, 0, 0)
-      if (!this.isManualDroneLocked()) {
+      if (this.stage === 'world' || !this.isManualDroneLocked()) {
         const groundAtCam = this.sampleGroundHeightAtThree(this.camera.position.x, this.camera.position.z)
         const altAbove = Math.max(10, Math.abs(this.camera.position.y - groundAtCam))
         const speed = THREE.MathUtils.clamp(altAbove * 0.65, 22, 180) * this.freeflySpeedMultiplier
@@ -1316,6 +1336,7 @@ export class SceneEngine {
     this.canvas.removeEventListener('wheel', this.handleWheel)
     window.removeEventListener('pointermove', this.handlePointerMove)
     window.removeEventListener('pointerup', this.handlePointerUp)
+    window.removeEventListener('pointercancel', this.handlePointerCancel)
     window.removeEventListener('keydown', this.handleKeyDown)
     window.removeEventListener('keyup', this.handleKeyUp)
     window.removeEventListener('blur', this.handleBlur)

@@ -448,9 +448,9 @@ def _build_component_descriptor(robot: RobotSpec, cid: str, overrides: Dict[str,
 
     if cid in ("frame", "fuselage", "hull", "chassis", "torso"):
         params = [
-            _num_param("length_m", "Length", dims[0], 0.05, 8.0, 0.01, "m"),
-            _num_param("width_m", "Width", dims[1], 0.05, 8.0, 0.01, "m"),
-            _num_param("height_m", "Height", dims[2], 0.02, 4.0, 0.01, "m"),
+            _num_param("length_m", "Length", dims[0], 0.05, 8.0, 0.001, "m"),
+            _num_param("width_m", "Width", dims[1], 0.05, 8.0, 0.001, "m"),
+            _num_param("height_m", "Height", dims[2], 0.02, 4.0, 0.001, "m"),
             _num_param("mass_kg", "Airframe / Body Mass", robot.mass_kg, 0.02, 500.0, 0.05, "kg"),
         ]
         if cid == "hull":

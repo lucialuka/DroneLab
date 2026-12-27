@@ -172,17 +172,17 @@ def _sample_mosaic_to_bbox(
     cols: int,
 ) -> np.ndarray:
     """Sample a stitched north-up Terrarium mosaic onto exact south-up (rows, cols) bbox grid via bicubic."""
-    fx0, fy0 = latlon_to_tile_float(north, west, zoom)
-    fx1, fy1 = latlon_to_tile_float(south, east, zoom)
+    fx0, _ = latlon_to_tile_float(north, west, zoom)
+    fx1, _ = latlon_to_tile_float(south, east, zoom)
 
     px0 = (fx0 - tx0) * 256.0
     px1 = (fx1 - tx0) * 256.0
-    py0 = (fy0 - ty0) * 256.0
-    py1 = (fy1 - ty0) * 256.0
 
-    # Row 0 = SOUTH (py1), Row (rows-1) = NORTH (py0)
-    # Col 0 = WEST (px0), Col (cols-1) = EAST (px1)
-    y_coords = np.linspace(py1, py0, rows, dtype=np.float64)
+    # The physics grid has equally spaced south-to-north rows in the local
+    # frame. Project each corresponding latitude into the source tile space.
+    latitudes = np.deg2rad(np.clip(np.linspace(south, north, rows), -85.05112878, 85.05112878))
+    y_tiles = 0.5 * (1.0 - np.arcsinh(np.tan(latitudes)) / np.pi) * (2 ** zoom)
+    y_coords = (y_tiles - ty0) * 256.0
     x_coords = np.linspace(px0, px1, cols, dtype=np.float64)
     y_coords = np.clip(y_coords, 0.0, mosaic.shape[0] - 1.0)
     x_coords = np.clip(x_coords, 0.0, mosaic.shape[1] - 1.0)
@@ -463,9 +463,8 @@ async def build_terrain(
                     iy = ty - ty0
                     mosaic[iy * 256 : (iy + 1) * 256, ix * 256 : (ix + 1) * 256] = decode_terrarium_png(raw)
                 resampled = _sample_mosaic_to_bbox(mosaic, tx0, ty0, zoom, south, west, north, east, rows, cols)
-                smoothed_land = gaussian_filter(resampled, sigma=0.7, mode="nearest")
                 fused_abs, bathy_meta = fuse_topobathymetry(
-                    smoothed_land,
+                    resampled,
                     bathy_abs,
                     center_lat=clat,
                     center_lon=clon,
@@ -494,6 +493,7 @@ async def build_terrain(
                 "min_z": round(sampler.min_z, 3),
                 "max_z": round(sampler.max_z, 3),
                 "source": src_label,
+                "sample_grid": "linear_latitude",
                 "bathymetry": bathy_meta,
             }
             if progress_cb:

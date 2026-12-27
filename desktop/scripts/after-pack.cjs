@@ -8,7 +8,11 @@ exports.default = async function afterPack(context) {
   const resources = mac
     ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
-  for (const file of ['python/bin/python3', 'app/backend/desktop_server.py', 'ui/index.html']) {
+  const runtime = path.join(resources, 'engine', 'python');
+  const pythonFiles = fs.existsSync(path.join(runtime, 'bin', 'python3'))
+    ? ['python/bin/python3']
+    : ['python/arm64/bin/python3', 'python/x64/bin/python3'];
+  for (const file of [...pythonFiles, 'app/backend/desktop_server.py', 'ui/index.html']) {
     if (!fs.existsSync(path.join(resources, 'engine', file))) {
       throw new Error(`Engine is missing ${file}. Run: node scripts/build-engine.mjs --arch <arch>`);
     }

@@ -4,7 +4,7 @@
 
 # DroneLab
 
-### Fly, train, and reshape robots in a living 3D studio — right in your Mac.
+## Fly, train, and reshape robots in a living 3D studio — right in your Mac.
 
 <p>
   <a href="README.md"><strong>English</strong></a> ·
@@ -12,16 +12,16 @@
 </p>
 
 <p>
-  <a href="https://dronelab-web.lucaf.me"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: dronelab-web.lucaf.me" /></a>
-  <a href="https://github.com/lucialuka/DroneLab/releases"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
+  <a href="https://lucaf.me/DroneLab/"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: lucaf.me/DroneLab/" /></a>
+  <a href="https://lucaf.me/DroneLab/download/"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
   <img src="docs/assets/badges/robots-en.svg" alt="Robots: 92 designs" />
   <img src="docs/assets/badges/earth-en.svg" alt="Worlds: 3D Real Earth" />
   <img src="docs/assets/badges/lucia-en.svg" alt="AI Co-Pilot: Lucia" />
 </p>
 
 <p>
-  <a href="https://dronelab-web.lucaf.me"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/lucialuka/DroneLab/releases"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
+  <a href="https://lucaf.me/DroneLab/"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
+  <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
   <a href="docs/dronelab_demo.mp4"><strong>🎬 Watch Full HD Demo</strong></a>
 </p>
 
@@ -39,7 +39,7 @@
 
 ## 🔥 Why You'll Love DroneLab
 
-- **92 Drone/Robot Classes** — Start with the **Holybro X500 V2** or browse 63 designs in **Device → Fleet → Warehouse**. The full catalog includes 36 sourced 3D meshes. And if you have your own design or customized from those **92** classes, you can bring your own design or adjust those existing drones/robots right in the app!
+- **92 Drone/Robot Classes** — Start with the **Holybro X500 V2** or browse the stock designs in **Device → Warehouse**. The full catalog includes 36 sourced 3D meshes. And if you have your own design or customized from those **92** classes, you can bring your own design or adjust those existing drones/robots right in the app!
 <br>
 - **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas or use the interactive 3D Earth picker to load real terrain and local atmospheric conditions.
 <br>
@@ -84,6 +84,13 @@
   </tr>
 </table>
 
+```mermaid
+flowchart LR
+  Robot["Choose a robot in Warehouse"] --> World["Load an area in World"]
+  World --> Goals["Choose goals and weights in Model"]
+  Goals --> Run["Start Online RL"]
+  Run --> Data["Inspect and export in Dataset"]
+```
 
 
 ---
@@ -94,13 +101,15 @@ Choose whichever way fits you best — no complicated setup required.
 
 ### Option 1: Open in Your Browser *(Fastest)*
 
-Head straight to **[dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)** and start flying the default X500 immediately. Nothing to install.
+Head straight to **[lucaf.me/DroneLab/](https://lucaf.me/DroneLab/)** and start flying the default X500 immediately. Nothing to install.
 
 ### Option 2: Native Mac App *(Recommended for Local Power)*
 
 Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
 
-Source version **v1.2.3** · [Release notes](docs/releases/v1.2.3.md)
+Source version **v1.2.4** · [Release notes](docs/releases/v1.2.4.md)
+
+[Download the latest macOS installer](https://lucaf.me/DroneLab/download/) for Apple silicon and Intel.
 
 | Mac Architecture | Latest Published Installer |
 | :--- | :--- |
@@ -109,13 +118,9 @@ Source version **v1.2.3** · [Release notes](docs/releases/v1.2.3.md)
 
 
 <details>
-<summary><strong>macOS Gatekeeper tip</strong> (if macOS blocks the first launch)</summary>
+<summary><strong>macOS first launch</strong></summary>
 
-Right-click `DroneLab.app` in Applications and choose **Open**, or run once in Terminal:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/DroneLab.app
-```
+The installers use ad hoc signatures. If macOS asks you to approve the first launch, review the release and checksum before confirming in Privacy & Security.
 
 See [`docs/DESKTOP.md`](docs/DESKTOP.md) for full Mac app details and release checksums.
 </details>

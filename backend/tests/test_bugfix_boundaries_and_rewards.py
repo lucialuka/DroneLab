@@ -89,6 +89,7 @@ def test_aerial_ground_boundaries_and_no_bounce() -> None:
     eng_ok.quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
     eng_ok._resolve_contacts(1.0 / 240.0)
     assert eng_ok.crashed is False
+    assert eng_ok.vel[2] == pytest.approx(0.0, abs=1e-10)
 
     # 2. Hard vertical landing >= 2.8 m/s crashes with zero bounce (no positive vz rebound)
     eng_hard = PhysicsEngine(robot, _flat_env())

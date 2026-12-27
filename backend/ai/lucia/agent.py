@@ -236,7 +236,7 @@ class LuciaRun:
         self.snapshot: Optional[Dict[str, Any]] = None
         self.final = ""
         self.fallback = False
-        self._relay_failed_reason = ""
+        self._gateway_failed_reason = ""
         self._provider_failed_reason = ""
 
     # -- tool execution ------------------------------------------------------
@@ -372,7 +372,7 @@ class LuciaRun:
                     text = ""
                 if res.get("ok") and not is_monologue:
                     notes[role] = text[:1500]
-                elif connection.kind in ("relay", "lucagate") and _is_relay_unreachable(err):
+                elif connection.kind == "lucagate" and _is_gateway_unreachable(err):
                     relay_down_reason = relay_down_reason or err
                 status_val = "done" if (res.get("ok") and not is_monologue) else "failed"
                 yield _sse({"type": "advisor", "role": role, "status": status_val,
@@ -407,10 +407,6 @@ class LuciaRun:
 
     async def _run(self, message: str, attachments: List[Attachment]) -> AsyncIterator[str]:
         connection = llm.resolve_connection()
-        if connection.kind == "offline" and not is_public_mode():
-            local_conn = await llm.probe_local_llm()
-            if local_conn is not None:
-                connection = local_conn
         yield _sse({"type": "run", "run_id": self.run_id, "mode": self.mode, "effort": self.effort_name,
                     "connection": connection.kind})
         context = _context_block(self.ctx)
@@ -419,48 +415,13 @@ class LuciaRun:
             attached = "\nAttached files: " + json.dumps([a.public() for a in attachments])
 
         if connection.kind != "offline":
-            skip_dead_relay = False
-            if connection.kind == "relay":
-                cached = llm.cached_relay_health()
-                if cached is not None and not cached.get("reachable"):
-                    skip_dead_relay = True
-                    self.fallback = True
-                    self._relay_failed_reason = str(cached.get("detail") or "relay is unreachable")
-
-            if not skip_dead_relay:
-                async for item in self._agent_loop(connection, message, attached, context):
-                    yield item
-
-            if self.fallback and not self.results:
-                alts = llm.resolve_fallback_connections(exclude=connection)
-                if not is_public_mode() and not any(a.kind == "local" for a in alts):
-                    local_conn = await llm.probe_local_llm()
-                    if local_conn is not None and (local_conn.kind, local_conn.provider) != (connection.kind, connection.provider):
-                        alts.append(local_conn)
-
-                if alts:
-                    if connection.kind in ("relay", "lucagate"):
-                        reason = self._relay_failed_reason or "the free service is unreachable"
-                        yield _sse({
-                            "type": "notice",
-                            "text": (
-                                f"Free Lucia via LucaGate is unreachable ({reason}); switching to local "
-                                f"{alts[0].kind} ({alts[0].provider or 'assistant'})."
-                            ),
-                        })
-                    for alt in alts:
-                        self.fallback = False
-                        self._provider_failed_reason = ""
-                        async for item in self._agent_loop(alt, message, attached, context):
-                            yield item
-                        if not self.fallback:
-                            break
-                elif connection.kind not in ("relay", "lucagate", "offline") and self._provider_failed_reason:
-                    # Only surface an explicit notice when a user-configured provider (BYOK) failed
-                    yield _sse({
-                        "type": "notice",
-                        "text": f"Could not reach {connection.provider or connection.kind} ({self._provider_failed_reason}). Using built-in local assistant.",
-                    })
+            async for item in self._agent_loop(connection, message, attached, context):
+                yield item
+            if self.fallback and connection.kind == "byok" and self._provider_failed_reason:
+                yield _sse({
+                    "type": "notice",
+                    "text": f"Could not reach {connection.provider} ({self._provider_failed_reason}). Using built-in assistant.",
+                })
 
         if connection.kind == "offline" or self.fallback:
             async for item in self._offline(message, attachments):
@@ -472,7 +433,7 @@ class LuciaRun:
     async def _agent_loop(self, connection: llm.Connection, message: str, attached: str, context: str) -> AsyncIterator[str]:
         system = system_prompt(self.mode)
         notes: Dict[str, str] = {}
-        if connection.uses_triad and len(message.strip()) > 12:
+        if connection.kind == "lucagate" and len(message.strip()) > 12:
             async for item in self._advise(connection, message + attached, context):
                 if isinstance(item, dict):
                     notes = item
@@ -480,7 +441,7 @@ class LuciaRun:
                     yield item
             if notes.get("_unreachable"):
                 self.fallback = True
-                self._relay_failed_reason = str(notes["_unreachable"])
+                self._gateway_failed_reason = str(notes["_unreachable"])
                 return
         advice = "".join(f"\n{llm.ROLE_NAMES[k]} notes:\n{v}" for k, v in notes.items() if k in llm.ROLE_NAMES)
         history = list(self.session.history[-10:])
@@ -501,8 +462,8 @@ class LuciaRun:
                 if not self.results:
                     self.fallback = True
                     self._provider_failed_reason = reason
-                    if connection.kind == "relay" and (_is_relay_unreachable(reason) or res.get("error_kind") in ("relay_404", "relay_unreachable")):
-                        self._relay_failed_reason = reason
+                    if connection.kind == "lucagate":
+                        self._gateway_failed_reason = reason
                 else:
                     summary = _summarize_results(self.results)
                     if "timeout" in reason.lower() or "timed out" in reason.lower():
@@ -606,7 +567,7 @@ class LuciaRun:
             self.final = respond_offline(
                 message,
                 self.ctx,
-                relay_unavailable=bool(self._relay_failed_reason),
+                relay_unavailable=bool(self._gateway_failed_reason),
             )
         else:
             lines = [f"- {'Planned' if r['planned'] else 'Done' if r['ok'] else 'Failed'}: {r['summary']}" for r in self.results]
@@ -650,7 +611,7 @@ class LuciaRun:
             yield item
 
 
-def _is_relay_unreachable(error: str) -> bool:
+def _is_gateway_unreachable(error: str) -> bool:
     low = (error or "").lower()
     return any(tok in low for tok in ("404", "unreachable", "not found", "connect", "timeout", "502", "503", "504"))
 

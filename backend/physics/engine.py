@@ -1345,7 +1345,8 @@ class PhysicsEngine:
                     self.vel *= 0.2
                     self.omega *= 0.2
                 else:
-                    e = float(np.clip(self.robot.restitution, 0.0, 0.6))
+                    # Landing gear on an aircraft absorbs a gentle touchdown.
+                    e = 0.0 if is_aerial else float(np.clip(self.robot.restitution, 0.0, 0.6))
                     _apply_sphere_impulse(n, vn, e)
             elif self.crashed and is_aerial:
                 self.vel *= 0.2

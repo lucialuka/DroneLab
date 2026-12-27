@@ -244,7 +244,7 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
       )}
       <HudOverlay
         onResetCamera={handleResetCamera}
-        studioOpen={studioOpen}
+        studioOpen={studioOpen && selectedComponentId !== null}
         onOpenStudio={handleOpenStudio}
       />
       {activeStage === 'device' && (

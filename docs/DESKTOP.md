@@ -1,14 +1,15 @@
 # DroneLab Desktop for macOS
 
-DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.2.3**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
+DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.2.4**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
 
+- [Download for this device](https://lucaf.me/DroneLab/download/)
 - [Download for Apple Silicon](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg)
 - [Download for Intel](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg)
 - [Browse releases and checksums](https://github.com/lucialuka/DroneLab/releases)
 
 ## Install and launch
 
-1. Download the installer for your Mac's processor. In **Apple menu → About This Mac**, look for an Apple chip or an Intel processor.
+1. Open the download page for the universal installer. For a smaller download, select the Apple silicon or Intel installer for your Mac.
 2. Open the `.dmg` and drag **DroneLab** to **Applications**.
 3. Open DroneLab from Applications. The app starts its bundled engine; a separate terminal or server is not needed.
 4. If macOS blocks a build, review the release and signature information, then use the macOS security prompt to open it if you trust the download.
@@ -59,7 +60,7 @@ bash desktop/scripts/release.sh patch  # alternatively minor, major, or an expli
 git push --follow-tags
 ```
 
-The push triggers `.github/workflows/release-desktop.yml`, which builds both architectures and publishes installers, ZIP archives, checksums, and stable download aliases. The workflow uses matching notes in `docs/releases/` when available. See [v1.2.3 release notes](releases/v1.2.3.md), [v1.2.2 notes](releases/v1.2.2.md), and the historical [v1.2.1 notes](releases/v1.2.1.md).
+The push triggers `.github/workflows/release-desktop.yml`, which builds both architectures and publishes installers, ZIP archives, checksums, and stable download aliases. The workflow uses matching notes in `docs/releases/` when available. See [v1.2.4 release notes](releases/v1.2.4.md), [v1.2.2 notes](releases/v1.2.2.md), and the historical [v1.2.1 notes](releases/v1.2.1.md).
 
 ### Signing and notarization
 

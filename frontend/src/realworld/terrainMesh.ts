@@ -3,6 +3,7 @@ import { resolveAssetUrl } from '@/lib/runtimeConfig'
 import type { ShaderMode } from '@/types/dronelab'
 import type { RealWorldBathymetry, RealWorldQuality, RealWorldScene } from '@/types/realworld'
 import { generateFixtureImageryDataUrl } from './fixtures/demoScene'
+import { MAX_MAP_LATITUDE } from './geo'
 
 export interface RealWorldTerrainRig {
   group: THREE.Group
@@ -24,6 +25,11 @@ function qualityStride(cols: number, rows: number, quality: RealWorldQuality): n
     quality === 'low' ? 129 : quality === 'medium' ? 257 : quality === 'high' ? 513 : 1025
   if (maxDim <= target) return 1
   return Math.max(1, Math.ceil((maxDim - 1) / (target - 1)))
+}
+
+function mercatorNorthing(lat: number): number {
+  const clamped = Math.max(-MAX_MAP_LATITUDE, Math.min(MAX_MAP_LATITUDE, lat))
+  return Math.asinh(Math.tan(THREE.MathUtils.degToRad(clamped)))
 }
 
 /**
@@ -77,17 +83,24 @@ export function buildRealWorldTerrain(
   const sampleZ = makeTerrainSampler(heights, cols, rows, sizeX, sizeY)
 
   const stride = qualityStride(cols, rows, quality)
-  const outCols = Math.max(2, Math.floor((cols - 1) / stride) + 1)
-  const outRows = Math.max(2, Math.floor((rows - 1) / stride) + 1)
+  const outCols = Math.max(2, Math.ceil((cols - 1) / stride) + 1)
+  const outRows = Math.max(2, Math.ceil((rows - 1) / stride) + 1)
 
   const vertCount = outCols * outRows
   const positions = new Float32Array(vertCount * 3)
   const uvs = new Float32Array(vertCount * 2)
+  const { south, north } = sceneData.bbox
+  const southMercator = mercatorNorthing(south)
+  const imagerySpan = mercatorNorthing(north) - southMercator
+  const projectImageryRows = sceneData.terrain.sample_grid === 'linear_latitude' && imagerySpan > 0
 
   for (let r = 0; r < outRows; r++) {
     const srcR = r === outRows - 1 ? rows - 1 : r * stride
     const v = srcR / (rows - 1) // 0 = south, 1 = north
     const yEnu = -halfY + v * sizeY
+    const imageV = projectImageryRows
+      ? (mercatorNorthing(south + v * (north - south)) - southMercator) / imagerySpan
+      : v
     for (let c = 0; c < outCols; c++) {
       const srcC = c === outCols - 1 ? cols - 1 : c * stride
       const u = srcC / (cols - 1) // 0 = west, 1 = east
@@ -100,7 +113,7 @@ export function buildRealWorldTerrain(
       positions[idx * 3 + 2] = -yEnu
       // Satellite imagery is north-up (standard Texture flipY=true maps v=1 to top/north, v=0 to bottom/south)
       uvs[idx * 2 + 0] = u
-      uvs[idx * 2 + 1] = v
+      uvs[idx * 2 + 1] = imageV
     }
   }
 

@@ -34,7 +34,6 @@ import type {
 } from '@/types/dronelab'
 
 type DeviceTab = 'fleet' | 'airframe' | 'power' | 'compute'
-type CatalogView = 'all' | 'warehouse'
 type CategoryFilterId = 'all' | 'multirotor' | 'vtol_wing' | 'legged' | 'rover' | 'marine'
 
 const CATEGORY_FILTERS: { id: CategoryFilterId; label: string }[] = [
@@ -84,7 +83,6 @@ export function DevicePanel() {
 
   const [tab, setTab] = useState<DeviceTab>('fleet')
   const [query, setQuery] = useState('')
-  const [catalogView, setCatalogView] = useState<CatalogView>('all')
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterId>('all')
   const [saving, setSaving] = useState(false)
   const [importingCad, setImportingCad] = useState(false)
@@ -126,7 +124,6 @@ export function DevicePanel() {
 
     return source.flatMap((family) => {
       const variants = family.variants.filter((variant) => {
-        if (catalogView === 'warehouse' && !variant.in_warehouse) return false
         if (!matchesCategoryFilter(variant.category, categoryFilter)) return false
         const searchable = [
           variant.id, variant.model_asset_source?.id, variant.name, variant.manufacturer, variant.category,
@@ -136,7 +133,7 @@ export function DevicePanel() {
       })
       return variants.length ? [{ ...family, variants, variant_count: variants.length }] : []
     })
-  }, [catalog, robotFamilies, query, categoryFilter, catalogView])
+  }, [catalog, robotFamilies, query, categoryFilter])
 
   const filteredVariantCount = useMemo(
     () => filteredFamilies.reduce((sum, f) => sum + f.variants.length, 0),
@@ -303,7 +300,7 @@ export function DevicePanel() {
         value={tab}
         onChange={setTab}
         options={[
-          { id: 'fleet', label: 'Fleet' },
+          { id: 'fleet', label: 'Warehouse' },
           { id: 'airframe', label: 'Airframe' },
           { id: 'power', label: 'Power' },
           { id: 'compute', label: 'Compute' },
@@ -326,22 +323,12 @@ export function DevicePanel() {
           {/* Catalog Picker */}
           <div className="flex flex-col gap-2">
             <SectionLabel
-              title="Drone Catalog"
+              title="Robot designs"
               badge={
                 <span className="font-mono text-[10px] text-faint">
                   {filteredFamilies.length} {filteredFamilies.length === 1 ? 'family' : 'families'} · {filteredVariantCount}
                 </span>
               }
-            />
-
-            <SegmentedBar<CatalogView>
-              ariaLabel="Design collection"
-              value={catalogView}
-              onChange={setCatalogView}
-              options={[
-                { id: 'all', label: 'All designs' },
-                { id: 'warehouse', label: 'Warehouse' },
-              ]}
             />
 
             <div className="flex flex-wrap gap-1">

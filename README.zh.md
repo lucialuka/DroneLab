@@ -4,7 +4,7 @@
 
 # DroneLab
 
-### 在灵动的 3D 工作室中试飞、训练并重塑机器人 —— 打开浏览器或 Mac 即可起飞。
+## 在灵动的 3D 工作室中试飞、训练并重塑机器人 —— 打开浏览器或 Mac 即可起飞。
 
 <p>
   <a href="README.md">English</a> ·
@@ -12,16 +12,16 @@
 </p>
 
 <p>
-  <a href="https://dronelab-web.lucaf.me"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: dronelab-web.lucaf.me" /></a>
-  <a href="https://github.com/lucialuka/DroneLab/releases"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
+  <a href="https://lucaf.me/DroneLab/"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: lucaf.me/DroneLab/" /></a>
+  <a href="https://lucaf.me/DroneLab/download/"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
   <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：92 款仿真机型" />
   <img src="docs/assets/badges/earth-zh.svg" alt="真实世界: 3D 地球取景" />
   <img src="docs/assets/badges/lucia-zh.svg" alt="AI 副驾驶: Lucia" />
 </p>
 
 <p>
-  <a href="https://dronelab-web.lucaf.me"><strong>🚀 打开在线工作室</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/lucialuka/DroneLab/releases"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
+  <a href="https://lucaf.me/DroneLab/"><strong>🚀 打开在线工作室</strong></a> &nbsp;·&nbsp;
+  <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
   <a href="docs/dronelab_demo.mp4"><strong>🎬 观看高清演示视频</strong></a>
 </p>
 
@@ -39,7 +39,7 @@
 
 ## 🔥 为什么你会爱上 DroneLab
 
-- **92 款可直接仿真的机型** — 从 **Holybro X500 V2** 开始，或在 **Device → Fleet → Warehouse** 中浏览 63 款机型。完整目录包含 36 个来自上游项目的 3D 网格模型。如果你有自己的设计，或者在这92个类别的基础上做了定制，都可以直接在这个 App 里导入你的设计，或者直接调整现有的无人机/机器人！
+- **92 款可直接仿真的机型** — 从 **Holybro X500 V2** 开始，或在 **Device → Warehouse** 中浏览预设机型。完整目录包含 36 个来自上游项目的 3D 网格模型。如果你有自己的设计，或者在这92个类别的基础上做了定制，都可以直接在这个 App 里导入你的设计，或者直接调整现有的无人机/机器人！
 <br>
 - **真实地球 3D 飞行场** — 在 6 个预设场景中试飞，或通过 3D 地球仪加载真实地形及当地大气条件。
 <br>
@@ -84,6 +84,13 @@
   </tr>
 </table>
 
+```mermaid
+flowchart LR
+  Robot["在 Warehouse 选择机型"] --> World["在 World 加载地图区域"]
+  World --> Goals["在 Model 设置训练目标和权重"]
+  Goals --> Run["启动在线强化学习"]
+  Run --> Data["在 Dataset 查看并导出数据"]
+```
 
 
 ---
@@ -94,13 +101,15 @@
 
 ### 方式一：浏览器直接体验 *（最快）*
 
-直接打开 **[dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)**，无需任何安装，立刻在浏览器中试飞默认 X500 无人机。
+直接打开 **[lucaf.me/DroneLab/](https://lucaf.me/DroneLab/)**，无需任何安装，立刻在浏览器中试飞默认 X500 无人机。
 
 ### 方式二：原生 Mac 桌面应用 *（本地高性能推荐）*
 
 支持 macOS 12 及以上系统，内置独立仿真引擎。下载后拖入**应用程序**文件夹即可启动。
 
-源码版本 **v1.2.3** · [发布说明](docs/releases/v1.2.3.md)
+源码版本 **v1.2.4** · [发布说明](docs/releases/v1.2.4.md)
+
+[下载最新版 macOS 安装包](https://lucaf.me/DroneLab/download/)，支持 Apple 芯片和 Intel 芯片。
 
 | Mac 芯片架构 | 最新已发布安装包 |
 | :--- | :--- |
@@ -108,13 +117,9 @@
 | **Intel** (`x64`) | [下载 x64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
 
 <details>
-<summary><strong>macOS 首次打开提示（Gatekeeper）处理方法</strong></summary>
+<summary><strong>macOS 首次启动</strong></summary>
 
-如果系统提示未签名应用无法打开，请在「应用程序」中**右键点击** `DroneLab.app` 选择**打开**，或在终端执行一次：
-
-```bash
-xattr -dr com.apple.quarantine /Applications/DroneLab.app
-```
+安装包采用临时签名。如果 macOS 要求确认首次启动，请核对发布版本及校验值，然后在「隐私与安全性」中确认。
 
 更多桌面端说明与安装包校验信息见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。
 </details>

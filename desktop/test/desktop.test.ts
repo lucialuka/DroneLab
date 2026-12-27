@@ -52,6 +52,17 @@ test('engine layout: packaged apps only use the bundled engine', () => {
     exists: everything,
   });
   assert.equal(layout?.python, '/Applications/DroneLab.app/Contents/Resources/engine/python/bin/python3');
+  for (const arch of ['arm64', 'x64']) {
+    const universal = resolveEngineLayout({
+      packaged: true,
+      resourcesPath: '/r',
+      desktopDir: '/d',
+      arch,
+      exists: (p) => p !== '/r/engine/python/bin/python3',
+    });
+    assert.equal(universal?.python, `/r/engine/python/${arch}/bin/python3`);
+    assert.equal(universal?.appDir, '/r/engine/app');
+  }
   assert.equal(
     resolveEngineLayout({ packaged: true, resourcesPath: '/r', desktopDir: '/d', exists: () => false }),
     null

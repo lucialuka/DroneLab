@@ -13,10 +13,10 @@ function copyPath(src, dest) {
   fs.cpSync(src, dest, { recursive: true });
 }
 
-function copyReleaseArtifacts(fromDir, toDir) {
+function copyReleaseArtifacts(fromDir, toDir, include = () => true) {
   fs.mkdirSync(toDir, { recursive: true });
   const copied = [];
-  for (const name of fs.readdirSync(fromDir)) {
+  for (const name of fs.readdirSync(fromDir).filter(include)) {
     copyPath(path.join(fromDir, name), path.join(toDir, name));
     copied.push(name);
   }

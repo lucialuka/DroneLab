@@ -40,8 +40,13 @@ function complete(layout: EngineLayout, exists: (p: string) => boolean): boolean
 export function resolveEngineLayout(opts: ResolveOptions): EngineLayout | null {
   const exists = opts.exists ?? fs.existsSync;
   if (opts.packaged) {
-    const layout = bundled(path.join(opts.resourcesPath, 'engine'));
-    return complete(layout, exists) ? layout : null;
+    const root = path.join(opts.resourcesPath, 'engine');
+    const native = bundled(root);
+    const universal = {
+      ...native,
+      python: path.join(root, 'python', opts.arch ?? process.arch, 'bin', 'python3'),
+    };
+    return [native, universal].find((layout) => complete(layout, exists)) ?? null;
   }
   const repo = path.resolve(opts.desktopDir, '..');
   const candidates: EngineLayout[] = [

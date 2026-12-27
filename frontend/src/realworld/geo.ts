@@ -141,6 +141,8 @@ export function bboxDimensionsM(bbox: RealWorldBBox): {
   }
 }
 
+export const MAX_MAP_LATITUDE = 85.0511287798066
+
 /**
  * Build a lat/lon bounding box centered at (lat, lon) with widthM (E-W) and heightM (N-S).
  */
@@ -150,7 +152,8 @@ export function bboxFromCenterAndMeters(
   widthM: number,
   heightM = widthM,
 ): RealWorldBBox {
-  const origin: RealWorldOrigin = { lat: centerLat, lon: centerLon, alt_m: 0 }
+  const safeLat = Math.max(-MAX_MAP_LATITUDE, Math.min(MAX_MAP_LATITUDE, centerLat))
+  const origin: RealWorldOrigin = { lat: safeLat, lon: centerLon, alt_m: 0 }
   const halfW = widthM * 0.5
   const halfH = heightM * 0.5
   const [south] = enuToGeodetic(0, -halfH, 0, origin)
@@ -158,10 +161,10 @@ export function bboxFromCenterAndMeters(
   const [, west] = enuToGeodetic(-halfW, 0, 0, origin)
   const [, east] = enuToGeodetic(halfW, 0, 0, origin)
   return {
-    south: Math.max(-85, south),
-    north: Math.min(85, north),
-    west: Math.max(-180, west),
-    east: Math.min(180, east),
+    south: Math.max(-MAX_MAP_LATITUDE, south),
+    north: Math.min(MAX_MAP_LATITUDE, north),
+    west: west > centerLon ? -180 : west,
+    east: east < centerLon ? 180 : east,
   }
 }
 

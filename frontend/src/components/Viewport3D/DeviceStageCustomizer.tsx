@@ -197,9 +197,9 @@ function buildFallbackDescriptors(robot: RobotSpec): RobotComponentDescriptor[] 
     const cov = ov[cid] ?? {}
     if (cid === bodyId) {
       const params: RobotComponentParamSpec[] = [
-        num('length_m', 'Length', dims[0], 0.05, 8.0, 0.01, 'm'),
-        num('width_m', 'Width', dims[1], 0.05, 8.0, 0.01, 'm'),
-        num('height_m', 'Height', dims[2], 0.02, 4.0, 0.01, 'm'),
+        num('length_m', 'Length', dims[0], 0.05, 8.0, 0.001, 'm'),
+        num('width_m', 'Width', dims[1], 0.05, 8.0, 0.001, 'm'),
+        num('height_m', 'Height', dims[2], 0.02, 4.0, 0.001, 'm'),
         num('mass_kg', 'Airframe / Body Mass', robot.mass_kg, 0.02, 500.0, 0.05, 'kg'),
       ]
       if (cid === 'hull') {
@@ -558,6 +558,51 @@ function formatParamValue(val: number, step?: number): string {
   return val.toFixed(3).replace(/\.?0+$/, '')
 }
 
+const DIMENSION_KEYS = ['length_m', 'width_m', 'height_m']
+
+function ParameterInput({
+  id, value, min, max, step, onCommit,
+}: {
+  id: string
+  value: number
+  min: number
+  max: number
+  step: number
+  onCommit: (next: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const cancelled = useRef(false)
+  return (
+    <input
+      id={id}
+      type="number"
+      inputMode="decimal"
+      min={min}
+      max={max}
+      step={step}
+      value={draft ?? formatParamValue(value, step)}
+      onChange={(e) => setDraft(e.currentTarget.value)}
+      onBlur={(e) => {
+        const next = e.currentTarget.valueAsNumber
+        if (draft !== null && !cancelled.current && Number.isFinite(next) && next !== value) {
+          onCommit(next)
+        }
+        cancelled.current = false
+        setDraft(null)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          cancelled.current = true
+          e.currentTarget.blur()
+        }
+      }}
+      className="studio-input w-[75px] px-2 py-1 text-right font-mono text-xs tabular-nums"
+    />
+  )
+}
+
 function formatCompact(val: number, unit: string): string {
   if (!Number.isFinite(val)) return '—'
   if (unit === 'mAh' || unit === 'RPM' || unit === 'KV') return Math.round(val).toString()
@@ -593,6 +638,7 @@ export function DeviceStageCustomizer({
   )
   const [selectedActuatorId, setSelectedActuatorId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [lockProportions, setLockProportions] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadNotice, setUploadNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -604,19 +650,23 @@ export function DeviceStageCustomizer({
   const lastAppliedSigRef = useRef<string>('')
   const editSeqRef = useRef(0)
   const debounceTimerRef = useRef<number | null>(null)
+  const editQueueRef = useRef(Promise.resolve())
   const pendingPatchRef = useRef<{
+    robotId: string
     componentId: string
     actuatorId: string | null
-    params: Record<string, unknown>
+    params: Record<string, number | boolean | string>
+    sequence: number
   } | null>(null)
 
   const sig = useMemo(() => robotSignature(robot), [robot])
 
   const refreshFromBackend = useCallback(async (targetRobot: RobotSpec) => {
     const reqRobotId = targetRobot.id
+    const sequence = editSeqRef.current
     try {
       const res = await api.getRobotComponents()
-      if (latestRobotIdRef.current !== reqRobotId) return
+      if (latestRobotIdRef.current !== reqRobotId || editSeqRef.current !== sequence) return
       if (res.components.length > 0) {
         setDescriptors(res.components)
       } else {
@@ -627,7 +677,7 @@ export function DeviceStageCustomizer({
       setOverrideKeys(new Set(ovKeys))
       setErrorMsg(null)
     } catch {
-      if (latestRobotIdRef.current !== reqRobotId) return
+      if (latestRobotIdRef.current !== reqRobotId || editSeqRef.current !== sequence) return
       setDescriptors(buildFallbackDescriptors(targetRobot))
       const ovKeys = Object.keys(getMergedOverrides(targetRobot))
       setCustomized(ovKeys.length > 0)
@@ -660,123 +710,121 @@ export function DeviceStageCustomizer({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [selectedComponentId, onSelectComponent])
 
-  // Flush timer on unmount
-  useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current)
-      }
-    }
-  }, [])
-
-  const flushPatch = useCallback(async () => {
+  const flushPatch = useCallback(() => {
     const pending = pendingPatchRef.current
-    if (!pending) return
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+    if (!pending) return editQueueRef.current
     pendingPatchRef.current = null
-    const seqAtSend = editSeqRef.current
-    const reqRobotId = latestRobotIdRef.current
-    setSyncing(true)
-    setErrorMsg(null)
-    try {
-      const res = await api.patchRobotComponent(pending.componentId, {
-        params: pending.params,
-        ...(pending.actuatorId ? { actuator_ids: [pending.actuatorId] } : {}),
-      })
-      if (latestRobotIdRef.current !== reqRobotId) return
-      if (editSeqRef.current === seqAtSend) {
+    const stillEditing = () =>
+      useDroneLabStore.getState().robot.id === pending.robotId && editSeqRef.current === pending.sequence
+
+    editQueueRef.current = editQueueRef.current.then(async () => {
+      if (useDroneLabStore.getState().robot.id !== pending.robotId) {
+        if (editSeqRef.current === pending.sequence) setSyncing(false)
+        return
+      }
+      try {
+        const res = await api.patchRobotComponent(pending.componentId, {
+          params: pending.params,
+          expected_robot_id: pending.robotId,
+          ...(pending.actuatorId ? { actuator_ids: [pending.actuatorId] } : {}),
+        })
+        if (!stillEditing()) return
         lastAppliedSigRef.current = robotSignature(res.robot)
         useDroneLabStore.getState().setRobot(res.robot)
-        if (res.components.length > 0) setDescriptors(res.components)
-        const ovKeys = Object.keys(getMergedOverrides(res.robot))
-        setCustomized(ovKeys.length > 0)
-        setOverrideKeys(new Set(ovKeys))
-      }
-    } catch (err) {
-      if (latestRobotIdRef.current === reqRobotId) {
+        setDescriptors(res.components.length > 0 ? res.components : buildFallbackDescriptors(res.robot))
+        const keys = Object.keys(getMergedOverrides(res.robot))
+        setCustomized(keys.length > 0)
+        setOverrideKeys(new Set(keys))
+      } catch (err) {
+        if (!stillEditing()) return
+        const saved = await api.getActiveRobot().catch(() => null)
+        if (!stillEditing()) return
+        if (saved?.id === pending.robotId) {
+          lastAppliedSigRef.current = robotSignature(saved)
+          useDroneLabStore.getState().setRobot(saved)
+          setDescriptors(buildFallbackDescriptors(saved))
+          const keys = Object.keys(getMergedOverrides(saved))
+          setCustomized(keys.length > 0)
+          setOverrideKeys(new Set(keys))
+        }
         setErrorMsg(err instanceof Error ? err.message : 'Failed to save component change')
+      } finally {
+        if (editSeqRef.current === pending.sequence) setSyncing(false)
       }
-    } finally {
-      if (editSeqRef.current === seqAtSend) setSyncing(false)
-    }
+    })
+    return editQueueRef.current
   }, [])
+
+  useEffect(() => () => { void flushPatch() }, [flushPatch])
 
   const handleParamChange = useCallback(
     (componentId: string, param: RobotComponentParamSpec, nextRaw: number | boolean | string) => {
+      const numeric = Number(nextRaw)
       const normalized =
         param.kind === 'boolean'
           ? Boolean(nextRaw)
           : param.kind === 'choice'
-            ? Number.isFinite(Number(nextRaw))
-              ? Number(nextRaw)
-              : nextRaw
-            : Math.min(
-                param.max ?? Number.POSITIVE_INFINITY,
-                Math.max(param.min ?? Number.NEGATIVE_INFINITY, Number(nextRaw)),
-              )
+            ? Number.isFinite(numeric) ? numeric : nextRaw
+            : Math.min(param.max ?? Infinity, Math.max(param.min ?? -Infinity, numeric))
+      if (typeof normalized === 'number' && !Number.isFinite(normalized)) return
 
-      editSeqRef.current += 1
       const currentRobot = useDroneLabStore.getState().robot
-      const optimistic = applyOptimisticEdit(
+      let changes: Record<string, number | boolean | string> = { [param.key]: normalized }
+      const axis = DIMENSION_KEYS.indexOf(param.key)
+      if (lockProportions && axis !== -1 && typeof normalized === 'number') {
+        const dimensions = currentRobot.dimensions_m
+        const specs = descriptors.find((d) => d.id === componentId)?.params ?? []
+        if (dimensions.every((size) => size > 0)) {
+          const limits = DIMENSION_KEYS.map((key) => specs.find((spec) => spec.key === key))
+          const minScale = Math.max(...dimensions.map((size, i) => (limits[i]?.min ?? 0) / size))
+          const maxScale = Math.min(...dimensions.map((size, i) => (limits[i]?.max ?? Infinity) / size))
+          const scale = Math.max(minScale, Math.min(maxScale, normalized / dimensions[axis]))
+          changes = Object.fromEntries(DIMENSION_KEYS.map((key, i) => [key, Number((dimensions[i] * scale).toFixed(4))]))
+        }
+      }
+
+      const existing = pendingPatchRef.current
+      if (existing && (
+        existing.robotId !== currentRobot.id ||
+        existing.componentId !== componentId ||
+        existing.actuatorId !== selectedActuatorId
+      )) void flushPatch()
+
+      const sequence = ++editSeqRef.current
+      const optimistic = Object.entries(changes).reduce(
+        (next, [key, value]) => applyOptimisticEdit(next, componentId, key, value, selectedActuatorId),
         currentRobot,
-        componentId,
-        param.key,
-        normalized,
-        selectedActuatorId,
       )
       lastAppliedSigRef.current = robotSignature(optimistic)
       useDroneLabStore.getState().setRobot(optimistic)
 
       setCustomized(true)
-      setOverrideKeys((prev) => {
-        const next = new Set(prev)
-        next.add(componentId)
-        return next
-      })
-      // Keep local descriptor value in sync immediately during rapid drags
+      setSyncing(true)
+      setErrorMsg(null)
+      setOverrideKeys((prev) => new Set([...prev, componentId]))
       setDescriptors((prev) =>
         prev.map((d) =>
-          d.id !== componentId
-            ? d
-            : {
-                ...d,
-                params: d.params.map((p) => (p.key === param.key ? { ...p, value: normalized } : p)),
-              },
+          d.id !== componentId ? d : {
+            ...d,
+            params: d.params.map((p) => p.key in changes ? { ...p, value: changes[p.key] } : p),
+          },
         ),
       )
-
-      const existing = pendingPatchRef.current
-      if (
-        existing &&
-        (existing.componentId !== componentId || existing.actuatorId !== selectedActuatorId)
-      ) {
-        if (debounceTimerRef.current !== null) {
-          window.clearTimeout(debounceTimerRef.current)
-          debounceTimerRef.current = null
-        }
-        void flushPatch()
-      }
-
-      const prevParams =
-        pendingPatchRef.current &&
-        pendingPatchRef.current.componentId === componentId &&
-        pendingPatchRef.current.actuatorId === selectedActuatorId
-          ? pendingPatchRef.current.params
-          : {}
       pendingPatchRef.current = {
+        robotId: currentRobot.id,
         componentId,
         actuatorId: selectedActuatorId,
-        params: { ...prevParams, [param.key]: normalized },
+        params: { ...pendingPatchRef.current?.params, ...changes },
+        sequence,
       }
-
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current)
-      }
-      debounceTimerRef.current = window.setTimeout(() => {
-        debounceTimerRef.current = null
-        void flushPatch()
-      }, 180)
+      if (debounceTimerRef.current !== null) window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = window.setTimeout(() => { void flushPatch() }, 180)
     },
-    [selectedActuatorId, flushPatch],
+    [descriptors, lockProportions, selectedActuatorId, flushPatch],
   )
 
   const handleReset = useCallback(async () => {
@@ -788,6 +836,7 @@ export function DeviceStageCustomizer({
     setResetting(true)
     setErrorMsg(null)
     try {
+      await editQueueRef.current
       const res = await api.resetRobotCustomization()
       editSeqRef.current += 1
       lastAppliedSigRef.current = robotSignature(res.robot)
@@ -815,6 +864,7 @@ export function DeviceStageCustomizer({
     setUploadNotice(null)
     setErrorMsg(null)
     try {
+      await flushPatch()
       const res = await api.uploadRobotCad(file)
       const nextRobot = 'robot' in res ? res.robot : res
       editSeqRef.current += 1
@@ -833,7 +883,7 @@ export function DeviceStageCustomizer({
     } finally {
       setUploading(false)
     }
-  }, [])
+  }, [flushPatch])
 
   const selectedDescriptor = useMemo(
     () => (selectedComponentId ? descriptors.find((d) => d.id === selectedComponentId) ?? null : null),
@@ -902,7 +952,7 @@ export function DeviceStageCustomizer({
       {selectedDescriptor && (
         <aside
           aria-label={`${selectedDescriptor.label} inspector`}
-          className="pointer-events-auto absolute right-3 bottom-16 z-20 flex max-h-[62%] w-[288px] flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-panel/92 shadow-2xl backdrop-blur-xl"
+          className="studio-glass pointer-events-auto absolute right-3 bottom-16 z-20 flex max-h-[72%] w-[min(305px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-white/[0.12] shadow-2xl"
           style={{
             boxShadow:
               'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 20px 44px -18px rgba(0, 0, 0, 0.72)',
@@ -996,7 +1046,17 @@ export function DeviceStageCustomizer({
               </div>
             )}
 
-            {/* Parameter Controls */}
+            {selectedDescriptor.params.some((param) => DIMENSION_KEYS.includes(param.key)) && (
+              <label className="flex items-center gap-2 text-xs font-medium text-ink">
+                <input
+                  type="checkbox"
+                  checked={lockProportions}
+                  onChange={(e) => setLockProportions(e.currentTarget.checked)}
+                  className="accent-[var(--color-accent)]"
+                />
+                Lock proportions
+              </label>
+            )}
             {selectedDescriptor.params.map((param) => {
               const currentVal = resolveParamValue(selectedDescriptor, param)
               if (param.kind === 'boolean') {
@@ -1065,20 +1125,13 @@ export function DeviceStageCustomizer({
                       {param.label}
                     </label>
                     <div className="flex shrink-0 items-center gap-1">
-                      <input
+                      <ParameterInput
                         id={`customizer-${selectedDescriptor.id}-${param.key}`}
-                        type="number"
                         min={min}
                         max={max}
                         step={step}
-                        value={formatParamValue(numVal, step)}
-                        onChange={(e) => {
-                          const parsed = Number(e.target.value)
-                          if (Number.isFinite(parsed)) {
-                            handleParamChange(selectedDescriptor.id, param, parsed)
-                          }
-                        }}
-                        className="w-[62px] rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 text-right font-mono text-[11px] text-ink tabular-nums outline-none transition-colors focus:border-sky-400/60"
+                        value={numVal}
+                        onCommit={(next) => handleParamChange(selectedDescriptor.id, param, next)}
                       />
                       {param.unit && (
                         <span className="min-w-[20px] font-mono text-[10px] text-faint">
@@ -1151,7 +1204,7 @@ export function DeviceStageCustomizer({
               : 'border-emerald-400/50 bg-emerald-950/90 text-emerald-100'
           }`}
         >
-          <span className="truncate">{uploadNotice.text}</span>
+          <span className="min-w-0 break-words">{uploadNotice.text}</span>
           <button
             type="button"
             onClick={() => setUploadNotice(null)}
@@ -1166,7 +1219,7 @@ export function DeviceStageCustomizer({
       {/* Resting Single-Row Translucent Bottom Component Dock */}
       <nav
         aria-label="Robot component customizer"
-        className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-20px)] -translate-x-1/2 items-center gap-px overflow-x-auto rounded-full border border-white/[0.12] bg-panel/85 px-1 py-0.5 backdrop-blur-xl"
+        className="studio-hud-glass pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-20px)] -translate-x-1/2 items-center gap-px overflow-x-auto rounded-full border border-white/[0.12] px-1 py-1"
         style={{
           boxShadow:
             'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 14px 36px -14px rgba(0, 0, 0, 0.72)',
