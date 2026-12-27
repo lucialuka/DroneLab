@@ -46,14 +46,16 @@ const builderCli = path.join(desktopDir, 'node_modules', 'electron-builder', 'cl
 const args = process.argv.slice(2);
 const universalOnly = args.includes('--universal-dmg');
 const bothMacArchitectures = args.includes('--arm64') && args.includes('--x64');
+const universalOptions = universalOnly ? args.filter((arg) => arg !== '--universal-dmg') : [];
 
 function packageMac(universalDmg) {
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-release-'));
   const modeArgs = universalDmg
-    ? ['--mac', 'dmg', '--universal', '--config', 'electron-builder.universal.cjs']
+    ? ['--mac', 'dmg', '--universal', '--config', 'electron-builder.universal.cjs', ...universalOptions]
     : args;
   try {
     const result = spawnSync(process.execPath, [
+      builderCli,
       ...electronBuilderArgs(modeArgs),
       `--config.directories.output=${tmpOut}`,
     ], {
