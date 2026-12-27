@@ -90,6 +90,7 @@ class ActuatorSpec(BaseModel):
     position: List[float] = Field(default_factory=lambda: [0.18, 0.18, 0.02])
     axis: List[float] = Field(default_factory=lambda: [0.0, 0.0, 1.0])
     spin_direction: Literal[1, -1, 0] = -1
+    reaction_torque_direction: Optional[Literal[1, -1, 0]] = None
     kv_rpm_per_v: float = 920.0
     winding_resistance_ohm: float = 0.12
     no_load_current_a: float = 0.5
@@ -110,6 +111,11 @@ class ActuatorSpec(BaseModel):
     min_cmd: float = 0.0
     max_cmd: float = 1.0
     esc_protocol: str = "DShot600"
+
+    @property
+    def drag_torque_sign(self) -> int:
+        """Direction of propeller drag torque on the body; fall back for older profiles."""
+        return self.spin_direction if self.reaction_torque_direction is None else self.reaction_torque_direction
 
 
 class BatterySpec(BaseModel):
@@ -234,6 +240,7 @@ class RobotSpec(BaseModel):
     drag_coeffs: List[float] = Field(default_factory=lambda: [0.35, 0.35, 0.65])
     linear_drag_n_per_mps: Optional[tuple[_DragCoefficient, _DragCoefficient, _DragCoefficient]] = None
     angular_drag_nm_per_radps: Optional[tuple[_DragCoefficient, _DragCoefficient, _DragCoefficient]] = None
+    rotor_flapping_moment_s: Optional[tuple[_DragCoefficient, _DragCoefficient]] = None
     frontal_areas_m2: List[float] = Field(default_factory=lambda: [0.06, 0.06, 0.14])
     restitution: float = 0.2
     ground_friction: float = 0.7

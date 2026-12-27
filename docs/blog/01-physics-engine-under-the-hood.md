@@ -1,6 +1,6 @@
 # 01 — Physics Engine Under the Hood: 240 Hz Reality Behind a 30 Hz Policy
 
-When a reinforcement learning policy outputs four numbers — throttle, roll rate, pitch rate, yaw rate — it is easy to imagine a video-game avatar sliding effortlessly through empty space. Real robots do not work like that. Motors lag when spinning up and coast even slower when slowing down. Air gets thinner on a cold alpine ridge. One spinning propeller pushes sideways like a gyroscope when you pitch the nose. A submerged ROV resists sideways motion differently than vertical motion because it has to drag seawater along for the ride.
+When a reinforcement learning policy outputs four numbers — throttle, roll rate, pitch rate, yaw rate — it is easy to imagine a video-game avatar sliding effortlessly through empty space. Real robots do not work like that. Motors lag when spinning up and may respond differently when slowing down. Air density changes with altitude, pressure, temperature, and humidity. One spinning propeller pushes sideways like a gyroscope when you pitch the nose. A submerged ROV resists sideways motion differently than vertical motion because it has to drag seawater along for the ride.
 
 DroneLab's `PhysicsEngine` ([`backend/physics/engine.py`](../../backend/physics/engine.py)) models aerial, ground, legged, and underwater platforms inside one unified 6-DoF rigid-body simulator. This post walks through every major piece of physics under the hood — using plain analogies, exact constants from [`backend/physics/constants.py`](../../backend/physics/constants.py), and worked calculations on real DroneLab robots.
 
@@ -16,7 +16,7 @@ DroneLab splits time the same way in [`backend/physics/constants.py`](../../back
 - **Inner physics rate**: `FIXED_PHYSICS_HZ = 240` (`FIXED_SUBSTEP_DT = 1/240 s ≈ 4.17 ms`)
 - **Substeps per control step**: `SUBSTEPS_PER_CONTROL_STEP = 8` (`240 / 30`)
 
-Every single time the RL agent takes one action, `PhysicsEngine.step()` holds that high-level command constant while running **8 inner substeps** of:
+With the default 30 Hz control interval and 240 Hz physics setting, `PhysicsEngine.step()` runs **8 inner substeps**. A configured transport delay can cause a previously queued command to be applied during part of that interval. Each substep includes:
 
 1. Mixing body-rate / attitude targets into per-actuator commands (`ControlMixer.mix()`).
 2. Advancing motor speeds via first-order BLDC lag.
@@ -37,7 +37,9 @@ flowchart LR
     SENS --> OBS["Next 30 Hz Observation"]
 ```
 
-Why RK4 instead of simple Euler (`x += v * dt`)? Euler assumes forces and angular rates stay frozen over the whole substep, which steadily pumps phantom energy into fast-spinning robots like a 27 g `crazyflie_21` (`max_rpm = 26,000`, `tau_m = 0.018 s`) or a 5-inch FPV quad (`fpv_5in_6s`, `tau_m = 0.014 s`). RK4 evaluates the derivative four times per substep (start, two midpoints, and end) and blends them with `(k1 + 2*k2 + 2*k3 + k4) / 6`, keeping rotational dynamics tight and predictable. We also normalize quaternions after each midpoint and guard with `MAX_LIN_VEL_MPS = 80.0` and `MAX_ANG_VEL_RADS = 25.0` so an extreme imported CAD model can never blow up to `NaN`.
+The rates above are defaults, not a fixed runtime guarantee. The engine clamps `physics_hz` to 60–480 Hz and calculates the substep count from the requested `dt`; see `PhysicsEngine.step()` for the fixed and variable-step paths. Wall-clock training speed also depends on hardware and workload.
+
+Why RK4 instead of simple Euler (`x += v * dt`)? Euler assumes forces and angular rates stay frozen over the whole substep, which can accumulate integration error in fast-changing systems such as a 27 g `crazyflie_21` (`max_rpm = 26,000`, `tau_m = 0.018 s`) or a 5-inch FPV quad (`fpv_5in_6s`, `tau_m = 0.014 s`). RK4 evaluates the derivative four times per substep (start, two midpoints, and end) and blends them with `(k1 + 2*k2 + 2*k3 + k4) / 6`, keeping rotational dynamics tight and predictable. We also normalize quaternions after each midpoint and guard with `MAX_LIN_VEL_MPS = 80.0` and `MAX_ANG_VEL_RADS = 25.0` to limit extreme velocities. These guards help numerical robustness; they are not a guarantee that every imported model will remain stable.
 
 ---
 
@@ -125,7 +127,7 @@ xychart-beta
 
 *Curves above: rising line = active spin-up (`τ = 30 ms`); lower falling line = symmetric coast-down (`τ = 30 ms`); higher falling line = asymmetric coast-down (`τ = 43.5 ms`).*
 
-At `60 ms`, a naive symmetric simulator thinks the rotor has already dropped to `13.5%` speed; in reality it is still spinning at `25.2%`, producing extra unwanted thrust that makes rapid flips and stops overshoot. On top of that, DroneLab caps peak RPM with battery voltage sag (`sag_ratio` clamped to `[0.65, 1.0]`), so a tired pack near cutoff genuinely loses top-end authority.
+At `60 ms`, a naive symmetric simulator thinks the rotor has already dropped to `13.5%` speed; the asymmetric model predicts it is still spinning at `25.2%`, producing extra unwanted thrust that makes rapid flips and stops overshoot. The motor target also depends on battery voltage and thermal limits. The default voltage path clamps the nominal-voltage ratio to `[0.65, 1.0]`; motors with a configured voltage exponent use a different full-voltage-based curve. See [`propulsion.py`](../../backend/physics/propulsion.py).
 
 ---
 
@@ -148,9 +150,9 @@ When a multirotor flies sideways, the blade advancing into the oncoming air sees
 ### Cheeseman-Bennett ground effect
 Hover close to a table and the air pushed downward gets trapped into a cushion between the rotor and the surface. Inside `4 * prop_diameter_m` above ground (`agl`), DroneLab scales upward thrust using the classic Cheeseman-Bennett approximation (clamped to `[1.0, 1.45]`):
 
-$$\text{GE} = \text{clip}\!\left(\frac{1}{1 - \left(\frac{R}{4 \cdot \text{AGL}}\right)^2},\; 1.0,\; 1.45\right)$$
+$$d = 1 - \left(\frac{R}{\max(1.15R, 4\,\text{AGL})}\right)^2, \qquad \text{GE} = \operatorname{clip}\!\left(\frac{1}{\max(0.65,d)}, 1, 1.45\right)$$
 
-On a `0.254 m` (10-inch) X500 propeller (`R = 0.127 m`), thrust picks up gently as the skids approach the ground: `+1.6%` at `1.0x` diameter (`0.25 m`), `+6.7%` at `0.5x` diameter (`0.13 m`), and `+14.6%` at `0.35x` diameter (`0.09 m`). That explains why landing drones "float" right before touchdown.
+On a `0.254 m` (10-inch) X500 propeller (`R = 0.127 m`), thrust picks up gently as the skids approach the ground: `+1.6%` at `1.0x` diameter (`0.25 m`), `+6.7%` at `0.5x` diameter (`0.13 m`), and `+14.6%` at `0.35x` diameter (`0.09 m`). The model approximates one reason a landing drone may feel extra lift near the ground; real ground effect depends on the vehicle and surface.
 
 ### Vortex Ring State (VRS)
 Drop straight down fast enough and a multirotor falls directly into its own turbulent swirling wake — the helicopter pilot's nightmare known as **vortex ring state**. When `vortex_ring_enabled` is `True`, `vel[2] < -1.5 m/s`, and horizontal speed stays low (`|vx|, |vy| < 3.0 m/s`), DroneLab computes induced hover velocity `v_i` from momentum theory and checks `ratio = -vel[2] / v_i`:
@@ -166,7 +168,7 @@ xychart-beta
     line [1.000, 1.000, 0.905, 0.828, 0.786, 0.780, 0.802, 0.863, 1.000, 1.000]
 ```
 
-The lesson for autonomous descent policies? Never drop vertically like an elevator — add a slight forward glide to leave your own wake behind.
+This is a simplified model of a complex aerodynamic regime, not a flight procedure or proof of safe descent behavior.
 
 ---
 
@@ -195,11 +197,11 @@ Lift climbs steadily to `~1.01` near `16°`, then rolls smoothly over into stall
 
 ---
 
-## 8. Continuous swept collision detection: nothing tunnels through walls or birds
+## 8. Collision detection: swept hazards and substepped contacts
 
 At `30 m/s`, a fast drone moves **1.0 meter** in a single `33.3 ms` control frame — wider than a bird, a wire, or a dropped wrench! Checking only the start and end positions lets fast objects teleport right through each other ("tunneling").
 
-DroneLab prevents tunneling in three places:
+DroneLab reduces missed interactions using several different checks. These are approximations and do not guarantee detection of every fast or small object:
 
 1. **Dynamic hazards (`backend/physics/incidents.py`)**: `_swept_relative_closest_approach()` computes the exact continuous closest point between the moving incident segment `[inc_p0, inc_p1]` and the moving drone segment `[drone_p0, drone_p1]`:
    ```python
@@ -208,8 +210,8 @@ DroneLab prevents tunneling in three places:
    dr = r1 - r0
    t_star = np.clip(-np.dot(r0, dr) / np.dot(dr, dr), 0.0, 1.0)
    ```
-   Even if a bird or projectile flashes past mid-frame, we catch the exact closest distance `d_min` and impact time `t_star`.
-2. **Waypoint gate capture (`backend/physics/engine.py`)**: `_destination_reached()` runs the same swept segment check against each ellipsoidal waypoint ring (`capture_xy >= 2.35 m`), so a fast FPV pass through a gate never misses credit.
+   This finds the closest distance and its time for the **linear relative-motion approximation** used over that control step.
+2. **Waypoint gate capture (`backend/physics/engine.py`)**: `_destination_reached()` runs the same swept segment check against each ellipsoidal waypoint ring (`capture_xy >= 2.35 m`), so a fast pass is evaluated along the segment instead of only at its endpoints.
 3. **Environment geometry (`backend/physics/collision_mesh.py`, `engine.py`)**: Substepped sphere contacts run against bilinear terrain heightfields (or `RealWorldScene` bicubic terrain), rotated OBB buildings, tapered pine cones / deciduous tree ellipsoids, and a BVH-accelerated triangle mesh collider for custom `.glb` / `.obj` / `.stl` worlds — with Coulomb static/dynamic ground friction and impulse clamping (`<= 35 m/s`) to prevent glitchy pinball ejections.
 
 ---

@@ -9,9 +9,9 @@ Whether you are a robotics student building your first quadrotor controller, a c
 | # | Article | What you will learn | Best for |
 | --- | --- | --- | --- |
 | 01 | [Physics Engine Under the Hood](01-physics-engine-under-the-hood.md) | Why we step RK4 at 240 Hz behind a 30 Hz RL policy, ENU coordinates, moist air density, coaxial downwash (`0.84`), asymmetric BLDC lag, gyroscopic precession, blade flapping, ground effect, vortex ring state, rover tires, quadruped droop, AUV buoyancy & added mass, fixed-wing stall, and swept continuous collision detection. | Robotics engineers, physics curious builders |
-| 02 | [Control Engineering Inside RL](02-control-engineering-inside-rl.md) | How `ControlAugmentedActorCritic` embeds a differentiable cascaded PID/CBF controller directly inside PPO, SAC, TD3, and BC/DAgger — so drones hover cleanly at step 0, learnable gains evolve alongside neural weights, PX4-style airmode keeps roll/pitch authority alive near saturation, and human nudges stay strictly bounded. | RL practitioners, control engineers |
-| 03 | [Narrowing the Sim2Real Gap](03-narrowing-the-sim2real-gap.md) | An honest audit of why DroneLab v1.0 behaved too cleanly, and the six pillars closing the gap: richer physics, noisy/vibrating sensors with wind masking, action/observation latency ring buffers, expanded domain randomization, 60+ robots across multi-size families, and System Identification from real flight logs. | Sim2Real researchers, flight-test teams |
-| 04 | [Bringing Your Own Data to RL](04-bringing-your-own-data-to-rl.md) | How to drop in CSV, JSONL, Parquet, NPZ, or LeRobot ZIP logs and co-train alongside live simulation while preserving your exact native schema via learnable neural adapters — plus why every new simulation starts with fresh weights and how our capped 5-run History lets you jump back anytime. | Data/ML engineers, fleet operators |
+| 02 | [Control Engineering Inside RL](02-control-engineering-inside-rl.md) | How `ControlAugmentedActorCritic` embeds a differentiable cascaded PID/CBF controller directly inside PPO, SAC, TD3, and BC/DAgger — including the control prior, learnable gains, actuator desaturation, and the limits of those safeguards. | RL practitioners, control engineers |
+| 03 | [Narrowing the Sim2Real Gap](03-narrowing-the-sim2real-gap.md) | An honest audit of why DroneLab v1.0 behaved too cleanly, and the six pillars closing the gap: richer physics, noisy/vibrating sensors with wind masking, timestamped action and buffered observation latency, expanded domain randomization, 60+ robots across multi-size families, and System Identification from real flight logs. | Sim2Real researchers, flight-test teams |
+| 04 | [Bringing Your Own Data to RL](04-bringing-your-own-data-to-rl.md) | How to drop in CSV, JSONL, Parquet, NPZ, or LeRobot ZIP logs and co-train alongside live simulation while using inferred schema mappings and learnable neural adapters — plus why every new simulation starts with fresh weights and how our capped 5-run History lets you jump back anytime. | Data/ML engineers, fleet operators |
 
 ## How the four pieces connect
 
@@ -24,7 +24,7 @@ flowchart LR
 ```
 
 1. **Start with [Post 01](01-physics-engine-under-the-hood.md)** if you want to know what forces actually push, spin, slow down, and stop a robot inside DroneLab.
-2. **Read [Post 02](02-control-engineering-inside-rl.md)** next to see why we refused to let a raw random neural network drop a $10,000 simulated drone straight into the dirt on step 0.
+2. **Read [Post 02](02-control-engineering-inside-rl.md)** next to see how a control prior can give a neural policy a structured starting point and what its limitations are.
 3. **Jump to [Post 03](03-narrowing-the-sim2real-gap.md)** when you care about moving a policy from your laptop to a real airframe fighting thin mountain air, vibrating IMUs, and radio latency.
 4. **Finish with [Post 04](04-bringing-your-own-data-to-rl.md)** if you already have flight logs, rover telemetry, or LeRobot archives and want simulation to speak *your* schema instead of forcing you to reformat everything.
 
@@ -38,4 +38,4 @@ If you want concise reference specs alongside these deep dives:
 - [Desktop app guide](../DESKTOP.md) — Electron + bundled Python engine details for macOS.
 
 > [!NOTE]
-> Every formula, gain, bound, and robot parameter in this series comes directly from DroneLab's Python source code. We never cite invented benchmark numbers — when we illustrate behavior with numbers, we show the exact parameters and calculate the output straight from the implemented equations.
+> Numbers in this series are either calculations from model parameters, illustrative examples, or measured results linked to their reports. They are not interchangeable: in particular, replay accuracy does not by itself establish closed-loop hardware performance.

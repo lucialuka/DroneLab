@@ -40,3 +40,15 @@ Pass `--embedded` to run an in-process simulator. For a local MCP HTTP client, p
 `dronelab://warehouse`, `dronelab://robot/active`, `dronelab://world/active`, and `dronelab://simulation/telemetry` expose the corresponding data as MCP resources. `step_simulation` operates on a paused or stopped local simulation. `stop_training` resets the simulator to spawn.
 
 SSH jobs run the DroneLab backend code on the host selected in Train. Set the SSH Python executable to an environment with the backend dependencies and a matching PyTorch installation. The worker records frames, metrics, rollouts, and checkpoints in a per-run directory under the configured remote folder.
+
+## Choosing a transport and diagnosing connections
+
+The default stdio server communicates with its MCP client over standard input and output, and uses HTTP to reach `DRONELAB_API_URL` (default `http://127.0.0.1:8420`). Start the backend first and check `curl http://127.0.0.1:8420/api/health` if tools report a connection error. The MCP server writes logs to stderr so stdout remains available for protocol messages.
+
+`--embedded` starts an in-process backend for that MCP server; it does not attach to the state of a separately running Studio backend. HTTP transport defaults to loopback on port `8421`; keep it local unless you have deliberately provided an appropriate access boundary. Operations exposed by MCP can change simulator state, start training, or write files, so give clients access consistent with the work you intend them to perform. Public-mode backend restrictions also apply when the MCP server talks to a public-mode backend.
+
+For the complete, version-specific tool and resource schemas, run:
+
+```bash
+PYTHONPATH=. backend/.venv/bin/python -m backend.mcp_server --list-tools
+```

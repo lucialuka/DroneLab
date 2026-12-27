@@ -1,0 +1,123 @@
+{
+  "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+  "results": {
+    "previous": {
+      "profile_sha256": "84f072dd0761efd4255a287b0d4b638be5cc875dd0f0d90e0127e9e9bdc5452c",
+      "heading_steps": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.10656059995801563,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.03816521662397122,
+          "settled_heading_rmse_deg": 1.0765205967932292
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.10272395650274976,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.0368551493200694,
+          "settled_heading_rmse_deg": 1.0728854233381404
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.09959272730108591,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.03578544780090947,
+          "settled_heading_rmse_deg": 1.0699792518007627
+        }
+      },
+      "figure_eight": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11839420814451396,
+          "heading_rmse_deg": 2.4574626495056693
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11805661733549766,
+          "heading_rmse_deg": 2.4495493673386277
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11778774197268298,
+          "heading_rmse_deg": 2.443148412776012
+        }
+      }
+    },
+    "thrust_and_trim": {
+      "profile_sha256": "088e87e6bb456805fedd5ab3d3645b0331b443143fa9d118401dcddf15f02627",
+      "heading_steps": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.09195440897093853,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.03319669698426963,
+          "settled_heading_rmse_deg": 0.9823864799762747
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.0883003866466065,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.03194693848895367,
+          "settled_heading_rmse_deg": 0.9796827467398755
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.08531798136041648,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.030926408880056933,
+          "settled_heading_rmse_deg": 0.9775114465625134
+        }
+      },
+      "figure_eight": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11716145538720929,
+          "heading_rmse_deg": 2.3458406047165017
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11687213986675914,
+          "heading_rmse_deg": 2.3399766626042093
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11664217704436952,
+          "heading_rmse_deg": 2.3352151950188103
+        }
+      }
+    }
+  },
+  "figure_eight_duration_s": 12,
+  "figure_eight_period_s": 8,
+  "position_amplitudes_m": [
+    0.3,
+    0.15,
+    0.06
+  ],
+  "yaw_amplitude_deg": 18.0
+}

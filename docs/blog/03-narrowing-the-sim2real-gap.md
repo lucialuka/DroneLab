@@ -2,20 +2,20 @@
 
 Every robotics simulator eventually gets humbled by reality. You train a gorgeous policy on your laptop, watch it weave cleanly through skyscrapers with smooth curves, flash it onto a Jetson Orin Nano, step outside… and the real quadrotor oscillates, drifts sideways, and drops short of the landing pad.
 
-Instead of sweeping that gap under the rug, this post starts with an **honest audit** of why DroneLab v1.0 had a sim2real gap, then walks through the **six concrete pillars** built to close it — without fabricating a single benchmark number.
+This post describes common sources of sim-to-real mismatch and six mechanisms intended to reduce it. Their effect depends on the vehicle and experiment; models and training options alone do not demonstrate hardware transfer.
 
 ---
 
-## Part 1: Honest audit of DroneLab v1.0
+## Part 1: Where simulation can become optimistic
 
-Here is what made early simulation runs overly optimistic compared to outdoor flight:
+These are common sources of mismatch to check when configuring a simulator and comparing it with outdoor flight:
 
-1. **Oracle observations**: `PhysicsEngine.get_obs()` originally handed the RL policy noiseless position, velocity, attitude, angular rates, AGL, *and* the exact ground-truth wind vector `current_wind`. Real drones do not have a wind oracle bolted to the mast — they infer wind indirectly through IMU acceleration, tilt angle, and drift.
-2. **Zero transport latency**: The moment a policy computed an action, the motors received it on the very next substep, and the policy saw the resulting state immediately. On real hardware, sensor filtering + flight-controller UART/MAVLink + neural inference + ESC protocol (DShot/PWM) easily stack up **20–100 ms** of round-trip lag.
-3. **Ideal sea-level rotor thrust**: Early propulsion calibration assumed standard sea-level density (`1.225 kg/m³`) regardless of altitude, heat, or humidity. Fly at 2,500 m and hover RPM jumps dramatically (we computed `+906 RPM` on an X500 V2 in [Post 01](01-physics-engine-under-the-hood.md)).
-4. **Symmetric BLDC motor lag**: Spinning down used the same time constant as spinning up, masking real coast-down overshoot during snappy maneuvers.
-5. **Missing second-order multi-domain effects**: No rotor gyroscopic precession, simplified flapping drag without pitch/roll flapping moments, no `0.84` coaxial downwash penalty, no rover lateral tire cornering grip or Ackermann yaw coupling, no quadruped torque-speed droop, no AUV anisotropic added-mass damping or `(r_cb - r_com) × F_buoy` righting torque, and missing fixed-wing rate damping / sideslip weathervane stability.
-6. **Small, uniform catalog (25 robots)**: Twenty-five great starter robots covered the basics, but lacked multi-size families (micro whoops up to 50 kg agricultural octocopters) and rich per-platform `structure_profile` / `control_profile` metadata reflecting real frame stiffness, prop guards, flight stacks, and PID tuning.
+1. **Oracle observations**: a policy can be given noiseless position, velocity, attitude, angular rates, AGL, *and* the ground-truth wind vector `current_wind`. Real drones do not have a wind oracle bolted to the mast — they infer wind indirectly through IMU acceleration, tilt angle, and drift.
+2. **Zero transport latency**: without configured delay, the next mixer substep can use the latest action. Real sensor filtering, transport, inference, and ESCs contribute delays that must be measured on the intended setup.
+3. **Ideal sea-level rotor thrust**: a model that always assumes standard sea-level density (`1.225 kg/m³`) misses changes with pressure, temperature, and humidity. The illustrative X500 calculation in [Post 01](01-physics-engine-under-the-hood.md) predicts about `+906 RPM` under its chosen alpine conditions; actual hover RPM depends on the vehicle and surroundings.
+4. **Symmetric BLDC motor lag**: using the same spin-up and spin-down time constant can miss coast-down effects during rapid maneuvers.
+5. **Missing second-order effects**: an airframe model can omit rotor precession, flapping moments, or coaxial interference; a rover, legged robot, underwater vehicle, or wing has its own sources of mismatch. The engine includes approximations of these effects, but their parameters still need validation.
+6. **An unsuitable catalog profile**: robot size, payload, propulsion, and controller settings affect dynamics. A catalog entry is a starting point, not a measurement of a specific vehicle.
 
 ---
 
@@ -29,7 +29,7 @@ flowchart LR
     PATCH --> DR["4. Expanded Domain Randomization"]
     CAT --> SIM["1. 240 Hz Fidelity Physics + Airmode"]
     DR --> SIM
-    SIM --> BUF["3. Action & Obs Latency Ring Buffers"]
+    SIM --> BUF["3. Action Queue & Obs Delay Buffer"]
     SIM --> SENS["2. Noisy / Vibrating Sensors + Wind Mask"]
     SENS --> BUF
     BUF --> POL["Trained Edge Policy (ONNX / TorchScript)"]
@@ -42,7 +42,7 @@ Every physical gap above is now modeled directly inside [`backend/physics/engine
 - `air_density_thrust_scaling` (default `True`)
 - `asymmetric_motor_lag` (default `True`)
 - `rotor_gyro_enabled` (default `True`)
-- `sim2real_enabled` (default `False` so legacy deterministic tests stay 100% reproducible)
+- `sim2real_enabled` (default `False`; reproducibility also depends on seeds and the rest of the configuration)
 
 On the control/reward side, [`ControlMixer`](../../backend/physics/control_mixer.py) adds PX4-style airmode desaturation and anti-windup clamping, while `PhysicsEngine` tracks `prev_prev_action` so [`backend/rl/reward.py`](../../backend/rl/reward.py) can softly penalize **second-order action acceleration (`action_accel`)** inside `jerk_weight` — discouraging jittery bang-bang outputs that overheat real ESCs and shake cameras.
 
@@ -61,24 +61,24 @@ What does `SensorSuite.measure()` inject?
 
 ---
 
-### Pillar 3 — Action & observation latency ring buffers
-Real transport pipelines are a conveyor belt. Even at a clean `30 Hz` control loop (`step_dt ≈ 33.33 ms`), a `33 ms` command delay means motors execute what the policy asked **1 step ago**; `66 ms` means **2 steps ago**; `100 ms` means **3 steps ago**.
+### Pillar 3 — Action and observation latency
+The action and observation paths use different timing. Commands carry an arrival timestamp and are released to the mixer at the first physics substep at or after that timestamp. Observations are delayed by a rounded number of control steps. At the default 30 Hz control and 240 Hz physics settings, a 12 ms action delay first reaches the mixer at 12.5 ms, while a 33 ms observation delay rounds to one control step (about 33.3 ms).
 
 ```mermaid
 sequenceDiagram
     participant Pol as 30 Hz Policy
-    participant ABuf as Action Ring Buffer
+    participant ABuf as Timestamped Action Queue
     participant Eng as 240 Hz PhysicsEngine
     participant OBuf as Obs Ring Buffer
 
     Pol->>ABuf: push(action_t)
-    ABuf->>Eng: pop(action_{t - d_act})
+    ABuf->>Eng: release when arrival time is reached
     Eng->>Eng: 8x RK4 substeps
     Eng->>OBuf: push(noisy_obs_t)
     OBuf->>Pol: pop(noisy_obs_{t - d_obs})
 ```
 
-In `PhysicsEngine`, buffer depth is calculated directly from `delay_steps = round(action_delay_ms / (step_dt * 1000))` (and likewise for `obs_delay_ms`), reset cleanly on every `reset()`. When `sim2real_enabled=False` and both delays are `0.0`, the ring buffer is bypassed completely for full backwards compatibility. We also expose `_action_delay_ms_override` so vectorized domain randomization can sample a *different* radio/ESC delay on every episode.
+The observation buffer depth is `round(obs_delay_ms / (step_dt * 1000))`; rounding means short delays may map to zero whole observation steps. The action queue, in contrast, resolves delays at substep boundaries and preserves command order. `reset()` clears transport state, and `_action_delay_ms_override` lets domain randomization vary action delay across episodes. See [`PhysicsEngine.step`](../../backend/physics/engine.py) and the [timing validation](../SIM2REAL.md#changes-to-the-simulator).
 
 ---
 
@@ -103,8 +103,8 @@ Every sampled parameter is logged verbatim in the returned `params` dictionary f
 
 ---
 
-### Pillar 5 — Multi-size family modeling across 60+ real-world robots
-Scaling a controller from a 65 mm indoor whoop to a 50 kg agricultural octocopter is not a uniform resize. DroneLab preserves all **25 legacy robot IDs** verbatim while expanding [`backend/catalog/robot_catalog.py`](../../backend/catalog/robot_catalog.py) into **63 real-world robots neatly grouped into 23 multi-size families** (`list_robot_families()` sorted by `size_rank`, searchable via `search_robots()` across `family_name`, `size_label`, `family_id`, and `structure_profile`):
+### Pillar 5 — Multi-size family modeling
+Scaling a controller from a 65 mm indoor whoop to a 50 kg agricultural octocopter is not a uniform resize. The catalog in [`backend/catalog/robot_catalog.py`](../../backend/catalog/robot_catalog.py) includes robot profiles and family groupings across domains. In this checkout, `list_robots()` returns **92 entries** and `list_robot_families()` returns **52 groupings**; counts may change as the catalog grows. Examples include:
 
 - **Micro & Freestyle**: `betafpv_meteor` (65 / 75 / 85), `bitcraze_crazyflie` (2.1 / 2.1 Brushless), `cinewhoop_ducted` (2.5" / 3.5"), `openfpv_quad` (3" / 5" / 7" / 10")
 - **Autonomy & Consumer**: `holybro_px4` (S500 V2 / X500 V2 / X650), `modalai_starling` (2 / 2 Max), `dji_folding` (Mini 4 Pro / Air 3S / Mavic 3 Pro), `parrot_anafi` (USA / AI), `skydio_uav` (2+ / X10)
@@ -135,10 +135,14 @@ It returns a structured **Sim2Real Gap Audit** — computed straight from your u
 - `gap_breakdown` across five axes: `aerodynamics`, `actuator_lag`, `latency`, `sensor_noise`, and `control_authority`
 - `recommended_robot_patch` (ready to apply to your `RobotSpec`) and `recommended_dr_config` (tightened around the real residuals!)
 
-Studio uses the held-out velocity RMSE to decide whether the patch reduced error. See the [reproducible Crazyflie flight benchmark](../SIM2REAL.md) for the measured results, test split, and simulator profile.
+When enough data is available, the fitter reserves separate segments or a chronological tail for validation. If it cannot make a valid split, it reports no held-out validation; do not interpret training error as independent evidence. Studio uses held-out velocity RMSE to assess whether a patch reduced error.
+
+### What the measurements actually show
+
+The [NanoDrone replay](../SIM2REAL.md#held-out-replay) evaluated 387 non-overlapping 500 ms windows from three held-out flights. At that horizon, position RMSE fell from **9.02 cm to 8.39 cm** (about **7.0%**) and velocity RMSE from **0.2208 to 0.2159 m/s** (about **2.2%**). At 100 ms, velocity RMSE increased from 0.0667 to 0.0700 m/s. The replay uses logged attitude and rotor speed to advance translation: it is not a full-state forecast or a closed-loop hardware flight. The [NanoBench experiments](../sim2real/NanoBench.md) investigate a different airframe and command-to-motion setup; their numbers should not be mixed with this benchmark.
 
 > [!TIP]
-> Notice the healthy loop: run a short hover/step flight outdoors, upload the CSV/Parquet log, run SysID to measure your real delay and drag, patch your `RobotSpec`, and narrow your DR ranges around the true hardware instead of training blindly across huge worst-case bounds.
+> Use representative logs to fit a candidate model, validate it on separate segments or flights, and choose randomization ranges informed by measured variation. An estimated parameter is model-dependent and may not be uniquely identifiable from the available data.
 
 ---
 

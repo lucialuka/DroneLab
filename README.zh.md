@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="desktop/build/icon.svg" alt="DroneLab 图标" width="92" height="92" />
+<img src="desktop/build/icon.png" alt="DroneLab 图标" width="180" height="180" />
 
 # DroneLab
 
@@ -39,10 +39,14 @@
 
 ## 🔥 为什么你会爱上 DroneLab
 
-- **92 款可直接仿真的机型** — 从 **Holybro X500 V2** 开始，或在 **Device → Fleet → Warehouse** 中浏览 63 款机型。完整目录包含 36 个来自上游项目的 3D 网格模型。
+- **92 款可直接仿真的机型** — 从 **Holybro X500 V2** 开始，或在 **Device → Fleet → Warehouse** 中浏览 63 款机型。完整目录包含 36 个来自上游项目的 3D 网格模型。如果你有自己的设计，或者在这92个类别的基础上做了定制，都可以直接在这个 App 里导入你的设计，或者直接调整现有的无人机/机器人！
+<br>
 - **真实地球 3D 飞行场** — 在 6 个预设场景中试飞，或通过 3D 地球仪加载真实地形及当地大气条件。
+<br>
 - **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
+<br>
 - **拖入你自己的 3D 模型** — 支持直接拖入 URDF、SDF、MJCF、STEP、USD、网格模型或 PX4 配置文件，让你的原创作品立刻在 3D 世界里动起来。
+<br>
 - **本地与 SSH 训练及导出** — 在 Mac 或 SSH 主机上训练自主飞行策略。可调整八套奖励配置，在飞行中手动接管，并导出数据集或 ONNX 模型。
 
 ---
@@ -55,13 +59,13 @@
       <img src="docs/assets/studio-device.png" alt="机型配置与 Lucia AI 面板" width="100%" />
       <br />
       <strong>1. 自由定制你的机型</strong><br />
-      <sub>从 92 款机型中选择，调节电池与热模型设置，或让 Lucia 修改机体。</sub>
+      <sub>从 92 款机型中选择，在 3D 机型界面点击部件进行定制，或让 Lucia 修改机体。</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D 互动地球选点" width="100%" />
       <br />
       <strong>2. 飞越地球任意角落</strong><br />
-      <sub>转动 3D 地球仪，从杭州西湖到东京街头等 60+ 精选地标一键加载，也可在任意经纬度落点。</sub>
+      <sub>在 3D 地球仪上选择城市或海洋场景，也可自行选点，加载地形、海底深度和当地环境条件。</sub>
     </td>
   </tr>
   <tr>
@@ -69,7 +73,7 @@
       <img src="docs/assets/studio-flight.png" alt="实时 3D 飞行与在线强化学习" width="100%" />
       <br />
       <strong>3. 实时试飞与在线训练</strong><br />
-      <sub>随时接管键盘手飞，或开启实时自主飞行训练，直观观察激光雷达射线与飞行轨迹。</sub>
+      <sub>随时手动接管，或通过训练就绪检查，为当前机型和场景选择策略与奖励配置。</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-analytics.png" alt="实时数据集与训练分析" width="100%" />
@@ -79,6 +83,8 @@
     </td>
   </tr>
 </table>
+
+
 
 ---
 
@@ -94,12 +100,12 @@
 
 支持 macOS 12 及以上系统，内置独立仿真引擎。下载后拖入**应用程序**文件夹即可启动。
 
-源码版本 **v1.2.1** · [发布说明](docs/releases/v1.2.1.md)
+源码版本 **v1.2.2** · [发布说明](docs/releases/v1.2.2.md)
 
-| Mac 芯片架构 | 直接下载 |
+| Mac 芯片架构 | 最新已发布安装包 |
 | :--- | :--- |
-| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [下载 arm64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-arm64.dmg) |
-| **Intel** (`x64`) | [下载 x64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-x64.dmg) |
+| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [下载 arm64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| **Intel** (`x64`) | [下载 x64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
 
 <details>
 <summary><strong>macOS 首次打开提示（Gatekeeper）处理方法</strong></summary>
@@ -131,7 +137,7 @@ xattr -dr com.apple.quarantine /Applications/DroneLab.app
 
 ## 🤖 随时向 Lucia 提问
 
-Lucia 位于工作室右侧面板。常用工作室命令可在本地处理，开放式问题可通过 DroneLab 中继或你自己的 API Key 获取帮助。试试对她说：
+Lucia 位于工作室右侧面板。她可以在本地处理常用工作室命令。默认的免费请求通过 LucaGate 发送，你也可以使用自己的 API 密钥，请她解答开放式问题。试试对她说：
 
 > *“设计一台配 4S 电池的轻量化 5 寸穿越机。”*  
 > *“把天气改成大雾，并加上 8 m/s 的侧风。”*  
@@ -151,6 +157,7 @@ Lucia 位于工作室右侧面板。常用工作室命令可在本地处理，�
 - **贡献指南与源码本地运行：** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)
 - **Mac 桌面端说明：** [`docs/DESKTOP.md`](docs/DESKTOP.md)
 - **在线部署指南：** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **仿真到实物基准测试：** [`docs/SIM2REAL.md`](docs/SIM2REAL.md)
 - **MCP 设置：** [`docs/MCP.md`](docs/MCP.md)
 - **系统架构说明：** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
@@ -158,3 +165,13 @@ Lucia 位于工作室右侧面板。常用工作室命令可在本地处理，�
   <br />
   <sub>喜欢 DroneLab 吗？欢迎去 <a href="https://github.com/lucialuka/DroneLab">GitHub</a> 点一颗 ⭐，并分享你的飞行作品！</sub>
 </div>
+
+## Star 历史
+
+<a href="https://www.star-history.com/?repos=lucialuka%2Fdronelab&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=lucialuka/dronelab&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=lucialuka/dronelab&type=date&legend=top-left" />
+   <img alt="Star 数量历史图表" src="https://api.star-history.com/chart?repos=lucialuka/dronelab&type=date&legend=top-left" />
+ </picture>
+</a>

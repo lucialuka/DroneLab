@@ -139,8 +139,12 @@ class BatchReplay:
         self.total_thrust = self.thrust.sum(axis=-1)
         flap = np.array([act.blade_flapping_coeff for act in model.actuators])
         self.flapping = self.thrust @ flap
-        self.flap_moment = self.thrust @ (flap * 0.08 * np.maximum(0.05, [a.prop_diameter_m for a in model.actuators]))
-        self.yaw = motor_sq @ np.array([a.spin_direction * a.torque_coeff_kq for a in model.actuators])
+        if model.rotor_flapping_moment_s is None:
+            moment = self.thrust @ (flap * 0.08 * np.maximum(0.05, [a.prop_diameter_m for a in model.actuators]))
+            self.flap_moment = np.repeat(moment[..., None], 2, axis=-1)
+        else:
+            self.flap_moment = self.total_thrust[..., None] * np.asarray(model.rotor_flapping_moment_s)
+        self.yaw = motor_sq @ np.array([a.drag_torque_sign * a.torque_coeff_kq for a in model.actuators])
         self.rotor_momentum = batch.rotor_speeds @ np.array([a.spin_direction * a.rotor_inertia_kgm2 for a in model.actuators])
 
     def __call__(self, params: np.ndarray) -> np.ndarray:
@@ -157,8 +161,8 @@ class BatchReplay:
             force[:, :2] -= self.flapping[step, :, None] * air[:, :2]
             force[:, 2] += self.total_thrust[step]
             moment = torque[step] - damping * w - np.cross(w, inertia * w)
-            moment[:, 0] += self.flap_moment[step] * air[:, 1] - self.rotor_momentum[step] * w[:, 1]
-            moment[:, 1] -= self.flap_moment[step] * air[:, 0] - self.rotor_momentum[step] * w[:, 0]
+            moment[:, 0] += self.flap_moment[step, :, 0] * air[:, 1] - self.rotor_momentum[step] * w[:, 1]
+            moment[:, 1] -= self.flap_moment[step, :, 1] * air[:, 0] - self.rotor_momentum[step] * w[:, 0]
             return _rotate(q, force) / self.mass - self.gravity, moment / inertia
 
         errors = []

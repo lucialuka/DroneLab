@@ -1,5 +1,20 @@
 # Sim-to-real validation
 
+Simulation can make a controller look convincing before it has faced a real vehicle. This page collects DroneLab's comparisons with recorded Crazyflie flights and explains what each comparison can—and cannot—establish. The results are evidence about the particular aircraft, logs, and protocols described below, not a guarantee of flight performance on another vehicle.
+
+### Find the right experiment
+
+| If you want to know… | Start here | What is supplied to the simulator? |
+| --- | --- | --- |
+| How accurately the force model predicts translation | [Held-out replay](#held-out-replay) | Initial position and velocity, plus recorded attitude and rotor speeds throughout each window. |
+| How position **and** orientation evolve together | [Predicting brushless attitude](#predicting-brushless-attitude) | Initial state and recorded rotor speeds; the replay predicts the subsequent rigid-body state. |
+| How a brushed vehicle responds to commands and firmware | [NanoBench experiments](sim2real/NanoBench.md) | The answer varies by experiment: recorded PWM and voltage for replay, or firmware-generated commands for closed-loop simulation. |
+| How motor response and recording rate affect estimates | [High-rate experiments](sim2real/CrazyflieHighRate.md) | Recorded high-rate motor and sensor signals; see each experiment for its calibration and held-out split. |
+
+Each study has its own airframe, inputs, fit, test split, and metric. Read a result alongside its baseline and conditions; numbers from different rows or experiments are not automatically a ranking. In particular, “closed loop” here describes a simulated plant driven by a controller, not a physical aircraft flight.
+
+## Results at a glance
+
 DroneLab’s Crazyflie Brushless lab profile reduced 500 ms position RMSE from **9.02 cm to 8.39 cm** and velocity RMSE from **0.221 to 0.216 m/s** across three held-out flights. The benchmark replays translation with logged attitude and rotor speed. Full-state prediction and closed-loop hardware transfer require separate measurements.
 
 The [NanoBench command-to-motion experiment](sim2real/NanoBench.md) advances position, velocity, attitude, and body rates together from flight PWM and battery telemetry on a separate brushed Crazyflie 2.1.
@@ -22,6 +37,14 @@ Reconstructing differential moments from the sparse motor logs reduced the close
 
 Two independent high-rate fits on brushed Crazyflies favored a motor response near 75 ms. It cut held-out RPM error from 398 to 304 RPM on four flights. One second of RPM calibration per flight reduced later 500 ms position RMSE from 4.01 to 2.90 cm when the replay used motion-capture attitude. The RPM-calibrated RobotSpec completed a 20-second hover in private Studio staging. [High-rate experiments and deployment](sim2real/CrazyflieHighRate.md)
 
+On 195 held-out windows, correcting the Crazyflie yaw reaction directions and refitting yaw reduced 500 ms heading RMSE from 14.37° to 4.58° and total attitude RMSE from 19.00° to 12.61°. Position error stayed near 7.9 cm. Estimating torque trim from the preceding 400 ms brought position error to 6.09 cm and heading error to 2.70°. The fitted dynamics also completed three simulated yaw trials with Bitcraze’s compiled PID and passed private Studio checks through LucaGate. [Full-state experiments and deployment](sim2real/CrazyflieHighRate.md#predicting-attitude-and-position-together)
+
+Fitting translational drag lowered 500 ms position RMSE from 7.89 to 7.61 cm on the same held-out paths. An audit of ten additional random flights found a half-speed reading on motor 1. Correcting that channel brought 100 ms attitude RMSE from 32.77° to 1.43° across 236 windows. With the audited RPM, fitted drag reduced 100 ms position RMSE from 3.04 to 2.76 mm. The drag-calibrated profile passed the private Studio checks through LucaGate. [Drag fit, RPM audit, and deployment](sim2real/CrazyflieHighRate.md#translational-drag-and-the-random-flight-rpm-audit)
+
+Calibrating from recent RPM and gyro history let the PWM replay cover 201 half-second windows across the ten random flights. Position RMSE fell from 23.54 to 6.24 cm and attitude RMSE from 33.64° to 10.07° compared with the frozen Studio calibration. In a separate test on 195 path-following windows, deliberately withholding M1 during recent calibration gave 5.74 cm position RMSE, compared with 5.75 cm with all four channels. The startup calibration with M1 withheld passed private Studio checks through LucaGate. [Sparse-RPM forecasts and deployment](sim2real/CrazyflieHighRate.md#half-second-forecasts-with-rpm-dropouts)
+
+Fitting thrust from the preceding 250 ms of accelerometer data and weighting recent roll and pitch residuals lowered half-second position RMSE from 6.24 to 4.43 cm on random flights and from 5.74 to 4.87 cm on the paths with M1 withheld. Position error fell on all fourteen flights. The recalibrated startup profile passed Studio checks through LucaGate and six simulated trials with Bitcraze’s compiled PID. [Thrust and torque calibration, firmware trials, and deployment](sim2real/CrazyflieHighRate.md#recent-thrust-and-torque-calibration)
+
 ## Research and setup
 
 - The NanoDrone benchmark provides 100 Hz data for a 45 g Crazyflie 2.1 Brushless. Its official split holds out every Melon flight. DroneLab used the published mass and inertia, fitted its shared thrust coefficient, lateral rotor drag, and vertical linear drag on the 12 training flights, and evaluated all three held-out flights. [Benchmark paper](https://arxiv.org/abs/2512.14450)
@@ -32,6 +55,12 @@ Two independent high-rate fits on brushed Crazyflies favored a motor response ne
 
 The fit minimizes velocity-change error over 100 ms intervals. The evaluation uses 387 non-overlapping 500 ms windows and measures position and velocity RMSE at three horizons. Each window starts from logged position and velocity. The replay then integrates DroneLab’s force model in still air with logged attitude and rotor speed. The test airframe had a measured total mass of 45 g. The stock catalog profile’s simulated mass is 56 g.
 
+For this translation benchmark, position RMSE at a given horizon is the root mean squared **3D distance** between predicted and recorded positions across the windows:
+
+$$\operatorname{RMSE}_{p}=\sqrt{\frac{1}{N}\sum_{i=1}^{N}\lVert\hat{\mathbf p}_i-\mathbf p_i\rVert_2^2}.$$
+
+Here, $N$ is the number of evaluated windows, $\hat{\mathbf p}_i$ is the simulated position, and $\mathbf p_i$ is the recorded position at that horizon. Velocity RMSE is calculated the same way using velocity vectors, so its units are m/s. This is a 3D vector error, not a per-axis average; the implementation is in [`benchmark_nanodrone.py`](../backend/scripts/benchmark_nanodrone.py). RMSE is sensitive to large errors and does not by itself describe worst-case error or uncertainty across flights.
+
 | Horizon | Catalog position RMSE | Calibrated position RMSE | Catalog velocity RMSE | Calibrated velocity RMSE |
 | --- | ---: | ---: | ---: | ---: |
 | 100 ms | 2.01 cm | 1.99 cm | 0.0667 m/s | 0.0700 m/s |
@@ -39,6 +68,8 @@ The fit minimizes velocity-change error over 100 ms intervals. The evaluation us
 | 500 ms | 9.02 cm | 8.39 cm | 0.2208 m/s | 0.2159 m/s |
 
 At 500 ms, the constant-velocity baseline scored 39.46 cm and 1.5795 m/s. Updating the mass alone increased error to 32.62 cm and 1.2609 m/s. Fitting thrust with the measured mass recovered 9.01 cm and 0.2202 m/s. Adding the drag fit produced the final results. Short-horizon velocity error rose by 4.8% at 100 ms and 2.2% at 250 ms.
+
+For example, the 500 ms position result is approximately **7.0% lower** than the catalog result: $(9.02 - 8.39) / 9.02 \times 100$. This is a relative change in error on these windows, not a 7% increase in flight success. The shorter-horizon velocity regressions are a reminder to inspect every metric, not just the most favorable one.
 
 The fit yielded a thrust coefficient of 3.745 × 10⁻⁸ N/(rad/s)² per rotor, a blade-flapping coefficient of 0.0315 s/m, and vertical linear drag of 0.0190 N/(m/s). Refitting after excluding each training trajectory family gave a thrust coefficient range of 3.736–3.755 × 10⁻⁸. The drag estimates varied more. Direct integration of the logged velocities differed from the logged positions by 4.46 cm RMSE at 500 ms, which gives a reference for consistency between the two motion signals.
 

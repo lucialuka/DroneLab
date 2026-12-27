@@ -7,7 +7,7 @@ This page holds the engine, studio, and runtime map that used to sit in the root
 <!-- readme-skill:begin runtime -->
 ## Runtime pieces
 
-- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.2.1`. Minimum macOS version in the packager config: `12.0.0`.
+- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.2.2`. Minimum macOS version in the packager config: `12.0.0`.
 - **`backend/`** — FastAPI service. Local `./start.sh` binds it to `127.0.0.1:8420`. The desktop app uses `backend.desktop_server` on loopback, preferring port `47821`.
 - **`frontend/`** — Vite + React 19 + TypeScript + Three.js studio. Local `./start.sh` serves it at `127.0.0.1:5173` and proxies `/api` and `/ws` to port `8420`.
 - **Hosted studio** — `https://dronelab-web.lucaf.me` serves the UI and API from the same origin. See [`DEPLOYMENT.md`](DEPLOYMENT.md).
@@ -45,7 +45,7 @@ Keyboard flight lives in `frontend/src/hooks/useKeyboardControl.ts`: `WASD` or a
 | Area | Role |
 | --- | --- |
 | `backend/physics/` | 6-DoF RK4 engine, mixer, sensors, incidents, ground effect, vortex-ring damping, ISA air density, Dryden wind, buoyancy |
-| `backend/catalog/` | 25 catalog robots, CAD/robotics importer, URDF export, PDF/TXT manual extract |
+| `backend/catalog/` | Robot catalog and Warehouse, CAD/robotics importer, URDF export, PDF/TXT manual extraction |
 | `backend/gis/` | Six curated presets plus real-world terrain, imagery, and OSM features |
 | `backend/rl/` | PPO / SAC / TD3 / BC+DAgger, dataset export, SSH runner |
 | `backend/ai/` | Lucia tools, provider routing, optional hosted relay |
@@ -56,7 +56,7 @@ Health check: `GET /api/health`. Local telemetry socket: `ws://127.0.0.1:8420/ws
 <!-- readme-skill:begin catalog -->
 ## Catalog and import
 
-`backend/catalog/robot_catalog.py` builds 25 robots across air, ground, legged, and marine categories. The importer in `backend/catalog/cad_importer.py` accepts `.urdf`, `.xacro`, `.sdf`, `.xml` (MJCF), mesh formats, `.step` / `.stp` / `.igs` / `.iges`, `.usd` / `.usda`, `.json`, and `.param`.
+`backend/catalog/robot_catalog.py` defines robots across air, ground, legged, and marine categories. Catalog and Warehouse counts can change; use `GET /api/robots/catalog` for the current list. The importer in `backend/catalog/cad_importer.py` accepts `.urdf`, `.xacro`, `.sdf`, `.xml` (MJCF), mesh formats, `.step` / `.stp` / `.igs` / `.iges`, `.usd` / `.usda`, `.json`, and `.param`.
 <!-- readme-skill:end catalog -->
 
 <!-- readme-skill:begin worlds -->
@@ -83,7 +83,7 @@ Real-world builds follow [`REALWORLD_CONTRACT.md`](REALWORLD_CONTRACT.md). The b
 <!-- readme-skill:begin lucia -->
 ## Lucia
 
-Lucia is a tool-using agent. Modes in `frontend/src/lib/lucia.ts`: Plan, Auto, Without permission. Connection kinds in `backend/ai/lucia/llm.py`: triad keys, BYOK, OAuth, hosted relay, or offline direct commands. Relay default host: `https://dronelab-web.lucaf.me`.
+Lucia is a tool-using agent. Modes in `frontend/src/lib/lucia.ts`: Plan, Auto, Without permission. Connection kinds in `backend/ai/lucia/llm.py` include LucaGate, provider keys, OAuth, local providers, the legacy hosted relay, and offline direct commands. The default free connection uses LucaGate; availability and provider configuration can change.
 
 Local `.env.example` lists optional keys such as `NVIDIA_API_KEY` and `OPENROUTER_API_KEY`. Do not commit `.env`.
 <!-- readme-skill:end lucia -->
@@ -122,3 +122,20 @@ cd frontend && npx tsc --noEmit && npm run build
 
 Desktop typecheck and unit tests live in `desktop/package.json`. See [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 <!-- readme-skill:end tests -->
+
+## From a command to a recorded transition
+
+1. The Studio sends configuration and control requests to FastAPI; `/ws/sim` carries live simulation messages and telemetry. The backend owns the active simulator state.
+2. The control mixer converts an action into actuator commands. The physics engine advances the state in RK4 substeps, applying modeled forces, wind, battery, thermal behavior, sensors, and contacts as configured.
+3. A training run can collect observations, actions, rewards, and episode outcomes. The dataset pipeline persists and exports transitions; training and evaluation results depend on both the selected reward and environment.
+4. The UI displays telemetry and results. The MCP server offers an additional interface to a running backend or an embedded instance. See [MCP](MCP.md) and the [data article](blog/04-bringing-your-own-data-to-rl.md).
+
+The fixed-step engine computes `substeps = max(2, round(control_dt × physics_hz))`, then uses `sub_dt = control_dt / substeps`. For example, a 30 Hz control step with 240 Hz physics uses eight substeps of approximately 4.17 ms each. The engine clamps the configured physics frequency to 60–480 Hz, and its other stepping mode uses a different substep calculation. See [`PhysicsEngine.step`](../backend/physics/engine.py). A smaller numerical step is not, on its own, evidence that a model matches hardware.
+
+## Where data lives
+
+By default, [`backend/config.py`](../backend/config.py) creates `~/DroneLab_Workspace`, with `models/`, `datasets/`, `runs/`, `assets/`, `cache/`, and `auth/` subdirectories. Set `DRONELAB_HOME` before starting the backend to choose a different location. The project-root `.env` and the workspace `.env` are loaded without overriding existing environment variables. Keep credentials out of source control and back up the workspace when preserving experiments.
+
+## What the simulation result means
+
+The engine is a numerical model with configurable assumptions. Visual detail, a high integration rate, or a successful simulated episode does not establish real-world accuracy. For a concrete example of the difference between measured-rotor replay, full-state prediction, and closed-loop controller evaluation, see [Sim-to-real validation](SIM2REAL.md).

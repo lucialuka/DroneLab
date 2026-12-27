@@ -29,24 +29,24 @@ def apply_yaw_ratio(reference: RobotSpec, torque_to_thrust_m: float) -> tuple[Ro
     actuators = reference.actuators
     if not math.isfinite(torque_to_thrust_m) or torque_to_thrust_m <= 0:
         raise ValueError("The torque-to-thrust ratio must be finite and positive")
-    if any(act.spin_direction == 0 or act.thrust_coeff_kt <= 0 or act.max_rpm <= 0 for act in actuators):
-        raise ValueError("Yaw calibration requires four nonzero rotor spins and positive thrust capacity")
+    if any(act.drag_torque_sign == 0 or act.thrust_coeff_kt <= 0 or act.max_rpm <= 0 for act in actuators):
+        raise ValueError("Yaw calibration requires four nonzero rotor reaction signs and positive thrust capacity")
 
     # The shared rad/s conversion cancels when the normalized RPM is equal.
     capacities = [act.thrust_coeff_kt * act.max_rpm ** 2 for act in actuators]
     total = math.fsum(capacities)
     original_moment = math.fsum(
-        act.spin_direction * act.torque_coeff_kq * act.max_rpm ** 2 for act in actuators
+        act.drag_torque_sign * act.torque_coeff_kq * act.max_rpm ** 2 for act in actuators
     )
     untrimmed_moment = torque_to_thrust_m * math.fsum(
-        act.spin_direction * capacity for act, capacity in zip(actuators, capacities)
+        act.drag_torque_sign * capacity for act, capacity in zip(actuators, capacities)
     )
     trim_m = (original_moment - untrimmed_moment) / total
     if not math.isfinite(trim_m) or abs(trim_m) >= torque_to_thrust_m:
         raise ValueError("Preserving rotor trim requires positive torque coefficients on all four motors")
 
     fitted = [act.model_copy(update={
-        "torque_coeff_kq": act.thrust_coeff_kt * (torque_to_thrust_m + act.spin_direction * trim_m),
+        "torque_coeff_kq": act.thrust_coeff_kt * (torque_to_thrust_m + act.drag_torque_sign * trim_m),
     }) for act in actuators]
     robot = reference.model_copy(update={
         "id": "crazyflie_21_nanobench_yaw",
@@ -79,7 +79,7 @@ def yaw_replay_errors(engine: PhysicsEngine, segment: FlightSegment) -> np.ndarr
     rates = np.column_stack([np.interp(times, segment.t, channel) for channel in segment.vicon_rate.T])
     speeds = _replay_motor_speeds(segment, engine.robot, (0, 1, 2, 3), LOG_DELAY_S)
     yaw_coefficients = np.array([
-        act.spin_direction * act.torque_coeff_kq for act in engine.robot.actuators
+        act.drag_torque_sign * act.torque_coeff_kq for act in engine.robot.actuators
     ])
     rotor_yaw = np.sum(speeds ** 2 * yaw_coefficients, axis=1) * engine._rotor_density_scale()
     inertia = np.diag(engine._I)

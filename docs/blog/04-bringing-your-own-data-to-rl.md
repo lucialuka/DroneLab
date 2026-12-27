@@ -2,13 +2,13 @@
 
 Every robotics lab already has data lying around: PX4 ULog conversions in CSV, ROS 2 bags dumped to JSONL, tabular Parquet logs from last summer's rover test, NumPy `.npz` archives from a university project, or Hugging Face **LeRobot ZIP** bundles. Most simulators greet you with the same chore: *"Please write a script to rename your columns, slice your arrays to 50 floats, convert quaternions, and drop your custom fields."*
 
-DroneLab flips that contract around. You drop your file in **as-is**, we learn directly alongside live simulation through lightweight neural schema adapters, and when you export simulated rollouts back out, they come formatted in **your exact original schema and column pattern**.
+DroneLab can ingest several common formats, infer candidate observation and action columns, and use schema adapters to co-train with simulation. It keeps the uploaded file and can export simulated rows using the original column names. Inspect the inferred mapping and exported values: matching names and dimensions does not establish matching units, coordinate frames, or semantics.
 
 At the same time, two subtle studio headaches ruin real workflows: accidentally resuming stale model weights when you thought you started a fresh experiment, and watching disk space fill up with forgotten runs. This post explains how DroneLab solves all three — BYOD co-training, clean resets, and a strict persistent 5-run History.
 
 ---
 
-## 1. Preserving your native schema verbatim: `ExternalDatasetManager`
+## 1. Importing a dataset: `ExternalDatasetManager`
 
 `ExternalDatasetManager` ([`backend/rl/external_data.py`](../../backend/rl/external_data.py), stored under `DATASETS_DIR / "user_datasets"`) accepts five real-world formats via `POST /api/dataset/user/upload`:
 
@@ -23,13 +23,13 @@ Every upload stores three things cleanly on disk:
 2. **`meta.json`** — original columns, `source_format`, row & episode counts, first 5 `sample_rows` in your native format, inferred key mappings, `obs_dim` / `action_dim`, `active`, `mix_weight`, and `training_mode`.
 3. **`arrays.npz`** — cached float32 arrays (`obs`, `action`, optional `reward`, `next_obs`, `done`) plus per-feature mean/std so training loops sample fast without re-parsing CSV/Parquet on every step.
 
-### Smart auto-inference (never silent rejection)
+### Inspect the inferred mapping
 On upload, `ingest_file()` inspects your keys automatically:
 - **Observations (`obs_keys`)**: vector keys like `obs`, `observation`, `observation.state`, `state` — or numeric state columns like `x, y, z, vx, vy, vz, roll, pitch, yaw, ...`.
 - **Actions (`action_keys`)**: `action`, `actions`, `cmd`, `u`, `throttle, roll, pitch, yaw`, `motor_*`, etc.
 - **Optional RL columns**: `reward_key`, `next_obs_key`, `done_key`, `episode_key`.
 
-If your robot logs use unusual names (say `q_cmd_left`, `imu_gx`), DroneLab never rejects valid numeric data — it splits numeric columns gracefully as a fallback, and you can remap any key anytime via `PUT /api/dataset/user/{dataset_id}/config`.
+If names are unfamiliar, the fallback may split numeric columns heuristically. That split can be wrong: inspect `obs_keys`, `action_keys`, dimensions, and sample rows in the upload response, then remap with `PUT /api/dataset/user/{dataset_id}/config` if needed. Empty, malformed, or unsuitable files can be rejected; for example, a single scalar column cannot supply both observations and actions.
 
 ---
 
@@ -67,13 +67,15 @@ Each dataset picks its own `training_mode` and `mix_weight`, scaled globally by 
 | `training_mode` | What it optimizes | Best when you have… |
 | --- | --- | --- |
 | `bc_aux` | Supervised imitation MSE against your logged actions | Expert demos, human flight logs (even without rewards) |
-| `offline_rl_cql` | Conservative Q / value alignment using offline rewards and next states | Mixed-quality logs including mistakes or recovery attempts |
-| `hybrid_bc_rl` | Combines both imitation anchoring and conservative offline RL | Large fleet logs with both good trajectories and reward labels |
+| `offline_rl_cql` | Actor-side conservative Q margin when a critic is available, reward/value alignment when rewards exist, plus a smaller BC term | Logs with actions and, optionally, rewards |
+| `hybrid_bc_rl` | BC plus a weighted version of those available auxiliary terms | Logs where imitation and auxiliary value information are useful |
 
-Inside [`backend/rl/trainer.py`](../../backend/rl/trainer.py), this weighted `user_loss` is mixed cleanly into `update_ppo()`, `update_sac()`, `update_td3()`, and `update_bc_dagger()` — and also accepted inside `headless_trainer.py` for offline batch runs. Every checkpoint saves `user_data_schemas` alongside `user_adapter_state_dict`, and live frames report `user_data_loss`, `user_data_samples`, and `active_user_datasets`.
+Inside [`backend/rl/trainer.py`](../../backend/rl/trainer.py), this weighted `user_loss` is mixed cleanly into `update_ppo()`, `update_sac()`, `update_td3()`, and `update_bc_dagger()` — and also accepted inside `headless_trainer.py` for offline batch runs. Checkpoints can save `user_data_schemas` alongside `user_adapter_state_dict`, and live frames report `user_data_loss`, `user_data_samples`, and `active_user_datasets`.
+
+The loss is a **weighted average across active datasets**: for dataset losses `Lᵢ` and nonnegative mix weights `wᵢ`, `L_user = Σ(wᵢ Lᵢ) / Σwᵢ`. The trainer then scales the user-data contribution by `user_data_weight`. Zero-weight datasets are skipped. The implementation's CQL-named modes are auxiliary objectives, not a claim of a complete offline CQL training pipeline; when no applicable RL terms are available, they fall back to BC. `next_obs` may be stored, but is not used in this auxiliary loss.
 
 ### Exporting simulation back in *your* pattern
-Once the policy trains, `POST /api/dataset/user/{dataset_id}/export-sim` invokes `export_in_user_schema(id, sim_rows)`: DroneLab remaps fresh simulated rollouts right back into your exact column/key names and file format so your existing plotting scripts, evaluators, or firmware pipelines consume them with zero glue code.
+The `POST /api/dataset/user/{dataset_id}/export-sim` endpoint maps recent stored transitions into the original column names and corresponding format. Scalar fields use semantic matching or positional fallback; vectors can be padded or truncated, and unavailable fields can be empty. ZIP export builds a new archive rather than reproducing the uploaded archive byte for byte. The route currently takes at most 1,000 recent transitions even if a larger limit is requested. Check units, values, and required metadata before using the result in downstream tools.
 
 ---
 
@@ -93,7 +95,7 @@ That ruins reproducibility. So DroneLab enforces a clean-slate contract (`RLConf
 
 Research produces lots of throwaway runs. Keeping zero history loses your best accidental flight; keeping every checkpoint forever silently eats tens of gigabytes.
 
-`SimulationHistoryStore` ([`backend/rl/history.py`](../../backend/rl/history.py), under `RUNS_DIR`) hits the sweet spot: **a persistent, strictly capped 5-slot ring of complete past runs.**
+`SimulationHistoryStore` ([`backend/rl/history.py`](../../backend/rl/history.py), under `RUNS_DIR`) hits the sweet spot: **a persistent, history store with a default cap of five run snapshots.**
 
 ```mermaid
 stateDiagram-v2
@@ -106,22 +108,40 @@ stateDiagram-v2
     Restored --> Stopped: Load weights, set _preserve_on_next_start = True
 ```
 
-- **Automatic archival**: whenever `step_count > 0`, calling `stop()`, `start_new_simulation()`, `on_robot_changed()`, or `on_env_changed()` saves a complete snapshot — robot spec, environment spec, `rl_config`, metrics summary, and model checkpoint bytes.
-- **Strict 5-run cap**: save 7 runs in a row and exactly the **5 newest** remain on disk and in `GET /api/history` — the oldest 2 are evicted cleanly so your SSD never bloats.
+- **Automatic archival**: when `step_count > 0`, calling `stop()`, `start_new_simulation()`, `on_robot_changed()`, or `on_env_changed()` attempts to save a snapshot — robot spec, environment spec, `rl_config`, metrics summary, and model checkpoint bytes.
+- **Strict 5-run cap**: save 7 runs in a row and exactly the **5 newest** remain on disk and in `GET /api/history` — the oldest 2 are evicted cleanly though individual checkpoints and other stored data can still consume disk space.
 - **Safe restore**: calling `POST /api/history/{run_id}/restore` reloads the exact robot, environment, `rl_config`, and policy weights into `OnlineRLManager` and flips `_preserve_on_next_start = True`, so clicking Start immediately continues from that restored checkpoint instead of wiping it! You can also grab raw weights via `GET /api/history/{run_id}/checkpoint` or prune a slot with `DELETE /api/history/{run_id}`.
 
 ---
 
-## 5. Keeping the UI buttery at 30 Hz: non-blocking loops & O(1) analytics
+## 5. Keeping training and analytics responsive
 
 Two quiet infrastructure improvements tie everything together for daily usability:
 
-1. **Non-blocking PyTorch training**: `step_once(dt, train_enabled)` runs off the FastAPI async event loop during training so heavier PPO/SAC/BYOD gradient updates never freeze WebSocket telemetry, button clicks, or `stop()` / `pause()` calls.
-2. **Single O(1) analytics endpoint**: instead of scanning tens of thousands of JSONL lines on disk every time you switch to the Dataset tab, `GET /api/dataset/analytics` returns `{summary, training, checkpoint, chart_points, episodes, user_datasets, history_count}` in constant time from an in-memory rolling `_chart_ring` and incremental episode stats — while `GET /api/dataset/transitions?tail=true` streams just the newest rows instantly.
+1. **Non-blocking PyTorch training**: `step_once(dt, train_enabled)` runs off the FastAPI async event loop during training so gradient updates do not run directly on the FastAPI event loop. Responsiveness still depends on workload and system resources.
+2. **Rolling analytics endpoint**: instead of scanning tens of thousands of JSONL lines on disk every time you switch to the Dataset tab, `GET /api/dataset/analytics` returns `{summary, training, checkpoint, chart_points, episodes, user_datasets, history_count}` using a rolling `_chart_ring` and incremental episode stats, avoiding a full transition-file scan for the summary — while `GET /api/dataset/transitions?tail=true` streams just the newest rows without reading every transition into the response.
 
 ---
 
 ## Try it yourself
+
+With the local backend running on port 8420, upload a small CSV in private mode and inspect the returned `dataset.id`, inferred keys, and dimensions:
+
+```sh
+curl -X POST http://127.0.0.1:8420/api/dataset/user/upload \
+  -F 'file=@flight.csv'
+```
+
+For a CSV with `x`, `y`, `z`, `throttle`, `roll_cmd`, `pitch_cmd`, and `yaw_cmd` columns, replace `DATASET_ID` below with the returned ID and explicitly set the mapping:
+
+```sh
+curl -X PUT http://127.0.0.1:8420/api/dataset/user/DATASET_ID/config \
+  -H 'Content-Type: application/json' \
+  -d '{"obs_keys":["x","y","z"],"action_keys":["throttle","roll_cmd","pitch_cmd","yaw_cmd"],"training_mode":"bc_aux","mix_weight":1.0}'
+```
+
+Check the returned dimensions and samples against your log, especially units and action order. The example illustrates the API; its seven columns do not by themselves provide enough information for a flight-ready controller. Uploaded datasets require private mode.
+
 
 - Ready to explore the engine? Start with [`README.md`](../../README.md) and [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md).
 - Want to verify the exact math behind anything in this series? Jump straight into the referenced source modules:

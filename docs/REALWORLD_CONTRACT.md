@@ -49,8 +49,7 @@ The Google key is NEVER sent to the browser. The browser only ever talks to our 
 `{ "status":"queued|running|done|error", "stage":"terrain|imagery|buildings|roads|water|vegetation|collision|finalize",
    "progress":0..1, "message":"Fetching 3x3 terrain tiles...", "error":null|"human readable reason", "scene_id":null|"..." }`
 `GET /api/environments/realworld/jobs/{job_id}/events` -> SSE stream of the same object.
-There is NO synthetic / random fallback for real-world mode. If Overpass or tiles are unreachable after retries over all
-mirrors, the job ends `error` with an honest message (and uses the on-disk cache when it has the data). Overpass mirrors
+Real-world mode uses source data and cached data where available. If required data cannot be obtained, the job reports an error. Open-ocean scenes are an explicit exception: an empty or unavailable Overpass response may be represented by a synthetic ocean surface, as described below. Overpass mirrors
 (try in order, rotate on 429/504/timeouts, jittered retry, real User-Agent, `[timeout:60]`):
 `overpass-api.de`, `overpass.kumi.systems`, `overpass.private.coffee`.
 
@@ -126,3 +125,9 @@ mirrors, the job ends `error` with an honest message (and uses the on-disk cache
    ENU re-centre at `origin`), Google attribution shown in the HUD (required by the Google Maps Platform ToS).
 2. `reconstructed` (always available, keyless): satellite-textured high-res terrain + footprint-accurate extruded buildings with real roofs and
    façades + textured roads + water + landcover + instanced trees/furniture, sun/sky lighting from the real lat/lon + local time.
+
+## Working with the scene artifacts
+
+A successful job returns a `scene_id`; use it to fetch the scene JSON and its terrain and imagery assets. The terrain buffer has `rows × cols` float32 values, so its expected length is `rows × cols × 4` bytes. Its first row is the southern edge; this differs from the north-up imagery. Heights are relative to `origin.alt_m`, so an absolute elevation is `origin.alt_m + local_z`. In marine scenes, the water surface may therefore have a positive local z even though its absolute elevation is near sea level.
+
+The scene's source status and attribution explain where its data came from. Building heights, vegetation, terrain resolution, and coverage depend on the source data and the reconstruction pipeline; visual fidelity is not a survey or a collision-accuracy guarantee. For implementation details and edge cases, see [`builder.py`](../backend/gis/realworld/builder.py), [`geo.py`](../backend/gis/realworld/geo.py), and [`collision.py`](../backend/gis/realworld/collision.py).

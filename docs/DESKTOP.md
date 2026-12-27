@@ -1,75 +1,74 @@
-# DroneLab Desktop (macOS — v1.2.1)
+# DroneLab Desktop for macOS
 
-Native Electron app for **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)**, macOS 12+. Open the app and the studio is ready. The app starts its own local engine and stops it on quit. There is no separate server to launch and no command to type.
+DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.2.2**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
 
-**Download**
-- Apple Silicon (`arm64`): <https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg>
-- Mac Intel (`x64`): <https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg>
-- All releases and `SHA256SUMS.txt`: <https://github.com/lucialuka/DroneLab/releases>
+- [Download for Apple Silicon](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg)
+- [Download for Intel](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg)
+- [Browse releases and checksums](https://github.com/lucialuka/DroneLab/releases)
 
-## Install
+## Install and launch
 
-1. Open the `.dmg` and drag **DroneLab** into Applications.
-2. Unsigned builds: the first time, right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/DroneLab.app`.
+1. Download the installer for your Mac's processor. In **Apple menu → About This Mac**, look for an Apple chip or an Intel processor.
+2. Open the `.dmg` and drag **DroneLab** to **Applications**.
+3. Open DroneLab from Applications. The app starts its bundled engine; a separate terminal or server is not needed.
+4. If macOS blocks a build, review the release and signature information, then use the macOS security prompt to open it if you trust the download.
 
-## What the app does
+Release assets include `SHA256SUMS.txt`. To verify an installer, download it and the checksum file from the same release, then run the command from their folder:
 
-- Starts a private Python engine on this Mac, bound to loopback, and loads the studio from it.
-- Keeps the engine off the network. Each launch uses a fresh access token, and requests from other sites are rejected.
-- Quits the engine when you quit the app. Closing the window on a Mac leaves the app running, as other Mac apps do.
-- Checks GitHub Releases for a newer app about 15 seconds after launch.
-- Remembers dark or light appearance. Dark is the default. Light uses a beige background.
+```bash
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
 
-Logs are in **Help → Open Logs Folder**.
+The output should report `OK` for the installer you downloaded. A checksum detects a mismatch with the published file; it is not by itself proof of the publisher's identity.
+
+## How it runs
+
+The Electron app launches a bundled Python engine and opens the Studio from that engine. The engine listens on `127.0.0.1`, preferring port **47821** and choosing an available port if that is occupied. Protected API and WebSocket paths require a fresh per-launch token; host and origin checks reject requests from other websites. The local server is separate from optional external connections such as weather, Lucia, updates, and SSH training.
+
+Closing the window leaves the macOS app running. Quit the app to stop its engine. The default workspace is `~/DroneLab_Workspace`; set `DRONELAB_HOME` before launch to choose another location. Use **Help → Open Logs Folder** when troubleshooting.
+
+The app checks GitHub Releases for updates. A Developer ID-signed packaged app can offer an in-place update; unsigned or ad-hoc signed builds fall back to the release page. An update check requires a network connection, and availability depends on the published release.
 
 ## Lucia
 
-Lucia is the agent in the right panel. She can import CAD files, edit the robot and the 3D world, and change control, training, and dataset settings.
+Lucia is the assistant in the right-hand panel. It can help edit robots and worlds, configure training, and work with datasets. Review its actions before using them in a workflow where the outcome matters.
 
-| Mode | What Lucia does |
+| Mode | Behavior |
 | --- | --- |
-| Plan | Proposes steps. Nothing changes until you run the plan. |
-| Auto | Makes edits, and asks before training or deleting data. |
-| Without permission | Runs every action without asking. |
+| Plan | Proposes a plan for you to review. |
+| Auto | Applies ordinary edits and asks before actions such as starting training or deleting data. |
+| Without permission | Allows actions without those prompts. |
 
-Reasoning effort is Medium, High, Extra high, or Max.
+Free default requests use [LucaGate](https://lucialuka-lucagate.hf.space/); availability and provider limits depend on that service. In Lucia's connection settings, you can instead configure a supported provider or your own LucaGate key. Older desktop builds may use the legacy DroneLab relay. Some direct commands and guidance can work offline, but open-ended model responses need an available provider.
 
-Without your own key, Lucia is free. Desktop and the hosted website send those default requests through LucaGate at `https://lucialuka-lucagate.hf.space`. LucaGate uses the owner's free-tier keys, prefers OpenRouter `:free` models, then other free providers, and caps traffic at 1,000,000 tokens per minute. You can still add your own key, or sign in, from the connection settings in the Lucia panel.
+## Build and release
 
-Older desktop builds that still call the DroneLab relay are proxied to the same LucaGate path.
-
-To use your own LucaGate key, open Lucia’s connection settings, choose **My key**, and select **LucaGate**. Enter your gateway key, select **Save and use**, and then **Test**. [LucaGate API](https://lucialuka-lucagate.hf.space/)
-
-## Releasing
+The desktop package requires Node.js 20 or newer. On macOS, build an installer from the repository root:
 
 ```bash
-bash desktop/scripts/release.sh patch      # or minor | major | x.y.z[-beta.1]
-git push --follow-tags                     # triggers .github/workflows/release-desktop.yml
+cd desktop
+./scripts/build-dmg.sh arm64   # or x64 or all
 ```
 
-`release.sh` uses a clean tree, runs typecheck and tests, bumps the desktop package, and creates a local commit and `desktop-v<version>` tag. The GitHub workflow builds both architectures on `macos-15` and publishes DMGs, ZIPs, checksums, and stable download aliases. It reads the matching notes from `docs/releases/` when they exist. [v1.2.1 release notes](releases/v1.2.1.md)
+The script installs desktop dependencies if needed, stages the Python engine and built UI, and writes DMG, ZIP, and checksum files under `desktop/release/`. Building Intel binaries on Apple Silicon requires Rosetta. The local engine builder is `desktop/scripts/build-engine.mjs`; its staged `python`, `app`, and `ui` directories become bundled resources.
 
-Local build: `cd desktop && ./scripts/build-dmg.sh [arm64|x64|all]` writes `desktop/release/`. Packaging rebuilds `build/icon.icns` from `build/icon.png`, then signs and builds the DMG in a temp folder so an iCloud Desktop checkout cannot stamp Finder metadata onto the signed app. The engine bundle is produced by `node scripts/build-engine.mjs`.
+For a release, the repository helper requires a clean working tree, runs the desktop typecheck and tests, updates the package version, and creates a local commit and annotated tag:
+
+```bash
+bash desktop/scripts/release.sh patch  # alternatively minor, major, or an explicit version
+git push --follow-tags
+```
+
+The push triggers `.github/workflows/release-desktop.yml`, which builds both architectures and publishes installers, ZIP archives, checksums, and stable download aliases. The workflow uses matching notes in `docs/releases/` when available. See [v1.2.2 release notes](releases/v1.2.2.md) and the historical [v1.2.1 notes](releases/v1.2.1.md).
 
 ### Signing and notarization
 
-Set repository secrets `MAC_CERTS` (base64 `.p12`), `MAC_CERTS_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. Without them CI produces ad-hoc signed builds. Empty signing secrets are ignored so packaging can finish.
-
-## Architecture
-
-```mermaid
-flowchart LR
-  App[Electron main] --> Engine[Bundled Python engine]
-  App --> UI[Studio window]
-  Engine --> UI
-  App --> Updater[GitHub Releases]
-```
-
-The packaged app carries `resources/engine/{python,app,ui}`. Development uses `desktop/engine/<arch>`, or `backend/.venv` plus `frontend/dist`.
+The release workflow accepts `MAC_CERTS`, `MAC_CERTS_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` as repository secrets. Without a certificate, the workflow can produce ad-hoc signed builds; signing and notarization status should be checked for each published release.
 
 ## Troubleshooting
 
-- *The studio stays on the splash screen*: use **Retry** on the splash screen, then open the logs folder.
-- *Gatekeeper blocks launch*: see Install above.
-- *`codesign --verify --deep --strict` fails on a copy sitting in iCloud Desktop*: File Provider can put `com.apple.FinderInfo` back on that copy. Check the app inside the DMG, or copy the app to `/tmp` and verify that copy.
-- *Lucia says the free service is unreachable*: add your own key, or wait until LucaGate is reachable.
+- **The splash screen does not finish:** choose **Retry**, then open the logs folder to inspect the engine error. If the bundled engine is missing, reinstall the app.
+- **macOS blocks the app:** check the release's signature and macOS security prompt before opening it.
+- **Signature verification fails on a copy in iCloud Desktop:** Finder metadata can affect the copied bundle. Verify the app inside the DMG or a copy in `/tmp` using `codesign --verify --deep --strict`.
+- **Lucia's free service is unavailable:** check the connection settings or use a configured provider. Offline guidance may still be available.
+- **SSH training is running but the Mac is busy:** the remote host runs the training worker, while the local app still renders the Studio and processes telemetry.

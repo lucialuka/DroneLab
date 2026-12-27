@@ -68,6 +68,7 @@ export interface ActuatorSpec {
   position: [number, number, number]
   axis: [number, number, number]
   spin_direction: 1 | -1 | 0
+  reaction_torque_direction?: 1 | -1 | 0 | null
   kv_rpm_per_v: number
   winding_resistance_ohm: number
   no_load_current_a: number
@@ -351,6 +352,7 @@ export interface RobotSpec {
   drag_coeffs: [number, number, number]
   linear_drag_n_per_mps?: [number, number, number] | null
   angular_drag_nm_per_radps?: [number, number, number] | null
+  rotor_flapping_moment_s?: [number, number] | null
   frontal_areas_m2: [number, number, number]
   restitution: number
   ground_friction: number

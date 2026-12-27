@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend import __version__
 from backend.catalog import (
     export_urdf,
     get_default_robot,
@@ -287,7 +288,7 @@ async def lifespan(app: FastAPI):
             pass
 
 
-app = FastAPI(title="DroneLab Simulator API", version="1.2.1", lifespan=lifespan)
+app = FastAPI(title="DroneLab Simulator API", version=__version__, lifespan=lifespan)
 
 _cors_origins = get_cors_origins()
 app.add_middleware(
@@ -321,7 +322,7 @@ async def health() -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "status": "ok",
         "service": "dronelab-backend",
-        "version": "1.2.1",
+        "version": __version__,
         "public_mode": public,
         "device": "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"),
         "torch_version": torch.__version__,

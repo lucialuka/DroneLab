@@ -33,6 +33,7 @@ REPLAY_DT = 0.005
 REPLAY_HORIZONS_MS = (100, 250, 500)
 PREFIX_WARMUP_S = 1.0
 PREFIX_FIT_S = 1.0
+MIN_AIRBORNE_RPM = 8000
 
 
 @dataclass
@@ -43,29 +44,40 @@ class MotorCapture:
     airborne: np.ndarray
     acceleration_z_mps2: np.ndarray
     mocap: dict
+    command_airborne: np.ndarray | None = None
+    voltage_v: np.ndarray | None = None
 
     @classmethod
     def load(cls, path: Path, firmware_dir: Path) -> MotorCapture:
-        events = read_events(path, firmware_dir)
+        return cls.from_events(read_events(path, firmware_dir), path.name)
+
+    @classmethod
+    def from_events(cls, events: dict, name: str, *, measured_rpm_only: bool = False,
+                    command_replay: bool = False) -> MotorCapture:
         event = events["fixedFrequency"]
         t = np.asarray(event["timestamp"], dtype=float) / 1000.0
         duty = np.column_stack([event[f"pwm.{motor}_pwm"] for motor in MOTORS]) / 65535.0
-        rpm = np.column_stack([event[f"rpm.{motor}"] for motor in MOTORS])
+        rpm_keys = [f"rpm.{motor}" for motor in MOTORS]
+        rpm = np.column_stack([event.get(key, np.zeros_like(t)) if command_replay else event[key] for key in rpm_keys])
         volts = np.asarray(event["pm.vbatMV"], dtype=float) / 1000.0
         height = np.asarray(event["stateEstimate.z"], dtype=float)
         acceleration_z = np.asarray(event["acc.z"], dtype=float) * GRAVITY
         if len(t) < 2 or np.any(np.diff(t) <= 0.0) or not np.isfinite(t).all():
-            raise ValueError(f"{path.name} requires strictly increasing onboard timestamps")
+            raise ValueError(f"{name} requires strictly increasing onboard timestamps")
         if not np.isfinite(np.column_stack((duty, rpm, volts, height, acceleration_z))).all():
-            raise ValueError(f"{path.name} has nonfinite motor, voltage, altitude, or acceleration measurements")
+            raise ValueError(f"{name} has nonfinite motor, voltage, altitude, or acceleration measurements")
         if np.any((duty < 0) | (duty > 1)) or np.any((volts < 0) | (rpm.min(axis=1) < 0)):
-            raise ValueError(f"{path.name} has out-of-range motor or voltage measurements")
-        airborne = (height > 0.16) & (duty.min(axis=1) > 0.1) & (rpm.min(axis=1) > 8000) & (volts > 3.0)
-        if not np.any(airborne) or np.ptp(volts[airborne]) < 0.01:
-            raise ValueError(f"{path.name} needs airborne motor and battery measurements")
+            raise ValueError(f"{name} has out-of-range motor or voltage measurements")
+        command_airborne = (height > 0.16) & (duty.min(axis=1) > 0.1) & (volts > 3.0)
+        airborne = command_airborne & (rpm.min(axis=1) > MIN_AIRBORNE_RPM)
+        if command_replay:
+            if not np.any(command_airborne):
+                raise ValueError(f"{name} needs airborne PWM and voltage samples")
+        elif not np.any(airborne) or (not measured_rpm_only and np.ptp(volts[airborne]) < 0.01):
+            raise ValueError(f"{name} needs airborne motor and battery measurements")
         speed_target = (duty ** DUTY_EXPONENT
                         * np.minimum(1.0, volts[:, None] / REFERENCE_VOLTAGE_V) ** VOLTAGE_EXPONENT)
-        return cls(t, speed_target, rpm, airborne, acceleration_z, events.get("estPose", {}))
+        return cls(t, speed_target, rpm, airborne, acceleration_z, events.get("estPose", {}), command_airborne, volts)
 
     def predicted_speed_fraction(self, tau_s: float) -> np.ndarray:
         return motor_state(self.t, self.speed_target, tau_s)[self.airborne]
@@ -245,6 +257,7 @@ def export_profile(report: dict) -> RobotSpec:
     robot = stock.model_copy(deep=True)
     robot.id = "crazyflie_21_imrclab_propulsion"
     robot.name = "Crazyflie 2.1 (IMRCLab RPM Deck)"
+    robot.size_label = "34.7 g RPM Deck"
     robot.description = "34.7 g brushed Crazyflie with propulsion calibrated against IMRCLab RPM deck telemetry."
     robot.mass_kg = MASS_KG
     robot.payload_kg = 0.0

@@ -133,6 +133,7 @@ def _make_multirotor_actuators(
     blade_count: int = 2,
     esc_protocol: str = "DShot600",
     coaxial: bool = False,
+    reverse_rotor_reaction: bool = False,
 ) -> List[ActuatorSpec]:
     acts: List[ActuatorSpec] = []
     tau_down_s = round(tau_m * tau_down_ratio, 4)
@@ -176,6 +177,7 @@ def _make_multirotor_actuators(
                     position=[round(px, 4), round(py, 4), round(pz, 4)],
                     axis=[0.0, 0.0, 1.0],
                     spin_direction=sp,  # type: ignore[arg-type]
+                    reaction_torque_direction=-sp if reverse_rotor_reaction else None,  # type: ignore[arg-type]
                     kv_rpm_per_v=kv,
                     winding_resistance_ohm=resistance_ohm,
                     no_load_current_a=max(0.15, max_current_a * 0.025),
@@ -209,6 +211,7 @@ def _make_multirotor_actuators(
                 position=[round(px, 4), round(py, 4), round(z_offset, 4)],
                 axis=[0.0, 0.0, 1.0],
                 spin_direction=spin,  # type: ignore[arg-type]
+                reaction_torque_direction=-spin if reverse_rotor_reaction else None,  # type: ignore[arg-type]
                 kv_rpm_per_v=kv,
                 winding_resistance_ohm=resistance_ohm,
                 no_load_current_a=max(0.08, max_current_a * 0.022),
@@ -283,6 +286,7 @@ def _make_quad(
     acro: bool = False,
     structure_profile: Optional[Dict[str, Any]] = None,
     control_profile: Optional[Dict[str, Any]] = None,
+    reverse_rotor_reaction: bool = False,
 ) -> RobotSpec:
     kt = _make_hover_kt(mass + payload, n_rotors, max_rpm, target_twr=twr)
     kq = kt * prop_d * 0.075
@@ -345,6 +349,7 @@ def _make_quad(
         buoyancy_volume_m3=round(max(0.0004, mass * 0.0012), 5),
         control_mode="ctbr",
         actuators=_make_multirotor_actuators(
+            reverse_rotor_reaction=reverse_rotor_reaction,
             count=n_rotors,
             arm_len_m=wb * 0.5,
             kv=kv,
@@ -1105,6 +1110,7 @@ def _build_warehouse_catalog() -> List[RobotSpec]:
 
         # ------------------------------------------------------------------
         # 4. bitcraze_crazyflie — Bitcraze Crazyflie (2 variants)
+        # Catalog order starts front-left (firmware M4), spinning CW with positive yaw reaction.
         # ------------------------------------------------------------------
         _make_quad(
             "crazyflie_21", "Bitcraze Crazyflie 2.1", "Bitcraze", "quadrotor_x",
@@ -1114,6 +1120,7 @@ def _build_warehouse_catalog() -> List[RobotSpec]:
             1, 250, 1.8, "quad_nano",
             family_id="bitcraze_crazyflie", family_name="Bitcraze Crazyflie",
             size_label="27g Brushed", size_rank=1,
+            reverse_rotor_reaction=True,
             edge_name="GAP8 RISC-V", edge_tops=0.15, tau_m=0.018, tau_down_ratio=1.25,
             blade_flapping_coeff=0.012, esc_protocol="PWM-Brushed", batt_c=25.0, batt_ir_ohm=0.12,
             flight_stack="Crazyflie Firmware",
@@ -1127,6 +1134,7 @@ def _build_warehouse_catalog() -> List[RobotSpec]:
             1, 350, 4.2, "quad_nano",
             family_id="bitcraze_crazyflie", family_name="Bitcraze Crazyflie",
             size_label="34g Brushless", size_rank=2,
+            reverse_rotor_reaction=True,
             edge_name="GAP8 RISC-V", edge_tops=0.15, tau_m=0.013, tau_down_ratio=1.32,
             blade_flapping_coeff=0.010, esc_protocol="DShot300", batt_c=40.0, batt_ir_ohm=0.08,
             flight_stack="Crazyflie Firmware",

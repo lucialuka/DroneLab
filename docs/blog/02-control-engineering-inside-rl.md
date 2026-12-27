@@ -2,7 +2,7 @@
 
 Try training a brand-new, randomly initialized PPO policy directly on a 6-DoF quadrotor. What happens in the first thousand steps? It flips upside down, throttles straight into the ground, burns through episodes collecting `-35.0` crash penalties, and spends hours just rediscovering gravity and PID stabilization — knowledge control engineers solved decades ago.
 
-DroneLab takes a hybrid stance: **do not throw classical control away — embed it directly inside the PyTorch policy graph.** The drone flies stably at step 0, gradients flow straight into *both* neural weights and classical PID / Control Barrier Function (CBF) gains, and the final exported artifact is still a single TorchScript/ONNX-traceable module.
+DroneLab takes a hybrid stance: **do not throw classical control away — embed it directly inside the PyTorch policy graph.** When enabled for a supported policy, the prior supplies a structured initial action, and gradients can update both its learnable gains and the neural residual. Export support depends on the policy and export path. A prior is a starting point, not a stability or collision-avoidance guarantee.
 
 This post walks through [`backend/control/dynamic_controller.py`](../../backend/control/dynamic_controller.py), [`backend/control/adaptive_control.py`](../../backend/control/adaptive_control.py), [`backend/physics/control_mixer.py`](../../backend/physics/control_mixer.py), and [`backend/rl/trainer.py`](../../backend/rl/trainer.py).
 
@@ -15,11 +15,11 @@ Before anything gets wrapped in PyTorch, DroneLab defines a clean analytical con
 Think of a cascaded controller like a relay team:
 1. **Position loop** looks at `rel_goal_m` and chooses a gentle desired velocity (`kp_pos`, clamped to `max_speed_mps` and `max_vz_mps`).
 2. **Obstacle safety layer** inspects LiDAR hits inside `cbf_safety_dist_m` and adds a smooth repulsive velocity vector (`cbf_gain`) — plus a lateral tangent bypass when an obstacle sits squarely between the drone and the goal, so it slides around pillars instead of stalling face-first into them.
-3. **Hard AGL floor** guarantees a minimum upward velocity `floor_vz = agl_floor_gain * (min_agl_m - agl)` whenever altitude above ground dips below `min_agl_m` (default `1.6 m`).
+3. **AGL floor command** requests a minimum upward velocity `floor_vz = agl_floor_gain * (min_agl_m - agl)` whenever altitude above ground dips below `min_agl_m` (default `1.6 m`).
 4. **Velocity + wind feedforward loop** computes desired world-frame acceleration (`kp_vel`, `kd_z`, `-kd_acc * a`, and `-0.40 * k_wind * wind_mps`).
 5. **Tilt-compensated attitude / rate loop** rotates acceleration into the drone's heading frame and solves `des_pitch = atan2(ax_b, g + az_w)` and `des_roll = atan2(-ay_b, g + az_w)`, clamped to `max_tilt_rad`. In `ctbr` mode it outputs collective throttle plus body-rate targets via PD feedback (`kp_att`, `kd_att`).
 
-As a bonus, `StructuredLLMControlBridge` uses this exact same controller to turn slower, structured LLM JSON commands (`{mode, vx, vy, vz, ax_ff, ay_ff, az_ff, yaw_rate}`) into smooth 30 Hz flight — keeping the aircraft safe even when a language model pauses to think.
+As a bonus, `StructuredLLMControlBridge` uses this exact same controller to turn slower, structured LLM JSON commands (`{mode, vx, vy, vz, ax_ff, ay_ff, az_ff, yaw_rate}`) into smooth 30 Hz flight — providing structured commands between slower language-model decisions. This does not establish a safety guarantee.
 
 ---
 
@@ -51,16 +51,16 @@ And one subtle engineering fix that prevents silent bugs: `DifferentiableControl
 
 ---
 
-## 3. Why the drone hovers at step 0: `ControlAugmentedActorCritic` + zero-init residual head
+## 3. Starting with a control prior: `ControlAugmentedActorCritic`
 
-`ControlAugmentedActorCritic` wraps *any* backbone (`edge_mlp`, `edge_gru`, `lidar_cnn`, etc.) using residual action fusion:
+`ControlAugmentedActorCritic` wraps supported backbones (`edge_mlp`, `edge_gru`, `lidar_cnn`, etc.) using residual action fusion. The online manager enables it only when configured and the robot is recognized as aerial:
 
 $$u = \text{clip}\!\Big(\underbrace{u_{\text{prior}}(o)}_{\text{DifferentiableControlPrior}} \;+\; \underbrace{\text{clip}(\alpha_{\text{res}}, 0.05, 1.0)}_{\text{learnable residual\_scale}} \cdot \underbrace{u_{\text{neural}}(o)}_{\text{backbone}}, \; -1,\; 1\Big)$$
 
-The magic trick is `_zero_init_backbone_actor_head()`. It zeros **only the final Linear layer's weight and bias** inside the backbone's actor head (leaving hidden layers randomly initialized as usual!).
+The magic trick is `_zero_init_backbone_actor_head()`. It looks for an `actor_net` or `actor_head` and zeros the final Linear layer’s weight and bias when found (leaving hidden layers at their initialization). Check the chosen backbone before assuming it has a recognized head.
 
 Why does zeroing *only* the last layer matter?
-- **At step 0 forward pass**: `u_neural = 0 · h + 0 = 0` identically. The robot flies 100% on the embedded cascaded controller — holding altitude, banking smoothly toward waypoints, and pushing away from walls with zero ground-drop crashes.
+- **At step 0 forward pass**: `u_neural = 0 · h + 0 = 0` identically. The deterministic backbone output starts at zero, so the fused mean action starts from the prior. Actual motion depends on the robot, environment, and initial state; stochastic policy sampling can also differ from the mean.
 - **At step 0 backward pass**: The gradient with respect to that final layer's weight is `∂L/∂W = (∂L/∂u_neural) · hᵀ`, and `h` is *non-zero*! So neural learning wakes up immediately on the very first gradient update instead of getting stuck at a dead zero-gradient saddle point.
 
 ```mermaid
@@ -121,7 +121,7 @@ Not every robot wants the same starting gains. A `27 g` Nano `crazyflie_21` reac
 
 When a human pilot grabs the keyboard mid-training, two things happen simultaneously:
 1. The raw `(obs, action)` goes into `HumanBCBuffer` for supervised imitation (`human_bc_weight = 1.5`).
-2. `apply_user_override_nudge()` nudges the control parameters gently in the pilot's direction — e.g., pushing forward raises `max_speed_mps` and `max_tilt_rad` slightly; hovering calmly raises damping `kd_att` and `kd_z`; climbing near obstacles widens `cbf_safety_dist_m`. Every single nudge is hard-capped at **`_MAX_NUDGE_STEP_DELTA = 0.08`** per step and clamped inside `CONTROL_SETTING_BOUNDS`, so holding a key down can never destabilize the controller.
+2. `apply_user_override_nudge()` nudges the control parameters gently in the pilot's direction — e.g., pushing forward raises `max_speed_mps` and `max_tilt_rad` slightly; hovering calmly raises damping `kd_att` and `kd_z`; climbing near obstacles widens `cbf_safety_dist_m`. Every single nudge is hard-capped at **`_MAX_NUDGE_STEP_DELTA = 0.08`** per step and clamped inside `CONTROL_SETTING_BOUNDS`, but repeated nudges can accumulate within those bounds; bounded settings alone do not prove stability.
 
 ---
 
@@ -137,12 +137,12 @@ Now imagine a 4-rotor quad asking for normalized linear thrust requests `u_lin =
 | Naive clip `[0, 1]` | `[1.00, 0.58, 1.00, 0.58]` | `3.16` | `0.42` *(30% of roll authority lost!)* |
 | **Airmode shift (subtract `0.18`)** | **`[1.00, 0.40, 1.00, 0.40]`** | `2.80` | **`0.60` *(100% attitude authority preserved!)*** |
 
-In real flight, losing attitude authority during full-throttle recovery is how drones tumble sideways and crash. Shifting collective uniformly inside feasible `[0, 1]` bounds *before* clipping differential roll/pitch/yaw keeps the drone upright — you would always rather climb slightly slower than flip inverted. (And converting back to RPM commands applies `sqrt(u_lin)` because rotor thrust is quadratic in speed: `sqrt(1.00) = 1.00`, `sqrt(0.40) = 0.632`.)
+In real flight, losing attitude authority during full-throttle recovery is how drones tumble sideways and crash. Shifting collective uniformly inside feasible `[0, 1]` bounds *before* clipping differential roll/pitch/yaw preserves the requested differential in this example, while reducing collective thrust. Saturation, vehicle dynamics, and other constraints can still prevent the requested maneuver. (And converting back to RPM commands applies `sqrt(u_lin)` because rotor thrust is quadratic in speed: `sqrt(1.00) = 1.00`, `sqrt(0.40) = 0.632`.)
 
-Alongside airmode, `_body_rate_pid()` loads platform-specific `rate_kp`, `rate_ki`, `rate_kd`, `max_rate_rads`, `max_tilt_rad`, `d_lpf_hz`, and `airmode_desat` from `robot.control_profile`, and applies **anti-windup clamping**: whenever an axis saturates, the integrator freezes instead of winding up to huge values that cause massive overshoot once the maneuver finishes.
+Alongside airmode, `_body_rate_pid()` loads platform-specific `rate_kp`, `rate_ki`, `rate_kd`, `max_rate_rads`, `max_tilt_rad`, `d_lpf_hz`, and `airmode_desat` from `robot.control_profile`, and applies **anti-windup clamping**: on saturated axes, the integrator stops accumulating further in the same direction but can still unwind.
 
 ---
 
 ## Where to next?
 
-Even with rock-solid physics and embedded control, a policy trained on spotless observations with zero radio delay will still get ambushed by the real world. In [Post 03 — Narrowing the Sim2Real Gap](03-narrowing-the-sim2real-gap.md), we audit every flaw of DroneLab v1.0 and show all six engineering pillars closing that gap.
+Even with modeled physics and embedded control, a policy trained on spotless observations with zero radio delay will still get ambushed by the real world. In [Post 03 — Narrowing the Sim2Real Gap](03-narrowing-the-sim2real-gap.md), we audit every flaw of DroneLab v1.0 and show all six engineering pillars closing that gap.

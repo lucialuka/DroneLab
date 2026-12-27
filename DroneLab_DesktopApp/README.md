@@ -6,7 +6,7 @@
 
 This contains everything you need to run your app locally.
 
-Source version **v1.2.1**.
+Source version **v1.2.2**.
 
 View your app in AI Studio: https://ai.studio/apps/5ad8c1f5-7302-4c69-91f2-bd1787c7f605
 

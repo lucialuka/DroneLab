@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, TextIO, Union
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from backend import __version__
 from backend.mcp_server.client import (
     DroneLabAPIError,
     DroneLabClient,
@@ -32,7 +33,7 @@ from backend.mcp_server.client import (
 logger = logging.getLogger("dronelab.mcp.server")
 
 SERVER_NAME = "dronelab-mcp"
-SERVER_VERSION = "1.2.1"
+SERVER_VERSION = __version__
 LATEST_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 

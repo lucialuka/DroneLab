@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="desktop/build/icon.svg" alt="DroneLab Logo" width="92" height="92" />
+<img src="desktop/build/icon.png" alt="DroneLab Logo" width="180" height="180" />
 
 # DroneLab
 
@@ -39,10 +39,14 @@
 
 ## 🔥 Why You'll Love DroneLab
 
-- **92 Simulation-Ready Designs** — Start with the **Holybro X500 V2** or browse 63 designs in **Device → Fleet → Warehouse**. The full catalog includes 36 sourced 3D meshes.
+- **92 Drone/Robot Classes** — Start with the **Holybro X500 V2** or browse 63 designs in **Device → Fleet → Warehouse**. The full catalog includes 36 sourced 3D meshes. And if you have your own design or customized from those **92** classes, you can bring your own design or adjust those existing drones/robots right in the app!
+<br>
 - **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas or use the interactive 3D Earth picker to load real terrain and local atmospheric conditions.
+<br>
 - **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
+<br>
 - **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
+<br>
 - **Local and SSH Training & Export** — Train autonomous flight policies on your Mac or an SSH host. Tune eight reward profiles, take over mid-flight, and export datasets or ONNX models.
 
 ---
@@ -55,13 +59,13 @@
       <img src="docs/assets/studio-device.png" alt="Device Studio and Lucia AI" width="100%" />
       <br />
       <strong>1. Customize Your Machine</strong><br />
-      <sub>Choose from 92 designs, tune battery and thermal settings, or ask Lucia to edit your airframe.</sub>
+      <sub>Choose from 92 designs, click a part in the 3D Device Stage to customize it, or ask Lucia to edit your airframe.</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D Interactive Earth Globe" width="100%" />
       <br />
       <strong>2. Drop Into Anywhere on Earth</strong><br />
-      <sub>Spin the 3D globe, pick from 60+ curated landmarks—from Hangzhou West Lake to Tokyo—or drop a pin anywhere.</sub>
+      <sub>Pick a city or ocean scene from the 3D globe, or drop a pin to load terrain, seafloor depth, and local conditions.</sub>
     </td>
   </tr>
   <tr>
@@ -69,7 +73,7 @@
       <img src="docs/assets/studio-flight.png" alt="Live 3D Flight and Online RL" width="100%" />
       <br />
       <strong>3. Fly Live & Train in Real Time</strong><br />
-      <sub>Take manual stick control anytime or kick off live autonomous training with real-time LiDAR rays and flight trails.</sub>
+      <sub>Take manual control or use the training readiness checks to choose a policy and reward profile for your robot and scene.</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-analytics.png" alt="Live Dataset and RL Analytics" width="100%" />
@@ -79,6 +83,8 @@
     </td>
   </tr>
 </table>
+
+
 
 ---
 
@@ -94,13 +100,12 @@ Head straight to **[dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)** and 
 
 Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
 
-Source version **v1.2.1** · [Release notes](docs/releases/v1.2.1.md)
+Source version **v1.2.2** · [Release notes](docs/releases/v1.2.2.md)
 
-
-| Mac Architecture | Direct Download |
+| Mac Architecture | Latest Published Installer |
 | :--- | :--- |
-| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [Download arm64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-arm64.dmg) |
-| **Intel** (`x64`) | [Download x64](https://github.com/lucialuka/DroneLab/releases/download/desktop-v1.2.1/DroneLab-macOS-x64.dmg) |
+| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [Download arm64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| **Intel** (`x64`) | [Download x64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
 
 
 <details>
@@ -153,6 +158,7 @@ Want to run DroneLab from source, run the test suite, or contribute features and
 - **Contributor Guide & Local Source Setup:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)
 - **Mac Desktop Guide:** [`docs/DESKTOP.md`](docs/DESKTOP.md)
 - **Deployment Guide:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **Sim-to-Real Benchmarks:** [`docs/SIM2REAL.md`](docs/SIM2REAL.md)
 - **MCP Setup:** [`docs/MCP.md`](docs/MCP.md)
 - **Architecture Overview:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
