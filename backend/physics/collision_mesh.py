@@ -325,12 +325,16 @@ class MeshCollider:
         vel: np.ndarray,
         rad: float,
         restitution: float = 0.25,
+        is_aerial: bool = True,
+        already_crashed: bool = False,
     ) -> Tuple[np.ndarray, np.ndarray, Optional[str]]:
         """Resolve sphere vs triangle-mesh contact using BVH closest-point query."""
         pos = np.array(pos, dtype=np.float64, copy=True)
         vel = np.array(vel, dtype=np.float64, copy=True)
         crash_reason: Optional[str] = None
-        rest = float(np.clip(restitution, 0.0, 0.6))
+        rest = 0.0 if already_crashed else float(np.clip(restitution, 0.0, 0.6))
+        vn_thresh = -1.0 if is_aerial else -2.2
+        crashed_here = bool(already_crashed)
 
         for _ in range(2):
             ranges_list = self._collect_sphere_candidates(pos, rad)
@@ -364,11 +368,15 @@ class MeshCollider:
 
             pos = c_pt + n * rad
             vn = float(np.dot(vel, n))
-            if vn < -2.2 and crash_reason is None:
+            speed = float(np.linalg.norm(vel))
+            if (vn < vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
                 crash_reason = f"mesh_collision ({self.name})"
+                crashed_here = True
             if vn < 0.0:
-                if abs(vn) < 0.08:
+                if abs(vn) < 0.08 or crashed_here:
                     vel = vel - vn * n
+                    if already_crashed:
+                        vel = vel * 0.2
                 else:
                     dv_n = -(1.0 + rest) * vn * n
                     dv_norm = float(np.linalg.norm(dv_n))

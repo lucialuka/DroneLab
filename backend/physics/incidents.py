@@ -459,8 +459,8 @@ class IncidentManager:
 
             r_haz = max(0.15, float(s.radius_m))
             if s.type == "bird_strike":
-                r_core = drone_radius + 0.90 * r_haz
-                r_outer = drone_radius + 1.35 * r_haz
+                r_outer = drone_radius + max(0.25, r_haz) * 1.15
+                r_core = min(r_outer, drone_radius + 0.90 * r_haz)
                 r_near_miss = r_outer + 1.0
             else:
                 r_core = drone_radius + 0.75 * r_haz
@@ -522,23 +522,20 @@ class IncidentManager:
                 fatal = False
                 crash_reason = ""
                 if s.type == "bird_strike":
-                    if severity == "core_strike" and (
-                        dv_mag >= 3.0 or (closing_speed >= 9.0 and m_obj >= 0.35)
-                    ):
+                    if rel_speed >= 2.0 or d_min <= r_core:
                         fatal = True
                         crash_reason = f"bird_strike ({s.name})"
                 elif s.type == "moving_obstacle":
-                    if severity == "core_strike" and closing_speed >= 2.2:
+                    if closing_speed >= 1.0 or d_min <= r_core:
                         fatal = True
                         crash_reason = f"moving_obstacle_collision ({s.name})"
                 elif s.type == "dropped_object":
-                    if severity == "core_strike" and (dv_mag >= 3.2 or ke_j >= 12.0):
+                    if closing_speed >= 2.0 or ke_j >= 1.5 or d_min <= r_core:
                         fatal = True
                         crash_reason = f"dropped_object_impact ({s.name})"
                 elif s.type == "projectile_bullet":
-                    if closing_speed >= 15.0:
-                        fatal = True
-                        crash_reason = f"projectile_impact ({s.name})"
+                    fatal = True
+                    crash_reason = f"projectile_impact ({s.name})"
 
                 ev: Dict[str, Any] = {
                     "kind": "incident_impact",

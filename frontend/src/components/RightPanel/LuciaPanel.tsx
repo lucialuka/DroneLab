@@ -35,7 +35,7 @@ function connectionLabel(status: LuciaStatus | null): string {
   if (status.reachable === false) {
     if (status.builtin_ready === false) return 'Backend unreachable'
     if (status.connection === 'triad') return 'Built-in assistant · keys offline'
-    if (status.connection === 'oauth') return 'Built-in assistant · sign-in needed'
+    if (status.connection === 'lucagate') return 'LucaGate unreachable · Local'
     return 'Built-in assistant · Local'
   }
   if (status.connection === 'local') {
@@ -49,7 +49,6 @@ function connectionLabel(status: LuciaStatus | null): string {
     return models.length ? models.slice(0, 2).join(' · ') : 'Configured API keys'
   }
   if (status.connection === 'offline') return 'Built-in assistant · Local'
-  if (status.connection === 'oauth') return `Signed in · ${models[0] ?? status.provider}`
   return `Your key · ${models[0] ?? status.provider}`
 }
 
@@ -214,6 +213,21 @@ export function LuciaPanel() {
     refreshStatus()
   }, [refreshAIStatus, refreshStatus])
 
+  // Auto-retry connection after 3s and every 15s while disconnected.
+  useEffect(() => {
+    if (status?.reachable !== false) return
+    const first = window.setTimeout(() => {
+      void refreshStatus(true)
+    }, 3000)
+    const interval = window.setInterval(() => {
+      void refreshStatus(true)
+    }, 15000)
+    return () => {
+      window.clearTimeout(first)
+      window.clearInterval(interval)
+    }
+  }, [status?.reachable, refreshStatus])
+
   useEffect(() => {
     const el = scrollRef.current
     el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
@@ -314,17 +328,26 @@ export function LuciaPanel() {
           <span className="min-w-0 truncate">
             {status.builtin_ready === false
               ? 'Backend unreachable — start the engine to chat.'
-              : 'Local assistant active · Connect an AI provider for full reasoning'}
+              : 'Local assistant active · Reconnect LucaGate or add a BYOK key'}
           </span>
           <div className="flex shrink-0 items-center gap-1.5">
             {status.builtin_ready !== false && (
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="cursor-pointer font-medium text-accent hover:underline"
-              >
-                Connect AI
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void refreshStatus(true)}
+                  className="cursor-pointer font-medium text-emerald-400 hover:underline"
+                >
+                  Reconnect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="cursor-pointer font-medium text-accent hover:underline"
+                >
+                  Settings
+                </button>
+              </>
             )}
             <button
               type="button"

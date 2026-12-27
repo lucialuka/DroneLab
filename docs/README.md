@@ -13,7 +13,7 @@ DroneLab brings a robot, a world, and a controller together in one simulation wo
 | Build or integrate a real-world scene | [Real-world contract](REALWORLD_CONTRACT.md) |
 | Evaluate simulator-to-hardware agreement | [Sim-to-real validation](SIM2REAL.md) |
 | Read a guided explanation of the engineering | [Engineering blog](blog/README.md) |
-| See what shipped in a particular version | [v1.2.1 release notes](releases/v1.2.1.md) |
+| See what shipped in a particular version | [v1.2.3 release notes](releases/v1.2.3.md) |
 
 For installation from source and a first launch, see the [project README](../README.md). For contribution and testing conventions, see [CONTRIBUTING](../CONTRIBUTING.md).
 

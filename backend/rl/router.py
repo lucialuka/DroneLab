@@ -436,30 +436,16 @@ async def get_rl_config() -> Dict[str, Any]:
 
 @rl_router.put("/api/rl/config")
 async def update_rl_config(cfg: RLConfig) -> Any:
-    mgr = get_rl_manager()
-    robot, _ = _active_robot_and_env()
-    val = validate_hardware_model_realism(
-        robot=robot,
-        rl_config=cfg,
-        execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
-    )
-    if not val.valid:
-        return JSONResponse(status_code=422, content=val.to_dict())
-    return mgr.update_config(cfg).model_dump()
+    # Req #10: never block saving RL config on hardware fit warnings
+    return get_rl_manager().update_config(cfg).model_dump()
 
 
 @rl_router.post("/api/rl/start")
 async def start_rl(payload: Optional[Dict[str, Any]] = None) -> Any:
+    # Req #10: never reject Start Online RL (sanitizer handles clamps/fallbacks/waypoints)
     mgr = get_rl_manager()
     mgr.register_cancel_jobs_callback(_cancel_all_active_jobs)
-    try:
-        return mgr.start(override_cfg=payload or None)
-    except UnrealisticHardwareConfigError as exc:
-        return JSONResponse(status_code=422, content=exc.to_response_dict())
-    except TrainingReadinessError as exc:
-        return JSONResponse(status_code=422, content=exc.to_response_dict())
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return mgr.start(override_cfg=payload or None)
 
 
 @rl_router.post("/api/rl/pause")
@@ -571,16 +557,7 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Any:
     robot, env = _active_robot_and_env()
     cfg = req.rl_config.model_copy(deep=True) if req.rl_config is not None else mgr.config.model_copy(deep=True)
     if cfg.execution_target == "remote_ssh" and not mgr.is_remote_ssh_active():
-        raise HTTPException(status_code=409, detail="Connect an SSH training host before starting remote training.")
-
-    # Req #8: Enforce realism validation synchronously before queueing headless training
-    val = validate_hardware_model_realism(
-        robot=robot,
-        rl_config=cfg,
-        execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
-    )
-    if not val.valid:
-        return JSONResponse(status_code=422, content=val.to_dict())
+        cfg.execution_target = "local"
 
     stop_ev = threading.Event()
 
@@ -599,7 +576,7 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Any:
             export_precision=req.export_precision,
             progress_cb=progress_cb,
             stop_event=stop_ev,
-            enforce_realism=True,
+            enforce_realism=False,
         )
 
     return _launch_job("train_headless", "Queued headless parallel RL training", _work, stop_event=stop_ev)

@@ -18,7 +18,7 @@ export const EFFORT_OPTIONS: { value: LuciaEffort; label: string }[] = [
 
 export interface LuciaStatus {
   name?: string
-  connection: 'triad' | 'byok' | 'oauth' | 'local' | 'relay' | 'lucagate' | 'offline'
+  connection: 'triad' | 'byok' | 'local' | 'relay' | 'lucagate' | 'offline'
   provider: string
   models: string[]
   active_models?: string[]
@@ -26,7 +26,6 @@ export interface LuciaStatus {
   builtin_ready?: boolean
   local_llm_detected?: boolean
   detail?: string
-  oauth_connected?: string[]
   public_mode: boolean
 }
 
@@ -117,8 +116,8 @@ async function stream(path: string, body: unknown, onEvent: (event: LuciaEvent) 
 }
 
 export const luciaApi = {
-  status: async (): Promise<LuciaStatus> => {
-    const res = await fetch(apiUrl('/api/lucia/status'))
+  status: async (refresh = false): Promise<LuciaStatus> => {
+    const res = await fetch(apiUrl(refresh ? '/api/lucia/status?refresh=1' : '/api/lucia/status'))
     if (!res.ok) await fail(res)
     return (await res.json()) as LuciaStatus
   },

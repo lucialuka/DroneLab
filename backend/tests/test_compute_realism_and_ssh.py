@@ -198,13 +198,20 @@ def test_http_realism_rejection_422_barely_fit_200_and_compute_budget_endpoint()
         assert ok_val.json()["valid"] is True
         assert ok_val.json()["fit_level"] == "fit"
 
-        # Start training with NOT FIT model -> HTTP 422
-        bad_start = client.post(
+        # Req #10: Start training with NOT FIT model never blocks (HTTP 200 + advisory_warnings)
+        prev_cfg2 = client.get("/api/rl/config").json()
+        soft_start = client.post(
             "/api/rl/start",
             json={"model_selection_mode": "explicit", "selected_model_id": "Qwen/Qwen3-1.7B", "target_sim_hz": 50},
         )
-        assert bad_start.status_code == 422
-        assert bad_start.json()["fit_level"] == "not_fit"
+        try:
+            assert soft_start.status_code == 200, soft_start.text
+            sb = soft_start.json()
+            assert sb["mode"] == "training"
+            assert sb.get("advisory_warnings")
+        finally:
+            client.post("/api/rl/stop")
+            client.put("/api/rl/config", json=prev_cfg2)
 
         # Compute budget endpoint returns per-task caps
         cb_res = client.get("/api/rl/compute-budget")

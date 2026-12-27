@@ -44,10 +44,10 @@ class Effort:
 
 
 EFFORTS: Dict[str, Effort] = {
-    "medium": Effort(6, 2500, 60.0, "medium", "medium", True, 600, False),
-    "high": Effort(10, 4000, 90.0, "high", "medium", True, 1200, False),
-    "xhigh": Effort(16, 7000, 120.0, "xhigh", "high", False, 2000, False),
-    "max": Effort(24, 10000, 150.0, "max", "high", False, 3000, True),
+    "medium": Effort(6, 2500, 60.0, "medium", "medium", True, 1200, False),
+    "high": Effort(10, 4000, 90.0, "high", "medium", True, 1800, False),
+    "xhigh": Effort(16, 7000, 120.0, "xhigh", "high", False, 2400, False),
+    "max": Effort(24, 10000, 150.0, "max", "high", False, 3200, True),
 }
 
 
@@ -105,9 +105,11 @@ _REASONING_UNCLOSED_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _MONOLOGUE_START_RE = re.compile(
-    r"^\s*(?:thinking process\s*:|internal reasoning\s*:|chain[- ]of[- ]thought\s*:|thought process\s*:|"
+    r"^\s*(?:(?:here(?:'s| is)\s+(?:a|my|the)\s+)?(?:thinking|thought|reasoning)\s+process\s*:|"
+    r"internal reasoning\s*:|chain[- ]of[- ]thought\s*:|"
     r"reasoning(?:\s*process)?\s*:|let me think\b|hmm+[,.!]|wait,\s*let\b|"
-    r"(?:okay|ok|alright),?\s+let(?:'s| me)\b)",
+    r"(?:okay|ok|alright),?\s+let(?:'s| me)\b|"
+    r"1\.\s*\*\*\s*analyze\s+(?:the\s+)?(?:user\s+)?(?:input|request)\b)",
     flags=re.IGNORECASE,
 )
 _MONOLOGUE_MARKER_RE = re.compile(
@@ -365,11 +367,15 @@ class LuciaRun:
             for role, res in zip(group, gathered.result()):
                 text = _strip_reasoning(get_provider_store().redact(res.get("text", "")))
                 err = get_provider_store().redact(str(res.get("error") or "")).strip()
-                if res.get("ok"):
+                is_monologue = bool(res.get("ok")) and _looks_like_reasoning_monologue(text)
+                if is_monologue:
+                    text = ""
+                if res.get("ok") and not is_monologue:
                     notes[role] = text[:1500]
                 elif connection.kind in ("relay", "lucagate") and _is_relay_unreachable(err):
                     relay_down_reason = relay_down_reason or err
-                yield _sse({"type": "advisor", "role": role, "status": "done" if res.get("ok") else "failed",
+                status_val = "done" if (res.get("ok") and not is_monologue) else "failed"
+                yield _sse({"type": "advisor", "role": role, "status": status_val,
                             "model": llm.short_model(res.get("model") or llm.ROLE_NAMES[role]), "text": text[:600]})
             if relay_down_reason and not notes:
                 yield {"_unreachable": relay_down_reason}
@@ -420,12 +426,6 @@ class LuciaRun:
                     skip_dead_relay = True
                     self.fallback = True
                     self._relay_failed_reason = str(cached.get("detail") or "relay is unreachable")
-            elif connection.kind == "lucagate":
-                health = await llm.check_lucagate_health()
-                if not health.get("reachable"):
-                    skip_dead_relay = True
-                    self.fallback = True
-                    self._relay_failed_reason = str(health.get("detail") or "LucaGate is unreachable")
 
             if not skip_dead_relay:
                 async for item in self._agent_loop(connection, message, attached, context):
@@ -455,8 +455,8 @@ class LuciaRun:
                             yield item
                         if not self.fallback:
                             break
-                elif connection.kind not in ("relay", "offline") and self._provider_failed_reason:
-                    # Only surface an explicit notice when a user-configured provider (BYOK/OAuth/Triad) failed
+                elif connection.kind not in ("relay", "lucagate", "offline") and self._provider_failed_reason:
+                    # Only surface an explicit notice when a user-configured provider (BYOK) failed
                     yield _sse({
                         "type": "notice",
                         "text": f"Could not reach {connection.provider or connection.kind} ({self._provider_failed_reason}). Using built-in local assistant.",

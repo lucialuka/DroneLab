@@ -46,6 +46,7 @@ import type {
   ModelsCatalogResponse,
   NewSimulationRequest,
   PolicyType,
+  RewardConfig,
   RewardProfileSpec,
   RLConfig,
   RobotFamily,
@@ -56,6 +57,7 @@ import type {
   SSHConfig,
   SSHRemoteStatus,
   StageId,
+  TrainingCaseId,
 } from '@/types/dronelab'
 import type {
   GeoCapabilities,
@@ -356,36 +358,44 @@ export const DEFAULT_RL_CONFIG: RLConfig = {
     incident_survival_bonus: 10.0,
     human_bc_weight: 1.5,
     custom_expression: '',
-    preset_name: 'balanced_flight',
+    preset_name: 'obstacle_avoidance',
+    case_id: 'obstacle_avoidance',
+    selected_cases: ['obstacle_avoidance'],
+    case_weights: { obstacle_avoidance: 1.0 },
   },
 }
 
+function normalizeRewardConfig(raw?: Partial<RewardConfig> | null): RewardConfig {
+  const base = DEFAULT_RL_CONFIG.reward
+  const merged: RewardConfig = { ...base, ...(raw ?? {}) }
+  const fallbackCase: TrainingCaseId = merged.case_id ?? 'obstacle_avoidance'
+  const rawSelected = Array.isArray(merged.selected_cases) ? merged.selected_cases : []
+  const deduped: TrainingCaseId[] = []
+  for (const id of rawSelected) {
+    if (id && !deduped.includes(id)) deduped.push(id)
+  }
+  const selected_cases: TrainingCaseId[] = deduped.length > 0 ? deduped : [fallbackCase]
+  const case_weights: Record<string, number> = { ...(merged.case_weights ?? {}) }
+  for (const id of selected_cases) {
+    if (typeof case_weights[id] !== 'number' || !Number.isFinite(case_weights[id])) {
+      case_weights[id] = 1.0
+    }
+  }
+  return {
+    ...merged,
+    case_id: selected_cases[0],
+    preset_name: selected_cases[0],
+    selected_cases,
+    case_weights,
+  }
+}
+
 export const DEFAULT_AI_STATUS: AIStatus = {
-  mode: 'triad',
-  active_provider: 'triad',
-  active_model: 'Triad (Nemotron + Muse + DeepSeek)',
-  triad: {
-    nemotron_ultra: {
-      configured: false,
-      model: 'nvidia/nemotron-3-ultra-550b-a55b',
-      provider: 'nvidia',
-      label: 'Nemotron Ultra',
-    },
-    muse_ember: {
-      configured: false,
-      model: 'meta/muse-ember-1.1',
-      provider: 'openrouter',
-      label: 'Meta Muse Ember 1.1',
-    },
-    deepseek_flash: {
-      configured: false,
-      model: 'deepseek/deepseek-v4.1-flash',
-      provider: 'openrouter',
-      label: 'DeepSeek-V4.1-Flash',
-    },
-  },
+  mode: 'lucagate',
+  active_provider: 'lucagate',
+  active_model: 'LucaGate (Default)',
+  triad: {},
   providers: {},
-  oauth: {},
   fallback_available: true,
 }
 
@@ -1209,6 +1219,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       rlConfig: {
         ...DEFAULT_RL_CONFIG,
         ...saved,
+        reward: normalizeRewardConfig(saved.reward),
         domain_randomization: {
           ...DEFAULT_DOMAIN_RANDOMIZATION,
           ...(saved.domain_randomization ?? {}),
@@ -1747,6 +1758,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       patch.rlConfig = {
         ...DEFAULT_RL_CONFIG,
         ...res.rl_config,
+        reward: normalizeRewardConfig(res.rl_config.reward),
         domain_randomization: {
           ...DEFAULT_DOMAIN_RANDOMIZATION,
           ...(res.rl_config.domain_randomization ?? {}),
@@ -1762,6 +1774,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
           rlConfig: {
             ...DEFAULT_RL_CONFIG,
             ...cfg,
+            reward: normalizeRewardConfig(cfg.reward),
             domain_randomization: {
               ...DEFAULT_DOMAIN_RANDOMIZATION,
               ...(cfg.domain_randomization ?? {}),
@@ -1827,6 +1840,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       patch.rlConfig = {
         ...DEFAULT_RL_CONFIG,
         ...rawCfg,
+        reward: normalizeRewardConfig(rawCfg.reward),
         domain_randomization: {
           ...DEFAULT_DOMAIN_RANDOMIZATION,
           ...(rawCfg.domain_randomization ?? {}),

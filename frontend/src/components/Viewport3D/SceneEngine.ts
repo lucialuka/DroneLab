@@ -131,9 +131,24 @@ export class SceneEngine {
   private freeflyKeys = new Set<string>()
   private freeflyYaw = 0
   private freeflyPitch = -0.35
+  private freeflyTargetYaw = 0
+  private freeflyTargetPitch = -0.35
+  private freeflyVelocity = new THREE.Vector3()
+  private freeflySpeedMultiplier = 1.0
   private freeflyLooking = false
   private lastPointerX = 0
   private lastPointerY = 0
+
+  // Smooth double-click target glide animation
+  private camAnimActive = false
+  private camAnimStart = 0
+  private readonly camAnimDurationMs = 450
+  private camAnimFromTarget = new THREE.Vector3()
+  private camAnimToTarget = new THREE.Vector3()
+  private camAnimFromPos = new THREE.Vector3()
+  private camAnimToPos = new THREE.Vector3()
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+  private groundHitPoint = new THREE.Vector3()
 
   // Pointer click detection for nav raycasting
   private downX = 0
@@ -203,17 +218,25 @@ export class SceneEngine {
 
     this.pipCamera = new THREE.PerspectiveCamera(85, 16 / 10, 0.06, 8000)
 
+    this.canvas.style.touchAction = 'none'
+
     this.controls = new OrbitControls(this.camera, this.canvas)
     this.controls.enableDamping = true
-    this.controls.dampingFactor = 0.075
+    this.controls.dampingFactor = 0.08
+    this.controls.rotateSpeed = 0.72
+    this.controls.zoomSpeed = 1.15
+    this.controls.panSpeed = 1.0
+    this.controls.zoomToCursor = true
     this.controls.maxDistance = 320
     this.controls.minDistance = 0.12
     this.controls.addEventListener('start', () => {
       this.isUserDragging = true
+      this.camAnimActive = false
     })
     this.controls.addEventListener('end', () => {
       this.isUserDragging = false
     })
+    this.applyControlsConfigForStage()
 
     // --- Studio Lighting & Calibrated Turntable Floor (for `device` stage) ---
     this.studioLights = new THREE.Group()
@@ -290,8 +313,10 @@ export class SceneEngine {
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost)
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored)
 
-    // Pointer & keyboard listeners for Free-Fly camera + Nav waypoint raycasting
+    // Pointer & keyboard listeners for Free-Fly camera, double-click glide, wheel speed & Nav waypoint raycasting
     this.canvas.addEventListener('pointerdown', this.handlePointerDown)
+    this.canvas.addEventListener('dblclick', this.handleDoubleClick)
+    this.canvas.addEventListener('wheel', this.handleWheel, { passive: false })
     window.addEventListener('pointermove', this.handlePointerMove)
     window.addEventListener('pointerup', this.handlePointerUp)
     window.addEventListener('keydown', this.handleKeyDown)
@@ -364,12 +389,14 @@ export class SceneEngine {
 
   private handleBlur = () => {
     this.freeflyKeys.clear()
+    this.freeflyVelocity.set(0, 0, 0)
     this.freeflyLooking = false
   }
 
   private handlePointerDown = (e: PointerEvent) => {
     this.downX = e.clientX
     this.downY = e.clientY
+    this.camAnimActive = false
     if (this.cameraMode === 'freefly' && this.stage !== 'device' && (!this.navToolActive || e.button === 2)) {
       this.freeflyLooking = true
       this.lastPointerX = e.clientX
@@ -383,8 +410,73 @@ export class SceneEngine {
     const dy = e.clientY - this.lastPointerY
     this.lastPointerX = e.clientX
     this.lastPointerY = e.clientY
-    this.freeflyYaw -= dx * 0.0038
-    this.freeflyPitch = THREE.MathUtils.clamp(this.freeflyPitch - dy * 0.0038, -Math.PI * 0.48, Math.PI * 0.48)
+    this.freeflyTargetYaw -= dx * 0.0038
+    this.freeflyTargetPitch = THREE.MathUtils.clamp(
+      this.freeflyTargetPitch - dy * 0.0038,
+      -Math.PI * 0.48,
+      Math.PI * 0.48,
+    )
+  }
+
+  private handleWheel = (e: WheelEvent) => {
+    this.camAnimActive = false
+    if (this.cameraMode === 'freefly' && this.stage !== 'device') {
+      e.preventDefault()
+      this.freeflySpeedMultiplier = THREE.MathUtils.clamp(
+        this.freeflySpeedMultiplier * Math.exp(-e.deltaY * 0.0014),
+        0.15,
+        6.0,
+      )
+    }
+  }
+
+  private handleDoubleClick = (e: MouseEvent) => {
+    if (this.stage === 'device' || this.navToolActive) return
+    if (this.cameraMode === 'fpv' || this.cameraMode === 'chase') return
+
+    const rect = this.canvas.getBoundingClientRect()
+    if (
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom
+    ) {
+      return
+    }
+
+    this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
+    this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera)
+
+    let hitPoint: THREE.Vector3 | null = null
+    const targets: THREE.Object3D[] = this.realWorldRenderer
+      ? this.realWorldRenderer.getRaycastTargets()
+      : this.worldRig?.terrainMesh
+        ? [this.worldRig.terrainMesh]
+        : []
+    if (targets.length > 0) {
+      const hits = this.raycaster.intersectObjects(targets, true)
+      if (hits.length > 0) hitPoint = hits[0].point.clone()
+    }
+    if (!hitPoint) {
+      this.groundPlane.constant = -this.controls.target.y
+      if (this.raycaster.ray.intersectPlane(this.groundPlane, this.groundHitPoint)) {
+        hitPoint = this.groundHitPoint.clone()
+      }
+    }
+    if (!hitPoint) return
+
+    const delta = hitPoint.clone().sub(this.controls.target)
+    this.camAnimFromTarget.copy(this.controls.target)
+    this.camAnimToTarget.copy(hitPoint)
+    this.camAnimFromPos.copy(this.camera.position)
+    this.camAnimToPos.copy(this.camera.position).add(delta)
+    if (this.stage === 'world') {
+      const floorY = this.sampleGroundHeightAtThree(this.camAnimToPos.x, this.camAnimToPos.z) + 1.5
+      if (this.camAnimToPos.y < floorY) this.camAnimToPos.y = floorY
+    }
+    this.camAnimStart = performance.now()
+    this.camAnimActive = true
   }
 
   private handlePointerUp = (e: PointerEvent) => {
@@ -443,7 +535,7 @@ export class SceneEngine {
       return
     }
 
-    if (!this.navToolActive) return
+    if (!this.navToolActive || e.shiftKey) return
 
     let targets: THREE.Object3D[] = []
     if (this.realWorldRenderer) {
@@ -621,8 +713,84 @@ export class SceneEngine {
     }
     this.camera.updateProjectionMatrix()
 
+    this.applyControlsConfigForStage()
     this.syncWeatherLighting()
     this.updateRobotPlacement()
+  }
+
+  private applyControlsConfigForStage(): void {
+    const isDevice = this.stage === 'device'
+    this.controls.enableDamping = true
+    this.controls.dampingFactor = 0.08
+    this.controls.rotateSpeed = 0.72
+    this.controls.zoomSpeed = 1.15
+    this.controls.panSpeed = 1.0
+    this.controls.zoomToCursor = true
+    this.controls.screenSpacePanning = isDevice
+    this.controls.minPolarAngle = isDevice ? 0.05 : 0.02
+    this.controls.maxPolarAngle = isDevice ? Math.PI * 0.92 : Math.PI * 0.492
+  }
+
+  private sampleGroundHeightAtThree(x: number, z: number): number {
+    const xEnu = x
+    const yEnu = -z
+    if (this.realWorldRenderer && this.rwSceneData && this.rwHeights) {
+      const cols = this.rwSceneData.terrain.cols
+      const rows = this.rwSceneData.terrain.rows
+      const sizeX = this.rwSceneData.size_m[0]
+      const sizeY = this.rwSceneData.size_m[1]
+      if (cols >= 2 && rows >= 2 && sizeX > 0 && sizeY > 0 && this.rwHeights.length >= cols * rows) {
+        const u = Math.max(0, Math.min(1, (xEnu + sizeX * 0.5) / sizeX))
+        const v = Math.max(0, Math.min(1, (yEnu + sizeY * 0.5) / sizeY))
+        const fc = u * (cols - 1)
+        const fr = v * (rows - 1)
+        const c0 = Math.min(cols - 2, Math.floor(fc))
+        const r0 = Math.min(rows - 2, Math.floor(fr))
+        const tc = fc - c0
+        const tr = fr - r0
+        const h00 = this.rwHeights[r0 * cols + c0] || 0
+        const h10 = this.rwHeights[r0 * cols + c0 + 1] || 0
+        const h01 = this.rwHeights[(r0 + 1) * cols + c0] || 0
+        const h11 = this.rwHeights[(r0 + 1) * cols + c0 + 1] || 0
+        const h0 = h00 + (h10 - h00) * tc
+        const h1 = h01 + (h11 - h01) * tc
+        const h = h0 + (h1 - h0) * tr
+        return Number.isFinite(h) ? h : 0
+      }
+    }
+    const t = this.envSpec.terrain
+    if (t && t.grid_size >= 2 && t.size_m > 0 && t.heights && t.heights.length >= t.grid_size * t.grid_size) {
+      const g = t.grid_size
+      const size = t.size_m
+      const u = Math.max(0, Math.min(1, (xEnu + size * 0.5) / size))
+      const v = Math.max(0, Math.min(1, (yEnu + size * 0.5) / size))
+      const fc = u * (g - 1)
+      const fr = v * (g - 1)
+      const c0 = Math.min(g - 2, Math.floor(fc))
+      const r0 = Math.min(g - 2, Math.floor(fr))
+      const tc = fc - c0
+      const tr = fr - r0
+      const h00 = t.heights[r0 * g + c0] || 0
+      const h10 = t.heights[r0 * g + c0 + 1] || 0
+      const h01 = t.heights[(r0 + 1) * g + c0] || 0
+      const h11 = t.heights[(r0 + 1) * g + c0 + 1] || 0
+      const h0 = h00 + (h10 - h00) * tc
+      const h1 = h01 + (h11 - h01) * tc
+      const h = h0 + (h1 - h0) * tr
+      return Number.isFinite(h) ? h : 0
+    }
+    return 0
+  }
+
+  private snapWorldTopDown(): void {
+    const t = this.controls.target
+    const height = this.realWorldRenderer ? 140 : 65
+    const groundY = this.sampleGroundHeightAtThree(t.x, t.z)
+    this.camAnimActive = false
+    this.camera.position.set(t.x, Math.max(groundY + height, t.y + height), t.z + 0.01)
+    this.camera.lookAt(t)
+    this.controls.enabled = true
+    this.controls.update()
   }
 
   private updateRobotPlacement(): void {
@@ -641,7 +809,9 @@ export class SceneEngine {
   }
 
   private resetCameraForStage(stage: StageId): void {
-    this.controls.enableDamping = true
+    this.camAnimActive = false
+    this.freeflyVelocity.set(0, 0, 0)
+    this.applyControlsConfigForStage()
     if (stage === 'device') {
       const span = Math.max(
         0.065,
@@ -655,6 +825,12 @@ export class SceneEngine {
       this.controls.update()
     } else if (stage === 'world') {
       const spawn = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5])
+      if (this.cameraMode === 'topdown') {
+        this.controls.target.set(spawn.x, spawn.y, spawn.z)
+        this.snapWorldTopDown()
+        this.syncFreeflyAnglesFromCamera()
+        return
+      }
       const rwSpan = this.rwSceneData
         ? Math.min(800, Math.max(220, Math.max(this.rwSceneData.size_m[0], this.rwSceneData.size_m[1]) * 0.45))
         : Math.min(180, Math.max(60, (this.envSpec.terrain?.size_m ?? 200) * 0.48))
@@ -680,7 +856,9 @@ export class SceneEngine {
   private syncFreeflyAnglesFromCamera(): void {
     this.tmpEuler.setFromQuaternion(this.camera.quaternion, 'YXZ')
     this.freeflyYaw = this.tmpEuler.y
+    this.freeflyTargetYaw = this.freeflyYaw
     this.freeflyPitch = THREE.MathUtils.clamp(this.tmpEuler.x, -Math.PI * 0.48, Math.PI * 0.48)
+    this.freeflyTargetPitch = this.freeflyPitch
   }
 
   // --- Public React integration API ---
@@ -846,12 +1024,18 @@ export class SceneEngine {
 
   public setCameraMode(mode: CameraMode): void {
     this.cameraMode = mode
+    this.camAnimActive = false
+    this.freeflyVelocity.set(0, 0, 0)
     if (mode === 'freefly') {
       this.syncFreeflyAnglesFromCamera()
       this.controls.enabled = false
+    } else if (mode === 'topdown' && this.stage === 'world') {
+      this.snapWorldTopDown()
     } else if (mode === 'orbit' && this.stage !== 'device') {
       this.controls.enabled = true
-      this.controls.target.copy(this.currentPos)
+      if (this.stage === 'train') {
+        this.controls.target.copy(this.currentPos)
+      }
     }
   }
 
@@ -887,35 +1071,67 @@ export class SceneEngine {
       return
     }
 
-    // Free-Fly camera works in BOTH `world` and `train` stages
+    // Smooth cubic ease-out double-click camera glide
+    if (this.camAnimActive) {
+      const t = THREE.MathUtils.clamp(
+        (performance.now() - this.camAnimStart) / this.camAnimDurationMs,
+        0,
+        1,
+      )
+      const eased = 1 - Math.pow(1 - t, 3)
+      this.controls.target.lerpVectors(this.camAnimFromTarget, this.camAnimToTarget, eased)
+      this.camera.position.lerpVectors(this.camAnimFromPos, this.camAnimToPos, eased)
+      if (t >= 1) this.camAnimActive = false
+    }
+
+    // Free-Fly camera works in BOTH `world` and `train` stages with silky velocity & look damping
     if (this.cameraMode === 'freefly') {
       this.controls.enabled = false
+      const lookAlpha = 1 - Math.exp(-dt * 18)
+      this.freeflyYaw += (this.freeflyTargetYaw - this.freeflyYaw) * lookAlpha
+      this.freeflyPitch += (this.freeflyTargetPitch - this.freeflyPitch) * lookAlpha
       this.tmpEuler.set(this.freeflyPitch, this.freeflyYaw, 0, 'YXZ')
       this.camera.quaternion.setFromEuler(this.tmpEuler)
 
+      const desiredVel = this.tmpVec.set(0, 0, 0)
       if (!this.isManualDroneLocked()) {
-        const altAbove = Math.max(10, Math.abs(this.camera.position.y))
-        const speed = THREE.MathUtils.clamp(altAbove * 0.65, 22, 180)
+        const groundAtCam = this.sampleGroundHeightAtThree(this.camera.position.x, this.camera.position.z)
+        const altAbove = Math.max(10, Math.abs(this.camera.position.y - groundAtCam))
+        const speed = THREE.MathUtils.clamp(altAbove * 0.65, 22, 180) * this.freeflySpeedMultiplier
         this.tmpForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize()
         this.tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize()
-        const move = this.tmpVec.set(0, 0, 0)
-        if (this.freeflyKeys.has('KeyW')) move.add(this.tmpForward)
-        if (this.freeflyKeys.has('KeyS')) move.sub(this.tmpForward)
-        if (this.freeflyKeys.has('KeyD')) move.add(this.tmpRight)
-        if (this.freeflyKeys.has('KeyA')) move.sub(this.tmpRight)
-        if (this.freeflyKeys.has('Space') || this.freeflyKeys.has('KeyE')) move.y += 1
+        if (this.freeflyKeys.has('KeyW')) desiredVel.add(this.tmpForward)
+        if (this.freeflyKeys.has('KeyS')) desiredVel.sub(this.tmpForward)
+        if (this.freeflyKeys.has('KeyD')) desiredVel.add(this.tmpRight)
+        if (this.freeflyKeys.has('KeyA')) desiredVel.sub(this.tmpRight)
+        if (this.freeflyKeys.has('Space') || this.freeflyKeys.has('KeyE')) desiredVel.y += 1
         if (
           this.freeflyKeys.has('ShiftLeft') ||
           this.freeflyKeys.has('ShiftRight') ||
           this.freeflyKeys.has('KeyQ')
         ) {
-          move.y -= 1
+          desiredVel.y -= 1
         }
-        if (move.lengthSq() > 0) {
-          move.normalize().multiplyScalar(speed * dt)
-          this.camera.position.add(move)
+        if (desiredVel.lengthSq() > 0) {
+          desiredVel.normalize().multiplyScalar(speed)
         }
       }
+      const accelRate = desiredVel.lengthSq() > 0 ? 9.0 : 6.5
+      this.freeflyVelocity.lerp(desiredVel, 1 - Math.exp(-dt * accelRate))
+      if (this.freeflyVelocity.lengthSq() < 0.0001) {
+        this.freeflyVelocity.set(0, 0, 0)
+      } else {
+        this.camera.position.addScaledVector(this.freeflyVelocity, dt)
+      }
+
+      if (this.stage === 'world') {
+        const floorY = this.sampleGroundHeightAtThree(this.camera.position.x, this.camera.position.z) + 1.5
+        if (this.camera.position.y < floorY) {
+          this.camera.position.y = floorY
+          if (this.freeflyVelocity.y < 0) this.freeflyVelocity.y = 0
+        }
+      }
+
       this.controls.target.copy(this.camera.position).addScaledVector(
         this.tmpForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion),
         30,
@@ -925,7 +1141,15 @@ export class SceneEngine {
 
     if (this.stage === 'world') {
       this.controls.enabled = true
-      this.controls.update()
+      if (!this.camAnimActive) {
+        this.controls.update()
+      } else {
+        this.camera.lookAt(this.controls.target)
+      }
+      const floorY = this.sampleGroundHeightAtThree(this.camera.position.x, this.camera.position.z) + 1.5
+      if (this.camera.position.y < floorY) {
+        this.camera.position.y = floorY
+      }
       return
     }
 
@@ -1088,6 +1312,8 @@ export class SceneEngine {
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored)
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown)
+    this.canvas.removeEventListener('dblclick', this.handleDoubleClick)
+    this.canvas.removeEventListener('wheel', this.handleWheel)
     window.removeEventListener('pointermove', this.handlePointerMove)
     window.removeEventListener('pointerup', this.handlePointerUp)
     window.removeEventListener('keydown', this.handleKeyDown)

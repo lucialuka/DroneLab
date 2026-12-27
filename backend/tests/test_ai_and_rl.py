@@ -22,7 +22,6 @@ import pytest
 import torch
 from fastapi.testclient import TestClient
 
-from backend.ai.oauth import OAuthManager, generate_pkce_pair
 from backend.ai.orchestrator import stream_ai_assist
 from backend.ai.providers import AIProviderStore, get_provider_store
 from backend.catalog import get_default_robot
@@ -290,7 +289,7 @@ def test_local_model_folder_connect_and_scan(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# AI Triad Routing, Secret-Leak Protection & OAuth PKCE
+# AI Routing, Secret-Leak Protection & OAuth Removal
 # ---------------------------------------------------------------------------
 
 def test_ai_triad_routing_and_zero_secret_leak(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -327,27 +326,37 @@ def test_ai_triad_routing_and_zero_secret_leak(tmp_path: Path, monkeypatch: pyte
 
 
 def test_ai_orchestrator_sse_fallback_stream(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Ensure keys are empty so fallback stream runs deterministically offline
+    # Ensure keys and LucaGate are disabled so fallback stream runs deterministically offline
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("DRONELAB_LUCAGATE_URL", "off")
     store = get_provider_store()
     orig_state = json.loads(json.dumps(store._state))
-    store._state = {"mode": "triad", "active_provider": "triad", "active_model": "", "providers": {}}
+    store._state = {"mode": "lucagate", "active_provider": "lucagate", "active_model": "", "providers": {}}
 
-    async def collect() -> List[Dict[str, Any]]:
+    async def collect(provider_override: str | None = None) -> List[Dict[str, Any]]:
         events: List[Dict[str, Any]] = []
-        async for chunk in stream_ai_assist(task="design_robot", prompt="Build a 2.5 kg hexacopter for survey"):
+        async for chunk in stream_ai_assist(
+            task="design_robot",
+            prompt="Build a 2.5 kg hexacopter for survey",
+            provider_override=provider_override,
+        ):
             assert chunk.startswith("data: ")
             events.append(json.loads(chunk[6:].strip()))
         return events
 
     try:
-        evts = asyncio.run(collect())
-        assert len(evts) >= 4
-        assert evts[-1]["done"] is True
-        assert evts[-1]["fallback_mode"] is True
-        assert evts[-1]["patch_type"] == "robot"
-        assert evts[-1]["patch"]["category"] == "hexarotor"
+        evts_default = asyncio.run(collect())
+        assert len(evts_default) >= 2
+        assert evts_default[-1]["done"] is True
+        assert evts_default[-1]["fallback_mode"] is True
+        assert evts_default[-1]["patch_type"] == "robot"
+        assert evts_default[-1]["patch"]["category"] == "hexarotor"
+
+        evts_triad = asyncio.run(collect(provider_override="triad"))
+        assert len(evts_triad) >= 4
+        assert evts_triad[-1]["done"] is True
+        assert evts_triad[-1]["fallback_mode"] is True
     finally:
         store._state = orig_state
 
@@ -402,23 +411,19 @@ def test_binary_download_headers_attachment(tmp_path: Path) -> None:
         assert r2.headers.get("content-type", "").startswith("application/octet-stream")
 
 
-def test_oauth_pkce_challenge_and_disconnect(tmp_path: Path) -> None:
-    verifier, challenge = generate_pkce_pair()
-    expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
-    assert challenge == expected
-    assert len(verifier) >= 43
+def test_oauth_removed_and_default_mode_is_lucagate(tmp_path: Path) -> None:
+    from backend.main import app
 
-    mgr = OAuthManager(auth_dir=tmp_path / "auth")
-    # Pick high ephemeral port to avoid colliding with real running flows
-    started = mgr.start_flow("openai_codex")
-    try:
-        assert "code_challenge=" in started["authorize_url"]
-        assert "code_challenge_method=S256" in started["authorize_url"]
-        assert started["redirect_uri"].endswith("/auth/callback")
-        assert started["state"]
-    finally:
-        disc = mgr.disconnect("openai_codex")
-        assert disc["ok"] is True and disc["connected"] is False
+    store = AIProviderStore(config_path=tmp_path / "providers.json")
+    assert store.get_mode() == "lucagate"
+    assert store.get_active_provider() == "lucagate"
+
+    with TestClient(app) as client:
+        assert client.get("/api/ai/oauth/openai_codex/status").status_code == 404
+        assert client.post("/api/ai/oauth/openai_codex/start").status_code == 404
+        assert client.post("/api/ai/oauth/google_gemini/complete", json={}).status_code == 404
+        assert client.post("/api/ai/oauth/google_gemini/disconnect").status_code == 404
+        assert client.put("/api/ai/oauth/google_gemini/client", json={}).status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -432,7 +437,9 @@ def test_fastapi_routers_mounted_cleanly() -> None:
         r_ai = client.get("/api/ai/status")
         assert r_ai.status_code == 200
         ai_json = r_ai.json()
-        assert "triad" in ai_json and "providers" in ai_json and "oauth" in ai_json
+        assert "triad" in ai_json and "providers" in ai_json
+        assert "oauth" not in ai_json
+        assert ai_json["mode"] in ("lucagate", "byok")
 
         r_rl = client.get("/api/rl/status")
         assert r_rl.status_code == 200

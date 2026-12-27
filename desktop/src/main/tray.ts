@@ -48,7 +48,7 @@ export interface TrayActions {
 const STAGE_ITEMS: Array<{ id: StageId; label: string }> = [
   { id: 'device', label: 'Device' },
   { id: 'world', label: 'World' },
-  { id: 'train', label: 'Train' },
+  { id: 'train', label: 'Model' },
   { id: 'dataset', label: 'Dataset' },
 ];
 

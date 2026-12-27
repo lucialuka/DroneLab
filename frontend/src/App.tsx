@@ -204,12 +204,14 @@ export function App() {
   }, [bootstrap])
 
   useEffect(() => {
-    const initial = new URLSearchParams(window.location.search).get('stage')
-    if (initial && VALID_STAGES.has(initial as StageId)) {
-      setActiveStage(initial as StageId)
+    const rawInitial = new URLSearchParams(window.location.search).get('stage')
+    const mappedInitial = rawInitial === 'model' ? 'train' : rawInitial
+    if (mappedInitial && VALID_STAGES.has(mappedInitial as StageId)) {
+      setActiveStage(mappedInitial as StageId)
     }
     return window.dronelabDesktop?.onNavigateStage?.((stage) => {
-      if (VALID_STAGES.has(stage)) setActiveStage(stage)
+      const mapped = (stage as string) === 'model' ? 'train' : stage
+      if (VALID_STAGES.has(mapped)) setActiveStage(mapped)
     })
   }, [setActiveStage])
 

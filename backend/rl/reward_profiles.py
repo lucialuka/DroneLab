@@ -98,11 +98,13 @@ class RewardProfileSpec(BaseModel):
 
 
 class RewardProfileOverride(BaseModel):
-    """User-supplied customization of a tailored reward profile."""
+    """User-supplied customization of a tailored reward profile (single or multi-goal)."""
 
     model_config = ConfigDict(extra="ignore")
 
-    case_id: TrainingCaseId
+    case_id: Optional[TrainingCaseId] = None
+    selected_cases: List[TrainingCaseId] = Field(default_factory=list)
+    case_weights: Dict[str, float] = Field(default_factory=dict)
     component_weights: Dict[str, float] = Field(default_factory=dict)
     component_enabled: Dict[str, bool] = Field(default_factory=dict)
     shaping_params: Dict[str, float] = Field(default_factory=dict)
@@ -1272,6 +1274,7 @@ def build_reward_config_for_case(
     kwargs = dict(profile.legacy_weights)
     kwargs["preset_name"] = profile.id
     kwargs["case_id"] = profile.id
+    kwargs["selected_cases"] = [profile.id]
     if custom_expression:
         kwargs["custom_expression"] = custom_expression
     return RewardConfig(**kwargs)

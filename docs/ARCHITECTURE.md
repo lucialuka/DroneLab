@@ -7,7 +7,7 @@ This page holds the engine, studio, and runtime map that used to sit in the root
 <!-- readme-skill:begin runtime -->
 ## Runtime pieces
 
-- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.2.2`. Minimum macOS version in the packager config: `12.0.0`.
+- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.2.3`. Minimum macOS version in the packager config: `12.0.0`.
 - **`backend/`** — FastAPI service. Local `./start.sh` binds it to `127.0.0.1:8420`. The desktop app uses `backend.desktop_server` on loopback, preferring port `47821`.
 - **`frontend/`** — Vite + React 19 + TypeScript + Three.js studio. Local `./start.sh` serves it at `127.0.0.1:5173` and proxies `/api` and `/ws` to port `8420`.
 - **Hosted studio** — `https://dronelab-web.lucaf.me` serves the UI and API from the same origin. See [`DEPLOYMENT.md`](DEPLOYMENT.md).
@@ -30,7 +30,7 @@ flowchart LR
 
 `frontend/src/App.tsx` builds a three-column studio:
 
-- Top bar stages: `Device`, `World`, `Train`, `Dataset`
+- Top bar stages: `Device`, `World`, `Model`, `Dataset`
 - Center: 3D viewport, globe/map picker, or dataset explorer
 - Right: Lucia panel
 
@@ -83,7 +83,7 @@ Real-world builds follow [`REALWORLD_CONTRACT.md`](REALWORLD_CONTRACT.md). The b
 <!-- readme-skill:begin lucia -->
 ## Lucia
 
-Lucia is a tool-using agent. Modes in `frontend/src/lib/lucia.ts`: Plan, Auto, Without permission. Connection kinds in `backend/ai/lucia/llm.py` include LucaGate, provider keys, OAuth, local providers, the legacy hosted relay, and offline direct commands. The default free connection uses LucaGate; availability and provider configuration can change.
+Lucia is a tool-using agent. Modes in `frontend/src/lib/lucia.ts`: Plan, Auto, Without permission. Connection kinds in `backend/ai/lucia/llm.py` include LucaGate, provider keys (BYOK), local providers, and offline direct commands. The default free connection uses LucaGate; availability and provider configuration can change.
 
 Local `.env.example` lists optional keys such as `NVIDIA_API_KEY` and `OPENROUTER_API_KEY`. Do not commit `.env`.
 <!-- readme-skill:end lucia -->

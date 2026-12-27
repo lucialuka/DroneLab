@@ -230,10 +230,18 @@ def test_readiness_endpoint_and_start_guard() -> None:
         assert bad_res.json()["ready"] is False
         assert any(i["code"] == "ssh_not_connected" for i in bad_res.json()["blocking_issues"])
 
-        # Start training fails with HTTP 422 when readiness fails
-        bad_start = client.post("/api/rl/start", json={"execution_target": "remote_ssh"})
-        assert bad_start.status_code == 422
-        assert bad_start.json()["ready"] is False
+        # Req #10: readiness stays advisory; POST /api/rl/start gracefully falls back SSH->local and returns 200
+        prev_cfg = client.get("/api/rl/config").json()
+        ssh_start = client.post("/api/rl/start", json={"execution_target": "remote_ssh"})
+        try:
+            assert ssh_start.status_code == 200, ssh_start.text
+            s_body = ssh_start.json()
+            assert s_body["mode"] == "training"
+            assert s_body["execution_mode"] == "local"
+            assert any("SSH" in w for w in s_body.get("advisory_warnings", []))
+        finally:
+            client.post("/api/rl/stop")
+            client.put("/api/rl/config", json=prev_cfg)
 
 
 def test_marine_auv_rollout_physics_and_training(tmp_path: Path) -> None:

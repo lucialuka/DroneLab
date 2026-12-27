@@ -60,7 +60,7 @@ def test_public_mode_ai_status_shows_lucagate_without_secrets(monkeypatch):
         assert data["public_mode"] is True
         assert data["mode"] == "lucagate"
         assert data["active_provider"] == "lucagate"
-        assert data["oauth"] == {}
+        assert "oauth" not in data
         assert data["triad"]["nemotron_ultra"]["configured"] is True
         assert data["triad"]["muse_ember"]["configured"] is True
         assert data["triad"]["deepseek_flash"]["configured"] is True
@@ -75,9 +75,11 @@ def test_public_mode_blocks_key_mutating_and_admin_endpoints(monkeypatch):
 
     with TestClient(app) as client:
         assert client.put("/api/ai/config", json={"base_url": "https://evil.example"}).status_code == 403
-        assert client.post("/api/ai/oauth/openai_codex/start").status_code == 403
-        assert client.post("/api/ai/oauth/openai_codex/complete", json={}).status_code == 403
-        assert client.post("/api/ai/oauth/openai_codex/disconnect").status_code == 403
+        assert client.get("/api/ai/oauth/openai_codex/status").status_code == 404
+        assert client.post("/api/ai/oauth/openai_codex/start").status_code == 404
+        assert client.post("/api/ai/oauth/openai_codex/complete", json={}).status_code == 404
+        assert client.post("/api/ai/oauth/openai_codex/disconnect").status_code == 404
+        assert client.put("/api/ai/oauth/google_gemini/client", json={}).status_code == 404
         assert client.post("/api/models/connect-folder", json={"path": "/etc"}).status_code == 403
         assert client.post("/api/models/hf/download", json={"repo_id": "foo/bar"}).status_code == 403
         assert client.post("/api/ssh/test", json={"host": "127.0.0.1", "username": "root"}).status_code == 403

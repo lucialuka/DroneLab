@@ -1,14 +1,12 @@
 """Unified async LLM provider registry, BYOK persistence, and smart fallbacks.
 
 Security invariant:
-- Raw API keys and OAuth tokens are read/used strictly server-side inside HTTP headers.
+- Raw API keys are read/used strictly server-side inside HTTP headers.
 - Status payloads and error messages NEVER contain raw secret values.
 """
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import math
 import os
@@ -148,11 +146,23 @@ class AIProviderStore:
 
     def _load(self) -> Dict[str, Any]:
         raw = _read_json_safe(self.config_path)
+        raw_mode = str(raw.get("mode", "lucagate")).strip().lower()
+        raw_provider = str(raw.get("active_provider", "lucagate")).strip().lower()
+        # Legacy 'triad' and removed 'oauth' normalize cleanly to 'lucagate'.
+        if raw_mode in ("triad", "oauth", "") or raw_mode not in ("lucagate", "byok"):
+            mode = "lucagate"
+            active_provider = "lucagate"
+        elif raw_mode == "byok" and raw_provider in ("triad", "openai_codex", "google_gemini", ""):
+            mode = "lucagate"
+            active_provider = "lucagate"
+        else:
+            mode = raw_mode
+            active_provider = raw_provider if mode == "byok" else "lucagate"
         return {
-            "mode": raw.get("mode", "triad"),
-            "active_provider": raw.get("active_provider", "triad"),
-            "active_model": raw.get("active_model", ""),
-            "providers": raw.get("providers", {}),
+            "mode": mode,
+            "active_provider": active_provider,
+            "active_model": str(raw.get("active_model", "")) if mode == "byok" else "",
+            "providers": raw.get("providers", {}) if isinstance(raw.get("providers"), dict) else {},
         }
 
     def _save(self) -> None:
@@ -162,11 +172,14 @@ class AIProviderStore:
         self._state = self._load()
 
     def get_mode(self) -> str:
-        m = str(self._state.get("mode", "triad")).lower()
-        return m if m in ("triad", "byok", "oauth") else "triad"
+        m = str(self._state.get("mode", "lucagate")).strip().lower()
+        return m if m in ("lucagate", "byok") else "lucagate"
 
     def get_active_provider(self) -> str:
-        return str(self._state.get("active_provider") or ("triad" if self.get_mode() == "triad" else "openrouter"))
+        if self.get_mode() == "lucagate":
+            return "lucagate"
+        ap = str(self._state.get("active_provider") or "openrouter").strip().lower()
+        return "lucagate" if ap in ("triad", "openai_codex", "google_gemini", "") else ap
 
     def get_active_model(self) -> str:
         return str(self._state.get("active_model") or "")
@@ -229,8 +242,19 @@ class AIProviderStore:
         active_provider: Optional[str] = None,
     ) -> None:
         previous_provider = self.get_active_provider()
-        if mode and mode in ("triad", "byok", "oauth"):
-            self._state["mode"] = mode
+        if mode is not None:
+            ml = str(mode).strip().lower()
+            if ml == "triad":
+                self._state["mode"] = "lucagate"
+                if active_provider is None or str(active_provider).strip().lower() == "triad":
+                    self._state["active_provider"] = "lucagate"
+                    self._state["active_model"] = ""
+            elif ml in ("lucagate", "byok"):
+                self._state["mode"] = ml
+                if ml == "lucagate" and active_provider is None:
+                    self._state["active_provider"] = "lucagate"
+                    self._state["active_model"] = ""
+            # 'oauth' and unknown modes are ignored.
         if provider:
             p = provider.lower()
             provs = self._state.setdefault("providers", {})
@@ -252,7 +276,11 @@ class AIProviderStore:
             if model is not None and model.strip() and (active_provider == p or self._state.get("active_provider") == p):
                 self._state["active_model"] = model.strip()
         if active_provider:
-            self._state["active_provider"] = active_provider.lower()
+            ap = active_provider.strip().lower()
+            if ap == "triad":
+                self._state["active_provider"] = "lucagate"
+            elif ap not in ("openai_codex", "google_gemini"):
+                self._state["active_provider"] = ap
         if model and not provider:
             self._state["active_model"] = model.strip()
         elif self.get_mode() == "byok" and self.get_active_provider() != previous_provider:
@@ -331,7 +359,7 @@ class AIProviderStore:
             "deepseek_flash": deepseek,
         }
 
-    def get_public_status(self, oauth_status: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def get_public_status(self) -> Dict[str, Any]:
         """Return safe status payload containing ONLY booleans and masked hints."""
         from backend.config import is_public_mode
 
@@ -354,22 +382,18 @@ class AIProviderStore:
             }
 
         mode = "lucagate" if public else self.get_mode()
+        active_provider = "lucagate" if (public or mode == "lucagate") else self.get_active_provider()
         return {
             "mode": mode,
             "public_mode": public,
-            "active_provider": "lucagate" if public else self.get_active_provider(),
+            "active_provider": active_provider,
             "active_model": (
                 "lucia"
-                if public
-                else (
-                    DEFAULT_NVIDIA_MODEL
-                    if mode == "triad"
-                    else (self.get_active_model() or providers_out.get(self.get_active_provider(), {}).get("model"))
-                )
+                if (public or mode == "lucagate")
+                else (self.get_active_model() or providers_out.get(active_provider, {}).get("model"))
             ),
             "triad": self.build_triad_routes(),
             "providers": providers_out,
-            "oauth": {} if public else (oauth_status or {}),
             "fallback_available": True,
         }
 
@@ -404,110 +428,34 @@ def clamp_effort(model: str, effort: str) -> str:
     return higher[0] if higher else supported[-1]
 
 
-_CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses"
-_CODEX_DEFAULT_MODELS = ("gpt-5.1-codex-mini", "gpt-5.1-codex", "codex-mini-latest")
-_CLOUDCODE_BASE_URL = "https://cloudcode-pa.googleapis.com/v1internal"
-_GEMINI_PROJECT_CACHE: Dict[str, str] = {}
-
-
-def clear_gemini_project_cache() -> None:
-    """Clear the cached Cloud Code Assist project lookup map (used by tests)."""
-    _GEMINI_PROJECT_CACHE.clear()
-
-
-def _decode_jwt_claims(token: str) -> Dict[str, Any]:
-    if not token or token.count(".") < 2:
-        return {}
-    try:
-        part = token.split(".")[1]
-        padded = part + "=" * (-len(part) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-        return claims if isinstance(claims, dict) else {}
-    except Exception:
-        return {}
-
-
-def _extract_chatgpt_account_id(token: str, oauth_meta: Optional[Dict[str, Any]] = None) -> str:
-    if oauth_meta and oauth_meta.get("account_id"):
-        return str(oauth_meta["account_id"]).strip()
-    claims = _decode_jwt_claims(token)
-    auth_claim = claims.get("https://api.openai.com/auth")
-    if isinstance(auth_claim, dict) and auth_claim.get("chatgpt_account_id"):
-        return str(auth_claim["chatgpt_account_id"]).strip()
-    if claims.get("chatgpt_account_id"):
-        return str(claims["chatgpt_account_id"]).strip()
-    return ""
-
-
-def _parse_codex_sse(body: str) -> Tuple[str, str]:
-    """Parse Codex Responses API SSE payload into (text, error)."""
-    deltas: List[str] = []
-    completed_text = ""
-    error_msg = ""
-    saw_sse_data = False
-
-    def _extract_output_text(obj: Any) -> str:
-        if not isinstance(obj, dict):
-            return ""
-        if isinstance(obj.get("output_text"), str) and obj["output_text"].strip():
-            return obj["output_text"]
-        parts: List[str] = []
-        for item in obj.get("output") or []:
-            if not isinstance(item, dict):
-                continue
-            for block in item.get("content") or []:
-                if isinstance(block, dict) and block.get("type") in ("output_text", "text"):
-                    txt = block.get("text")
-                    if isinstance(txt, str):
-                        parts.append(txt)
-        return "".join(parts)
-
-    for raw_line in (body or "").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(":") or line.startswith("event:"):
-            continue
-        if not line.startswith("data:"):
-            continue
-        saw_sse_data = True
-        data_str = line[5:].strip()
-        if not data_str or data_str == "[DONE]":
-            continue
+def _create_provider_client(timeout_s: float, *, is_loopback: bool) -> httpx.AsyncClient:
+    """Create an async HTTP client with redirect support, certifi CA bundle, and proxy-safe fallback."""
+    kwargs: Dict[str, Any] = {"timeout": timeout_s, "follow_redirects": True}
+    if is_loopback:
+        # Never route loopback local LLM calls (Ollama/LM Studio) through system HTTP proxies.
+        kwargs["trust_env"] = False
+    else:
         try:
-            evt = json.loads(data_str)
-        except Exception:
-            continue
-        if not isinstance(evt, dict):
-            continue
-        etype = evt.get("type")
-        if etype == "response.output_text.delta":
-            delta = evt.get("delta")
-            if isinstance(delta, str):
-                deltas.append(delta)
-        elif etype == "response.output_text.done":
-            if isinstance(evt.get("text"), str) and evt["text"]:
-                completed_text = evt["text"]
-        elif etype == "response.completed":
-            extracted = _extract_output_text(evt.get("response"))
-            if extracted:
-                completed_text = extracted
-        elif etype == "response.failed":
-            err = (evt.get("response") or {}).get("error") or {}
-            if isinstance(err, dict) and err.get("message"):
-                error_msg = str(err["message"])
-            else:
-                error_msg = "Codex response failed."
-        elif etype == "error":
-            err = evt.get("error") or evt
-            error_msg = str(err.get("message") if isinstance(err, dict) else err)
+            import certifi
 
-    text = "".join(deltas).strip() or completed_text.strip()
-    if not text and not saw_sse_data and (body or "").lstrip().startswith("{"):
-        try:
-            parsed = json.loads(body)
-            text = _extract_output_text(parsed).strip()
+            kwargs["verify"] = certifi.where()
         except Exception:
             pass
-    return text, error_msg
+    try:
+        return httpx.AsyncClient(**kwargs)
+    except (ImportError, ValueError):
+        kwargs["trust_env"] = False
+        return httpx.AsyncClient(**kwargs)
+
+
+def _lucagate_free_chat_url(base_url: str) -> str:
+    cleaned = (base_url or "").strip().rstrip("/")
+    low = cleaned.lower()
+    for suffix in ("/api/free/v1/chat/completions", "/api/free/v1", "/v1/chat/completions", "/v1"):
+        if low.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].rstrip("/")
+            break
+    return f"{cleaned}/api/free/v1/chat/completions"
 
 
 def _extract_gemini_text(data: Dict[str, Any]) -> str:
@@ -517,13 +465,6 @@ def _extract_gemini_text(data: Dict[str, Any]) -> str:
     return "".join(pt.get("text", "") for pt in parts if isinstance(pt, dict))
 
 
-def _redact_local(store: AIProviderStore, text: str, extra_secret: Optional[str] = None) -> str:
-    out = store.redact(text)
-    if extra_secret and len(extra_secret) >= 8 and extra_secret in out:
-        out = out.replace(extra_secret, mask_secret(extra_secret))
-    return out
-
-
 async def chat_completion(
     *,
     provider: str,
@@ -531,9 +472,6 @@ async def chat_completion(
     system_prompt: str,
     user_prompt: str,
     base_url: Optional[str] = None,
-    oauth_bearer: Optional[str] = None,
-    oauth_provider: Optional[str] = None,
-    oauth_meta: Optional[Dict[str, Any]] = None,
     temperature: float = 0.25,
     max_tokens: int = 1800,
     timeout_s: float = 35.0,
@@ -566,13 +504,10 @@ async def chat_completion(
             eff_base = f"{eff_base}/v1"
     protocol = defaults["protocol"]
 
-    if oauth_bearer:
-        api_key = oauth_bearer
-    else:
-        api_key, _ = store.resolve_api_key(p)
+    api_key, _ = store.resolve_api_key(p)
 
     # Ollama / custom local endpoint can run without an API key.
-    # Free LucaGate also accepts unauthenticated desktop traffic on /api/free.
+    # Free LucaGate also accepts unauthenticated traffic on /api/free/v1/chat/completions.
     if not api_key and p not in ("ollama", "custom", "lucagate"):
         return {
             "ok": False,
@@ -580,7 +515,7 @@ async def chat_completion(
             "model": eff_model,
             "provider": p,
             "latency_ms": 0.0,
-            "error": f"No API key or OAuth token configured for {p}.",
+            "error": f"No API key configured for {p}.",
         }
 
     turns = [
@@ -598,15 +533,10 @@ async def chat_completion(
         return resp
 
     t0 = time.perf_counter()
-    codex_error = ""
     parsed_host = (urlparse(eff_base).hostname or "").lower()
     is_loopback = parsed_host in ("127.0.0.1", "localhost", "::1")
-    client_kwargs: Dict[str, Any] = {"timeout": timeout_s}
-    if is_loopback:
-        # Never route loopback local LLM calls (Ollama/LM Studio) through system HTTP proxies.
-        client_kwargs["trust_env"] = False
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with _create_provider_client(timeout_s, is_loopback=is_loopback) as client:
             if protocol == "anthropic":
                 url = f"{eff_base}/messages" if not eff_base.endswith("/messages") else eff_base
                 headers = {
@@ -647,143 +577,18 @@ async def chat_completion(
                             "thinkingConfig": {"thinkingBudget": _THINKING_BUDGET.get(reasoning_effort, 4096)},
                         }
                     }
-
-                if oauth_bearer:
-                    meta_project = str((oauth_meta or {}).get("project_id") or "").strip()
-                    oauth_headers = {
-                        "Authorization": f"Bearer {oauth_bearer}",
-                        "Content-Type": "application/json",
-                    }
-                    token_hash = hashlib.sha256(oauth_bearer.encode("utf-8")).hexdigest()[:24]
-                    project_id = _GEMINI_PROJECT_CACHE.get(token_hash, "")
-                    cloudcode_unavailable = False
-
-                    if not project_id:
-                        try:
-                            lca_resp = await client.post(
-                                f"{_CLOUDCODE_BASE_URL}:loadCodeAssist",
-                                headers=oauth_headers,
-                                json={
-                                    "metadata": {
-                                        "ideType": "IDE_UNSPECIFIED",
-                                        "platform": "PLATFORM_UNSPECIFIED",
-                                        "pluginType": "GEMINI",
-                                    }
-                                },
-                            )
-                            if lca_resp.status_code in (403, 404):
-                                cloudcode_unavailable = True
-                            else:
-                                lca_resp.raise_for_status()
-                                lca_data = lca_resp.json()
-                                raw_proj = lca_data.get("cloudaicompanionProject")
-                                if isinstance(raw_proj, dict):
-                                    project_id = str(raw_proj.get("id") or "").strip()
-                                elif isinstance(raw_proj, str):
-                                    project_id = raw_proj.strip()
-                                if not project_id and meta_project:
-                                    project_id = meta_project
-                                if project_id:
-                                    _GEMINI_PROJECT_CACHE[token_hash] = project_id
-                                else:
-                                    cloudcode_unavailable = True
-                        except httpx.HTTPError:
-                            cloudcode_unavailable = True
-
-                    text = ""
-                    if not cloudcode_unavailable and project_id:
-                        cc_req = {**inner_payload, **thinking_extra}
-                        cc_body = {"project": project_id, "model": eff_model, "request": cc_req}
-                        cc_resp = await client.post(
-                            f"{_CLOUDCODE_BASE_URL}:generateContent",
-                            headers=oauth_headers,
-                            json=cc_body,
-                        )
-                        if thinking_extra and cc_resp.status_code in (400, 422):
-                            cc_body["request"] = inner_payload
-                            cc_resp = await client.post(
-                                f"{_CLOUDCODE_BASE_URL}:generateContent",
-                                headers=oauth_headers,
-                                json=cc_body,
-                            )
-                        if cc_resp.status_code in (403, 404):
-                            cloudcode_unavailable = True
-                        else:
-                            cc_resp.raise_for_status()
-                            text = _extract_gemini_text(cc_resp.json())
-
-                    if cloudcode_unavailable:
-                        gl_headers = dict(oauth_headers)
-                        if meta_project:
-                            gl_headers["x-goog-user-project"] = meta_project
-                        url = f"{eff_base}/models/{eff_model}:generateContent"
-                        resp = await _post(client, url, inner_payload, thinking_extra, headers=gl_headers)
-                        text = _extract_gemini_text(resp.json())
-                else:
-                    url = f"{eff_base}/models/{eff_model}:generateContent"
-                    headers = {"Content-Type": "application/json"}
-                    params = {"key": api_key}
-                    resp = await _post(client, url, inner_payload, thinking_extra, headers=headers, params=params)
-                    text = _extract_gemini_text(resp.json())
-
-            elif oauth_bearer and p == "openai" and not oauth_bearer.startswith("sk-"):
-                # ChatGPT / Codex OAuth JWT -> Responses API SSE transport
-                account_id = _extract_chatgpt_account_id(oauth_bearer, oauth_meta)
-                codex_headers = {
-                    "Authorization": f"Bearer {oauth_bearer}",
-                    "Content-Type": "application/json",
-                    "Accept": "text/event-stream",
-                    "originator": "codex_cli_rs",
-                    "OpenAI-Beta": "responses=experimental",
-                }
-                if account_id:
-                    codex_headers["ChatGPT-Account-Id"] = account_id
-
-                requested = (model or "").strip()
-                codex_models: List[str] = []
-                if requested and requested != BYOK_DEFAULTS["openai"]["model"]:
-                    codex_models.append(requested)
-                for m in _CODEX_DEFAULT_MODELS:
-                    if m not in codex_models:
-                        codex_models.append(m)
-
-                codex_input = [
-                    {
-                        "role": t["role"],
-                        "content": [
-                            {
-                                "type": "output_text" if t["role"] == "assistant" else "input_text",
-                                "text": t["content"],
-                            }
-                        ],
-                    }
-                    for t in turns
-                ]
-
-                text = ""
-                last_resp: Optional[httpx.Response] = None
-                for idx, cand_model in enumerate(codex_models):
-                    eff_model = cand_model
-                    codex_payload = {
-                        "model": cand_model,
-                        "instructions": system_prompt or "You are Lucia, the DroneLab engineering assistant.",
-                        "input": codex_input,
-                        "store": False,
-                        "stream": True,
-                    }
-                    resp = await client.post(_CODEX_RESPONSES_URL, json=codex_payload, headers=codex_headers)
-                    last_resp = resp
-                    if resp.status_code in (400, 404, 422) and idx < len(codex_models) - 1:
-                        continue
-                    resp.raise_for_status()
-                    text, codex_error = _parse_codex_sse(resp.text)
-                    break
-                if last_resp is not None and not last_resp.is_success:
-                    last_resp.raise_for_status()
+                url = f"{eff_base}/models/{eff_model}:generateContent"
+                headers = {"Content-Type": "application/json"}
+                params = {"key": api_key}
+                resp = await _post(client, url, inner_payload, thinking_extra, headers=headers, params=params)
+                text = _extract_gemini_text(resp.json())
 
             else:
-                # OpenAI-compatible protocol (NVIDIA NIM, OpenRouter, OpenAI, DeepSeek, Qwen, Ollama/Custom)
-                url = f"{eff_base}/chat/completions" if not eff_base.endswith("/chat/completions") else eff_base
+                # OpenAI-compatible protocol (NVIDIA NIM, OpenRouter, OpenAI, DeepSeek, Qwen, LucaGate, Ollama/Custom)
+                if p == "lucagate" and not api_key:
+                    url = _lucagate_free_chat_url(eff_base)
+                else:
+                    url = f"{eff_base}/chat/completions" if not eff_base.endswith("/chat/completions") else eff_base
                 headers = {"Content-Type": "application/json"}
                 if api_key:
                     headers["Authorization"] = f"Bearer {api_key}"
@@ -794,7 +599,7 @@ async def chat_completion(
                     "model": eff_model,
                     "messages": [{"role": "system", "content": system_prompt}, *turns],
                     "temperature": temperature,
-                    "max_tokens": max_tokens,
+                    "max_tokens": max(256, int(max_tokens)) if p == "lucagate" else max_tokens,
                 }
                 extra = {}
                 if reasoning_effort:
@@ -821,25 +626,23 @@ async def chat_completion(
                     text = rc
 
         latency = round((time.perf_counter() - t0) * 1000.0, 1)
-        err_out = ""
-        if not text.strip():
-            err_out = _redact_local(store, codex_error or "Empty response from provider.", oauth_bearer)
+        err_out = "" if text.strip() else "Empty response from provider."
         return {
             "ok": bool(text.strip()),
             "text": text.strip(),
             "model": eff_model,
-            "provider": oauth_provider or p,
+            "provider": p,
             "latency_ms": latency,
             "error": err_out,
         }
     except httpx.HTTPStatusError as exc:
         latency = round((time.perf_counter() - t0) * 1000.0, 1)
-        detail = _redact_local(store, f"HTTP {exc.response.status_code}: {exc.response.text[:220]}", oauth_bearer)
+        detail = store.redact(f"HTTP {exc.response.status_code}: {exc.response.text[:220]}")
         return {
             "ok": False,
             "text": "",
             "model": eff_model,
-            "provider": oauth_provider or p,
+            "provider": p,
             "latency_ms": latency,
             "error": detail,
         }
@@ -850,9 +653,9 @@ async def chat_completion(
             "ok": False,
             "text": "",
             "model": eff_model,
-            "provider": oauth_provider or p,
+            "provider": p,
             "latency_ms": latency,
-            "error": _redact_local(store, f"{type(exc).__name__}: {msg}"[:240] if type(exc).__name__ not in msg else msg[:240], oauth_bearer),
+            "error": store.redact(f"{type(exc).__name__}: {msg}"[:240] if type(exc).__name__ not in msg else msg[:240]),
         }
 
 
@@ -1180,8 +983,7 @@ def build_fallback_patch(
         header = f"Upstream AI returned an error ({fallback_reason[:180]}), so local Smart Fallback responded instead."
     else:
         header = (
-            "Local Smart Copilot active (no live LLM API key detected — configure `NVIDIA_API_KEY` / `OPENROUTER_API_KEY` "
-            "in `.env`, or add BYOK / OAuth sign-in in the AI Service panel to upgrade to live Triad reasoning)."
+            "Local Smart Copilot active (use Default (LucaGate) or add a BYOK API key in AI settings to upgrade to live reasoning)."
         )
     summary = (
         f"{header}\n\n"

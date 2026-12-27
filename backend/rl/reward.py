@@ -5,12 +5,16 @@ from __future__ import annotations
 import ast
 import math
 from functools import lru_cache
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import numpy as np
 
 from backend.schemas.models import RewardConfig
-from backend.rl.reward_profiles import NEW_TAILORED_CASE_IDS, validate_profile_overrides
+from backend.rl.reward_profiles import (
+    NEW_TAILORED_CASE_IDS,
+    REWARD_PROFILES_BY_ID,
+    validate_profile_overrides,
+)
 
 _SAFE_FUNCS: Dict[str, Callable[..., Any]] = {
     "abs": abs,
@@ -170,6 +174,35 @@ def _tailored_settings(case_id, weights, enabled, shaping):
     return validate_profile_overrides(case_id, dict(weights), dict(enabled), dict(shaping))
 
 
+def _clamp_case_weight(case_weights: Dict[str, float], cid: str) -> float:
+    raw = case_weights.get(cid, 1.0)
+    try:
+        w = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(w):
+        return 1.0
+    return max(0.0, min(10.0, w))
+
+
+def _resolve_active_cases(reward_cfg: RewardConfig, preset: str) -> List[str]:
+    ordered: List[str] = []
+    seen: set[str] = set()
+    for cid in getattr(reward_cfg, "selected_cases", None) or []:
+        key = str(cid or "").strip().lower()
+        if key and key in REWARD_PROFILES_BY_ID and key not in seen:
+            seen.add(key)
+            ordered.append(key)
+    if ordered:
+        return ordered
+    fallback = reward_cfg.case_id or (preset if preset in NEW_TAILORED_CASE_IDS else None)
+    if fallback:
+        key = str(fallback).strip().lower()
+        if key in REWARD_PROFILES_BY_ID:
+            return [key]
+    return []
+
+
 def _tailored_reward(
     case_id: str,
     reward_cfg: RewardConfig,
@@ -182,12 +215,22 @@ def _tailored_reward(
     safety_penalty: float,
     bounds_penalty: float,
     custom_term: float,
+    case_weight: float = 1.0,
+    include_terminals: bool = True,
+    effective_crash_penalty: float = -35.0,
 ) -> Tuple[float, Dict[str, float]]:
+    prof_spec = REWARD_PROFILES_BY_ID[case_id]
+    valid_cids = set(prof_spec.component_map().keys())
+    valid_shaping = set(prof_spec.shaping_params.keys())
+    filt_weights = {k: v for k, v in reward_cfg.component_weights.items() if k in valid_cids}
+    filt_enabled = {k: v for k, v in reward_cfg.component_enabled.items() if k in valid_cids}
+    filt_shaping = {k: v for k, v in reward_cfg.shaping_params.items() if k in valid_shaping}
+
     profile, weights, enabled, shaping, _ = _tailored_settings(
         case_id,
-        tuple(sorted(reward_cfg.component_weights.items())),
-        tuple(sorted(reward_cfg.component_enabled.items())),
-        tuple(sorted(reward_cfg.shaping_params.items())),
+        tuple(sorted(filt_weights.items())),
+        tuple(sorted(filt_enabled.items())),
+        tuple(sorted(filt_shaping.items())),
     )
     battery = state.get("battery") or {}
     thermal = state.get("thermal") or {}
@@ -233,6 +276,8 @@ def _tailored_reward(
     heading_w, heading_x, heading_y, heading_z = state.get("quaternion", [1.0, 0.0, 0.0, 0.0])
     yaw = math.atan2(2 * (heading_w * heading_z + heading_x * heading_y), 1 - 2 * (heading_y**2 + heading_z**2))
     goal_yaw = math.atan2(float(offset[1]), float(offset[0]))
+    crashed_flag = values["crashed"] > 0.5
+    crash_term_val = values["crashed"] if include_terminals else 0.0
 
     raw = {
         "position_hold": math.exp(-dist / shaping.get("hover_radius_m", 0.35)),
@@ -244,7 +289,7 @@ def _tailored_reward(
         "apex_speed": min(float(np.dot(vel, direction)), target_speed),
         "gate_clearance": -(shortfall**2),
         "thermal_burst": -max(0.0, motor_temp - thermal_limit),
-        "crash_barrier": -50.0 * values["crashed"],
+        "crash_barrier": -50.0 * crash_term_val,
         "goal_progress": progress,
         "arrival_precision": 30.0 * float(goal_reached) + 15.0 * float(task_done),
         "obstacle_clearance": min(clearance / safe_distance, 1.0),
@@ -261,7 +306,7 @@ def _tailored_reward(
         "structure_buffer": -(shortfall**2),
         "compute_thermal": -max(0.0, compute_temp - float(state.get("compute_throttle_temp_c", 82.0))),
         "clearance_shaping": min(clearance / safe_distance, 1.0),
-        "collision_barrier": -1.0 / (clearance + 0.1) - 45.0 * values["crashed"],
+        "collision_barrier": -1.0 / (clearance + 0.1) - 45.0 * crash_term_val,
         "replan_smoothness": -(jerk**2 + 0.3 * omega**2),
         "compute_latency_guard": -speed * latency / 1000.0,
         "incident_survival": 1.0 - values["crashed"] + 20.0 * float(survived_incident),
@@ -292,27 +337,57 @@ def _tailored_reward(
         "speed_compliance": -max(0.0, speed - target_speed) - 0.25 * abs(speed - target_speed),
         "steering_smoothness": -(jerk**2 + 0.2 * abs(float(state.get("action_accel", 0.0))) + 0.1 * omega**2),
     }
-    components = {c.id: weights[c.id] * raw[c.id] if enabled[c.id] else 0.0 for c in profile.components}
-    # Each profile retains an environment boundary penalty. Profiles with a crash
-    # term use their own crash penalty and the other profiles use the shared one.
-    if "crash_barrier" not in components and "collision_barrier" not in components:
-        components["crash"] = safety_penalty
-    components["oob"] = bounds_penalty
-    if reward_cfg.custom_expression:
-        components["custom"] = custom_term
+
+    components: Dict[str, float] = {}
+    for c in profile.components:
+        if not include_terminals and c.id == "crash_barrier":
+            continue
+        if not enabled[c.id]:
+            val = 0.0
+        elif c.id == "crash_barrier":
+            val = weights[c.id] * raw[c.id]
+        elif c.id == "collision_barrier":
+            if include_terminals and crashed_flag:
+                val = case_weight * weights[c.id] * (-1.0 / (clearance + 0.1)) + weights[c.id] * (-45.0)
+            else:
+                val = case_weight * weights[c.id] * raw[c.id]
+        else:
+            val = case_weight * weights[c.id] * raw[c.id]
+        if crashed_flag and val > 0.0:
+            # Never allow survival/hold/progress bonuses to offset a crash penalty
+            val = 0.0
+        components[c.id] = val
+
+    if include_terminals:
+        if crashed_flag:
+            if "crash_barrier" in components:
+                components["crash_barrier"] = min(components["crash_barrier"], safety_penalty, effective_crash_penalty)
+            elif "collision_barrier" in components:
+                components["collision_barrier"] = min(components["collision_barrier"], safety_penalty, effective_crash_penalty)
+            else:
+                components["crash"] = min(safety_penalty, effective_crash_penalty)
+        elif "crash_barrier" not in components and "collision_barrier" not in components:
+            components["crash"] = safety_penalty
+        components["oob"] = bounds_penalty
+        if reward_cfg.custom_expression:
+            components["custom"] = min(0.0, custom_term) if crashed_flag else custom_term
+
     components = {name: term if math.isfinite(term) else 0.0 for name, term in components.items()}
-    return float(sum(components.values())), {name: round(term, 4) for name, term in components.items()}
+    total = float(sum(components.values()))
+    if include_terminals and crashed_flag:
+        total = min(total, effective_crash_penalty)
+    return total, {name: round(term, 4) for name, term in components.items()}
 
 
-def compute_reward(
+def compute_reward_with_objectives(
     reward_cfg: RewardConfig,
     prev_dist_goal: float,
     state_dict: Dict[str, Any],
     events: list[Dict[str, Any]] | None = None,
     bounds_m: list[float] | None = None,
     robot_category: str = "quadrotor_x",
-) -> Tuple[float, Dict[str, float]]:
-    """Compute weighted structured reward + optional AST-safe custom term."""
+) -> Tuple[float, Dict[str, float], Dict[str, float]]:
+    """Compute weighted structured reward (single or multi-goal) + per-objective totals."""
     dist_goal = float(state_dict.get("dist_goal_m", 0.0))
     progress = float(prev_dist_goal - dist_goal)
     progress = max(-3.0, min(3.0, progress))
@@ -325,6 +400,7 @@ def compute_reward(
     jerk = float(state_dict.get("jerk", 0.0))
     action_accel = float(state_dict.get("action_accel", 0.0))
     crashed = 1.0 if state_dict.get("crashed", False) else 0.0
+    crashed_flag = crashed > 0.5
     in_water = 1.0 if state_dict.get("in_water", False) else 0.0
     incident_dist = float(state_dict.get("min_incident_dist_m", 999.0))
 
@@ -333,13 +409,106 @@ def compute_reward(
     task_done = any(e.get("kind") == "task_completed" for e in ev_list if isinstance(e, dict))
     survived_inc = any(e.get("kind") == "incident_cleared" for e in ev_list if isinstance(e, dict))
 
-    # Progress reward
+    # Strict crash penalty: always <= -35.0 across both legacy and tailored/multi-goal paths
+    effective_crash_penalty = min(float(reward_cfg.crash_penalty), -35.0)
+    r_crash = effective_crash_penalty if crashed_flag else 0.0
+    if in_water > 0.5 and robot_category not in ("auv_underwater", "custom"):
+        r_crash += 0.5 * reward_cfg.out_of_bounds_penalty
+
+    r_oob = 0.0
+    if bounds_m and len(bounds_m) >= 3:
+        pos = state_dict.get("position", [0.0, 0.0, 0.0])
+        hx = float(bounds_m[0]) * 0.5 - 3.0
+        hy = float(bounds_m[1]) * 0.5 - 3.0
+        if abs(float(pos[0])) >= hx or abs(float(pos[1])) >= hy:
+            r_oob = reward_cfg.out_of_bounds_penalty * 0.05
+
+    values = {
+        "dist_goal": dist_goal, "progress": progress, "min_lidar": min_lidar,
+        "speed": speed, "tilt_rad": tilt_rad, "power_w": power_w, "jerk": jerk,
+        "crashed": crashed, "in_water": in_water, "incident_dist": incident_dist,
+    }
+    r_custom = 0.0
+    if reward_cfg.custom_expression and reward_cfg.custom_expression.strip():
+        try:
+            r_custom = safe_eval_reward(reward_cfg.custom_expression, values)
+        except Exception:
+            r_custom = 0.0
+    if crashed_flag and r_custom > 0.0:
+        r_custom = 0.0
+
+    preset = str(getattr(reward_cfg, "preset_name", "balanced_flight") or "balanced_flight").lower().strip()
+    active_cases = _resolve_active_cases(reward_cfg, preset)
+    case_weights = getattr(reward_cfg, "case_weights", None) or {}
+
+    if len(active_cases) == 1:
+        cid = active_cases[0]
+        w_case = _clamp_case_weight(case_weights, cid)
+        total, comps = _tailored_reward(
+            cid,
+            reward_cfg,
+            state_dict,
+            values,
+            goal_reached=goal_reached,
+            task_done=task_done,
+            survived_incident=survived_inc,
+            safety_penalty=r_crash,
+            bounds_penalty=r_oob,
+            custom_term=r_custom,
+            case_weight=w_case,
+            include_terminals=True,
+            effective_crash_penalty=effective_crash_penalty,
+        )
+        obj_sum = sum(
+            v for k, v in comps.items() if k not in ("crash", "oob", "custom", "crash_barrier")
+        )
+        return float(total), comps, {cid: round(float(obj_sum), 4)}
+
+    if len(active_cases) > 1:
+        merged_components: Dict[str, float] = {}
+        objective_totals: Dict[str, float] = {}
+        total_sum = 0.0
+        for cid in active_cases:
+            w_i = _clamp_case_weight(case_weights, cid)
+            obj_total, obj_comps = _tailored_reward(
+                cid,
+                reward_cfg,
+                state_dict,
+                values,
+                goal_reached=goal_reached,
+                task_done=task_done,
+                survived_incident=survived_inc,
+                safety_penalty=0.0,
+                bounds_penalty=0.0,
+                custom_term=0.0,
+                case_weight=w_i,
+                include_terminals=False,
+                effective_crash_penalty=effective_crash_penalty,
+            )
+            for comp_name, comp_val in obj_comps.items():
+                merged_components[f"{cid}:{comp_name}"] = round(float(comp_val), 4)
+            objective_totals[cid] = round(float(obj_total), 4)
+            total_sum += float(obj_total)
+
+        # Shared terminal crash and OOB penalties applied ONCE
+        merged_components["crash"] = round(float(r_crash), 4)
+        merged_components["oob"] = round(float(r_oob), 4)
+        total_sum += float(r_crash) + float(r_oob)
+        if reward_cfg.custom_expression and reward_cfg.custom_expression.strip():
+            merged_components["custom"] = round(float(r_custom), 4)
+            total_sum += float(r_custom)
+        if crashed_flag:
+            total_sum = min(total_sum, effective_crash_penalty)
+        if not math.isfinite(total_sum):
+            total_sum = effective_crash_penalty if crashed_flag else 0.0
+        return float(total_sum), merged_components, objective_totals
+
+    # Legacy reward path
     r_progress = reward_cfg.goal_progress_weight * progress
     r_goal = (reward_cfg.goal_reached_bonus if goal_reached else 0.0) + (
         0.5 * reward_cfg.goal_reached_bonus if task_done else 0.0
     )
 
-    preset = str(getattr(reward_cfg, "preset_name", "balanced_flight") or "balanced_flight").lower().strip()
     r_survival = 0.0
     r_recovery = 0.0
 
@@ -352,7 +521,7 @@ def compute_reward(
             r_obs = 0.06 * reward_cfg.obstacle_clearance_weight * min(
                 1.0, (min_lidar - clearance_margin) / 5.0 + 0.3
             )
-        r_survival = 0.08 if crashed < 0.5 else 0.0
+        r_survival = 0.08 if not crashed_flag else 0.0
         r_stab = -reward_cfg.stability_weight * (tilt_rad * tilt_rad)
     elif preset == "flight_control":
         ang_vel = state_dict.get("angular_velocity", [0.0, 0.0, 0.0])
@@ -364,13 +533,13 @@ def compute_reward(
             r_obs = 0.05 * reward_cfg.obstacle_clearance_weight
         r_hover = (
             0.16 * math.exp(-0.22 * dist_goal) + 0.10 * math.exp(-0.45 * speed)
-            if crashed < 0.5
+            if not crashed_flag
             else 0.0
         )
         r_stab = -reward_cfg.stability_weight * (
             tilt_rad * tilt_rad + 0.12 * ang_speed * ang_speed
-        ) + (0.10 * math.exp(-4.0 * tilt_rad * tilt_rad) if crashed < 0.5 else 0.0)
-        r_survival = (0.08 if crashed < 0.5 else 0.0) + r_hover
+        ) + (0.10 * math.exp(-4.0 * tilt_rad * tilt_rad) if not crashed_flag else 0.0)
+        r_survival = (0.08 if not crashed_flag else 0.0) + r_hover
     elif preset == "incident_recovery":
         clearance_margin = 4.0
         if min_lidar < clearance_margin:
@@ -387,12 +556,11 @@ def compute_reward(
             or wind_speed > 4.5
             or incident_dist < 10.0
         )
-        if crashed < 0.5:
+        if not crashed_flag:
             r_survival = 0.40 if has_active_disturbance else 0.12
             r_recovery = 0.22 * math.exp(-3.5 * tilt_rad * tilt_rad)
         r_stab = -reward_cfg.stability_weight * (tilt_rad * tilt_rad) + r_recovery
     else:
-        # Default / balanced_flight / waypoint_nav
         clearance_margin = 4.0
         if min_lidar < clearance_margin:
             r_obs = -reward_cfg.obstacle_clearance_weight * ((clearance_margin - min_lidar) / clearance_margin)
@@ -400,48 +568,24 @@ def compute_reward(
             r_obs = 0.05 * reward_cfg.obstacle_clearance_weight
         r_stab = -reward_cfg.stability_weight * (tilt_rad * tilt_rad)
 
-    # Energy efficiency (scaled down so typical 100-500W doesn't swamp reward)
     r_energy = -reward_cfg.energy_weight * (power_w / 250.0)
-    # Control smoothness (1st-order jerk + optional 2nd-order action acceleration)
     r_jerk = -reward_cfg.jerk_weight * (jerk + 0.25 * action_accel)
-
-    # Terminal/safety penalties
-    r_crash = reward_cfg.crash_penalty if crashed > 0.5 else 0.0
-    if in_water > 0.5 and robot_category not in ("auv_underwater", "custom"):
-        r_crash += 0.5 * reward_cfg.out_of_bounds_penalty
-
-    r_oob = 0.0
-    if bounds_m and len(bounds_m) >= 3:
-        pos = state_dict.get("position", [0.0, 0.0, 0.0])
-        hx = float(bounds_m[0]) * 0.5 - 3.0
-        hy = float(bounds_m[1]) * 0.5 - 3.0
-        if abs(float(pos[0])) >= hx or abs(float(pos[1])) >= hy:
-            r_oob = reward_cfg.out_of_bounds_penalty * 0.05
-
     r_inc = reward_cfg.incident_survival_bonus if survived_inc else 0.0
 
-    values = {
-        "dist_goal": dist_goal, "progress": progress, "min_lidar": min_lidar,
-        "speed": speed, "tilt_rad": tilt_rad, "power_w": power_w, "jerk": jerk,
-        "crashed": crashed, "in_water": in_water, "incident_dist": incident_dist,
-    }
-    r_custom = 0.0
-    if reward_cfg.custom_expression and reward_cfg.custom_expression.strip():
-        try:
-            r_custom = safe_eval_reward(reward_cfg.custom_expression, values)
-        except Exception:
-            r_custom = 0.0
-
-    case_id = reward_cfg.case_id or (preset if preset in NEW_TAILORED_CASE_IDS else None)
-    if case_id:
-        return _tailored_reward(
-            case_id, reward_cfg, state_dict, values, goal_reached=goal_reached, task_done=task_done,
-            survived_incident=survived_inc, safety_penalty=r_crash, bounds_penalty=r_oob, custom_term=r_custom,
-        )
+    if crashed_flag:
+        r_progress = min(0.0, r_progress)
+        r_goal = 0.0
+        r_obs = min(0.0, r_obs)
+        r_stab = min(0.0, r_stab)
+        r_survival = 0.0
+        r_recovery = 0.0
+        r_inc = 0.0
 
     total = r_progress + r_goal + r_obs + r_stab + r_survival + r_energy + r_jerk + r_crash + r_oob + r_inc + r_custom
+    if crashed_flag:
+        total = min(total, effective_crash_penalty)
     if not math.isfinite(total):
-        total = 0.0
+        total = effective_crash_penalty if crashed_flag else 0.0
 
     breakdown = {
         "progress": round(r_progress, 4),
@@ -457,4 +601,25 @@ def compute_reward(
         "incident": round(r_inc, 4),
         "custom": round(r_custom, 4),
     }
-    return float(total), breakdown
+    legacy_obj = r_progress + r_goal + r_obs + r_stab + r_survival + r_energy + r_jerk + r_inc
+    return float(total), breakdown, {preset: round(float(legacy_obj), 4)}
+
+
+def compute_reward(
+    reward_cfg: RewardConfig,
+    prev_dist_goal: float,
+    state_dict: Dict[str, Any],
+    events: list[Dict[str, Any]] | None = None,
+    bounds_m: list[float] | None = None,
+    robot_category: str = "quadrotor_x",
+) -> Tuple[float, Dict[str, float]]:
+    """Compute weighted structured reward + optional AST-safe custom term."""
+    total, breakdown, _ = compute_reward_with_objectives(
+        reward_cfg,
+        prev_dist_goal=prev_dist_goal,
+        state_dict=state_dict,
+        events=events,
+        bounds_m=bounds_m,
+        robot_category=robot_category,
+    )
+    return total, breakdown

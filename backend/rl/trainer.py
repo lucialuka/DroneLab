@@ -1550,6 +1550,156 @@ class OnlineRLManager:
             "status": self.get_status(),
         }
 
+    def _sanitize_and_prepare_for_start(self, candidate_cfg: RLConfig) -> Tuple[RLConfig, List[str]]:
+        """Clamp unsafe hyperparams, synthesize missing waypoints, fall back SSH->local, never raise."""
+        warnings: List[str] = []
+        data = candidate_cfg.model_dump()
+
+        algo = str(data.get("algorithm") or "ppo").strip().lower()
+        if algo not in ("ppo", "sac", "td3", "bc_dagger"):
+            warnings.append(f"Unsupported algorithm '{algo}' normalized to 'ppo'.")
+            algo = "ppo"
+        data["algorithm"] = algo
+
+        try:
+            lr = float(data.get("learning_rate", 3e-4))
+        except (TypeError, ValueError):
+            lr = 3e-4
+        if not np.isfinite(lr) or lr < 1e-6 or lr > 0.1:
+            clamped_lr = 3e-4 if not np.isfinite(lr) else float(np.clip(lr, 1e-6, 0.1))
+            warnings.append(f"learning_rate {lr} clamped to {clamped_lr}.")
+            data["learning_rate"] = clamped_lr
+
+        try:
+            gamma = float(data.get("gamma", 0.99))
+        except (TypeError, ValueError):
+            gamma = 0.99
+        if not np.isfinite(gamma) or gamma < 0.5 or gamma > 0.9999:
+            clamped_gamma = 0.99 if not np.isfinite(gamma) else float(np.clip(gamma, 0.5, 0.9999))
+            warnings.append(f"gamma {gamma} clamped to {clamped_gamma}.")
+            data["gamma"] = clamped_gamma
+
+        try:
+            batch_size = int(data.get("batch_size", 64) or 64)
+        except (TypeError, ValueError):
+            batch_size = 64
+        if batch_size < 8:
+            warnings.append(f"batch_size {batch_size} raised to 8.")
+            data["batch_size"] = 8
+
+        try:
+            rollout_steps = int(data.get("rollout_steps", 128) or 128)
+        except (TypeError, ValueError):
+            rollout_steps = 128
+        if rollout_steps < 16:
+            warnings.append(f"rollout_steps {rollout_steps} raised to 16.")
+            data["rollout_steps"] = 16
+
+        try:
+            max_ep = int(data.get("max_episode_steps", 1500) or 1500)
+        except (TypeError, ValueError):
+            max_ep = 1500
+        if max_ep < 32:
+            warnings.append(f"max_episode_steps {max_ep} raised to 32.")
+            data["max_episode_steps"] = 32
+
+        try:
+            num_envs = int(data.get("num_envs", 4) or 4)
+        except (TypeError, ValueError):
+            num_envs = 4
+        if num_envs < 1 or num_envs > 64:
+            clamped_envs = int(np.clip(num_envs, 1, 64))
+            warnings.append(f"num_envs {num_envs} clamped to {clamped_envs}.")
+            data["num_envs"] = clamped_envs
+
+        try:
+            hz = int(data.get("target_sim_hz", 30) or 30)
+        except (TypeError, ValueError):
+            hz = 30
+        if hz < 1 or hz > 240:
+            clamped_hz = int(np.clip(hz, 1, 240))
+            warnings.append(f"target_sim_hz {hz} clamped to {clamped_hz}.")
+            data["target_sim_hz"] = clamped_hz
+
+        if data.get("execution_target") == "remote_ssh" and not self.is_remote_ssh_active():
+            warnings.append("Remote SSH is not connected; falling back to local execution.")
+            data["execution_target"] = "local"
+
+        raw_sel_id = data.get("selected_model_id")
+        if (raw_sel_id is not None and not str(raw_sel_id).strip()) or (
+            data.get("model_selection_mode") == "explicit" and not str(raw_sel_id or "").strip()
+        ):
+            data["selected_model_id"] = str(data.get("policy_type") or "edge_mlp").strip() or "edge_mlp"
+
+        # Auto-synthesize 3 waypoints relative to spawn if the active environment has none
+        if self.engine is not None and not self.engine.env.waypoints:
+            sp = list(self.engine.env.spawn_position or [0.0, 0.0, 5.0])
+            sx, sy = float(sp[0]), float(sp[1])
+            sz = float(sp[2]) if len(sp) >= 3 else 5.0
+            bounds = list(self.engine.env.bounds_m or [200.0, 200.0, 80.0])
+            hx = max(10.0, 0.5 * float(bounds[0]) - 6.0)
+            hy = max(10.0, 0.5 * float(bounds[1]) - 6.0)
+            z_cap = max(8.0, float(bounds[2]) - 4.0) if len(bounds) >= 3 else 70.0
+            offsets = [(12.0, 0.0), (24.0, 8.0), (14.0, 18.0)] if self.engine.robot.category in ("ugv_rover", "quadruped", "humanoid") else [(12.0, 0.0), (22.0, 10.0), (8.0, 20.0)]
+            syn_wps: List[List[float]] = []
+            for ox, oy in offsets:
+                wx = float(np.clip(sx + ox, -hx, hx))
+                wy = float(np.clip(sy + oy, -hy, hy))
+                th = self.engine.terrain_height(wx, wy)
+                if self.engine.robot.category == "auv_underwater":
+                    over_w, w_lvl, _ = self.engine.water_level_at(wx, wy)
+                    wz = float(np.clip(sz, th + 1.5, w_lvl - 1.2)) if over_w else sz
+                elif self.engine.robot.category in ("ugv_rover", "quadruped", "humanoid"):
+                    wz = float(self.engine._surface_height_at(wx, wy, sz) + self.engine.body_half_height)
+                else:
+                    wz = float(np.clip(max(sz, th + 3.0), th + 1.5, z_cap))
+                syn_wps.append([round(wx, 2), round(wy, 2), round(wz, 2)])
+            updated_env = self.engine.env.model_copy(update={"waypoints": syn_wps})
+            self.engine.env = updated_env
+            self.engine._mission_targets = list(range(len(syn_wps)))
+            self.engine.total_waypoints = len(syn_wps)
+            self.engine.goal_index = 0
+            self.engine._mission_cursor = 0
+            self._active_env_snap = updated_env.model_copy(deep=True)
+            warnings.append("Environment had no waypoints; auto-synthesized 3 waypoints relative to spawn.")
+
+        sanitized = RLConfig.model_validate(data)
+        if self.engine is not None:
+            exec_mode = "remote_ssh" if self.is_remote_ssh_active() else "local"
+            try:
+                val = validate_hardware_model_realism(
+                    robot=self.engine.robot,
+                    rl_config=sanitized,
+                    execution_mode=exec_mode,
+                )
+                warnings.extend(list(val.warnings or []))
+                if val.fit_level == "not_fit" and val.reason:
+                    warnings.append(val.reason)
+            except Exception:
+                pass
+            try:
+                readiness = validate_training_readiness(
+                    robot=self.engine.robot,
+                    env=self.engine.env,
+                    rl_config=sanitized,
+                    ssh_connected=self.is_remote_ssh_active(),
+                    ssh_config=get_ssh_runner().get_active_config(),
+                    real_world_scene=getattr(self.engine, "_rw_scene", None),
+                    execution_mode=exec_mode,
+                )
+                for issue in readiness.blocking_issues:
+                    warnings.append(str(issue.get("message", "")))
+                warnings.extend(list(readiness.warnings or []))
+            except Exception:
+                pass
+
+        dedup: List[str] = []
+        for w in warnings:
+            ws = str(w).strip()
+            if ws and ws not in dedup:
+                dedup.append(ws)
+        return sanitized, dedup
+
     def start(self, override_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         was_stopped = self.mode == "stopped"
         resume_flag = bool((override_cfg or {}).get("resume", False))
@@ -1559,33 +1709,18 @@ class OnlineRLManager:
             for k, v in override_cfg.items():
                 if v is not None and k != "resume":
                     merged[k] = v
-            candidate_cfg = RLConfig.model_validate(merged)
-        # Fix #1 & Fix #2: Enforce pre-flight readiness & 3-level model fit (allowing barely_fit, rejecting not_fit)
-        if self.engine is not None:
-            exec_mode = "remote_ssh" if self.is_remote_ssh_active() else "local"
-            val = validate_hardware_model_realism(
-                robot=self.engine.robot,
-                rl_config=candidate_cfg,
-                execution_mode=exec_mode,
-            )
-            if val.fit_level == "not_fit":
-                raise UnrealisticHardwareConfigError(val)
-            readiness = validate_training_readiness(
-                robot=self.engine.robot,
-                env=self.engine.env,
-                rl_config=candidate_cfg,
-                ssh_connected=self.is_remote_ssh_active(),
-                ssh_config=get_ssh_runner().get_active_config(),
-                real_world_scene=getattr(self.engine, "_rw_scene", None),
-                execution_mode=exec_mode,
-            )
-            if not readiness.ready:
-                raise TrainingReadinessError(readiness)
-        elif candidate_cfg.execution_target == "remote_ssh" and not self.is_remote_ssh_active():
-            raise ValueError("Connect an SSH training host before starting remote training.")
+            if str(merged.get("algorithm") or "").strip().lower() not in ("ppo", "sac", "td3", "bc_dagger"):
+                merged["algorithm"] = "ppo"
+            if str(merged.get("execution_target") or "").strip() not in ("local", "remote_ssh"):
+                merged["execution_target"] = "local"
+            try:
+                candidate_cfg = RLConfig.model_validate(merged)
+            except Exception:
+                candidate_cfg = self.config.model_copy(deep=True)
 
-        if override_cfg:
-            self.update_config(candidate_cfg)
+        # Req #10: NEVER reject Start Online RL — sanitize config & surface advisory warnings only
+        candidate_cfg, advisory_warnings = self._sanitize_and_prepare_for_start(candidate_cfg)
+        self.update_config(candidate_cfg)
 
         self._stop_event.clear()
 
@@ -1602,11 +1737,12 @@ class OnlineRLManager:
                 self.config,
                 robot=self.engine.robot if self.engine is not None else None,
                 env=self.engine.env if self.engine is not None else None,
-                enforce_realism=True,
+                enforce_realism=False,
             )
             self.mode = "training" if remote_res.get("ok") else "stopped"
             status = self.get_status()
             status["remote_job"] = remote_res
+            status["advisory_warnings"] = advisory_warnings
             return status
 
         if was_stopped:
@@ -1638,7 +1774,9 @@ class OnlineRLManager:
                 self.save_checkpoint(tag="start")
             except Exception as exc:
                 logger.warning("Checkpoint save failed at training start: %s", exc)
-        return self.get_status()
+        status = self.get_status()
+        status["advisory_warnings"] = advisory_warnings
+        return status
 
     def start_preview(self) -> Dict[str, Any]:
         if self.is_remote_ssh_active():

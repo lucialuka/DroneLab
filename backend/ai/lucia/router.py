@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.ai.lucia import agent, llm
 from backend.ai.lucia.attachments import resolve_many, save_attachment
 from backend.ai.model_routes import available_routes, paid_allowed_on_server
-from backend.ai.oauth import get_oauth_manager
 from backend.ai.router import _enforce_rate_limit
 from backend.config import AI_MAX_PROMPT_CHARS, AI_RATE_LIMIT_PER_DAY, AI_RATE_LIMIT_PER_MIN, is_public_mode
 
@@ -56,26 +55,21 @@ def _stream(gen: AsyncIterator[str]) -> StreamingResponse:
 
 
 @lucia_router.get("/status")
-async def status() -> Dict[str, Any]:
+async def status(refresh: bool = False) -> Dict[str, Any]:
     connection = llm.resolve_connection()
-    oauth_connected = (
-        []
-        if is_public_mode()
-        else [p for p, st in get_oauth_manager().get_public_status().items() if st.get("connected")]
-    )
     local_llm_detected = False
 
     if connection.kind == "lucagate":
-        health = await llm.check_lucagate_health()
+        health = await llm.check_lucagate_health(force=refresh)
         reachable = bool(health.get("reachable"))
         models = ["Nemotron 3 Ultra Free", "Nemotron 3.5 Super VL Free", "GLM 5.3 Free"]
         active_models = [llm.short_model(m) for m in (health.get("models") or [])] or models
         detail = str(health.get("detail") or "Free Lucia routes through LucaGate.")
     elif connection.kind == "relay":
-        health = await llm.check_relay_health()
+        health = await llm.check_relay_health(force=refresh)
         reachable = bool(health.get("reachable"))
         if not reachable and not is_public_mode():
-            local_conn = await llm.probe_local_llm()
+            local_conn = await llm.probe_local_llm(force=refresh)
             if local_conn is not None:
                 connection = local_conn
                 local_llm_detected = True
@@ -102,7 +96,7 @@ async def status() -> Dict[str, Any]:
         detail = f"Using configured API keys ({len(active_models)} active model(s))."
     elif connection.kind == "offline":
         if not is_public_mode():
-            local_conn = await llm.probe_local_llm()
+            local_conn = await llm.probe_local_llm(force=refresh)
             if local_conn is not None:
                 connection = local_conn
                 local_llm_detected = True
@@ -115,7 +109,7 @@ async def status() -> Dict[str, Any]:
             models = []
             active_models = []
             reachable = False
-            detail = "Built-in local assistant is active. Connect an API key, OAuth sign-in, or local Ollama in Settings for full AI."
+            detail = "Built-in local assistant is active. Use Default (LucaGate), add a BYOK API key, or run local Ollama in Settings for full AI."
     elif connection.kind == "local":
         local_llm_detected = True
         models = [llm.short_model(connection.model or connection.provider)]
@@ -137,7 +131,6 @@ async def status() -> Dict[str, Any]:
         "builtin_ready": True,
         "local_llm_detected": local_llm_detected,
         "detail": detail,
-        "oauth_connected": oauth_connected,
         "modes": list(agent.MODES),
         "efforts": list(agent.EFFORTS),
         "public_mode": is_public_mode(),

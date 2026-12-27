@@ -36,12 +36,14 @@ def _isolated(monkeypatch):
     for name in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "DRONELAB_PUBLIC_MODE", "LUCIA_RELAY_ENABLED", "LUCAGATE_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     llm.clear_relay_health_cache()
+    llm.clear_lucagate_health_cache()
     llm.clear_local_llm_cache()
     monkeypatch.setattr(llm, "resolve_connection", lambda: llm.Connection("offline"))
     reset_rate_limits()
     relay.reset_limits()
     yield
     llm.clear_relay_health_cache()
+    llm.clear_lucagate_health_cache()
     llm.clear_local_llm_cache()
     reset_rate_limits()
     relay.reset_limits()
@@ -81,6 +83,31 @@ def test_status_lists_modes_and_efforts(client):
     assert body["modes"] == ["plan", "auto", "bypass"]
     assert body["efforts"] == ["medium", "high", "xhigh", "max"]
     assert body["connection"] == "offline"
+    assert "oauth_connected" not in body
+
+
+def test_status_refresh_forces_lucagate_probe_and_never_500s(client, monkeypatch):
+    monkeypatch.setenv("DRONELAB_LUCAGATE_URL", "https://lucagate.example.test")
+    monkeypatch.setattr(llm, "resolve_connection", llm.free_lucagate_connection)
+    calls: List[bool] = []
+
+    async def fake_check(force: bool = False):
+        calls.append(force)
+        return {
+            "configured": True,
+            "reachable": True,
+            "url": "https://lucagate.example.test",
+            "detail": "Free LucaGate is reachable.",
+            "models": ["lucia", "lucia-builder"],
+        }
+
+    monkeypatch.setattr(llm, "check_lucagate_health", fake_check)
+    r1 = client.get("/api/lucia/status")
+    r2 = client.get("/api/lucia/status?refresh=1")
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.json()["connection"] == "lucagate"
+    assert r1.json()["reachable"] is True
+    assert calls == [False, True]
 
 
 def test_auto_mode_changes_the_world_and_can_be_undone(client):

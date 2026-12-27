@@ -1,4 +1,4 @@
-"""FastAPI router for DroneLab AI Triad, BYOK, OAuth PKCE, and SSE copilot."""
+"""FastAPI router for DroneLab AI (Default via LucaGate, BYOK, and SSE copilot)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from backend.ai.model_routes import call_role
-from backend.ai.oauth import get_oauth_manager
+from backend.ai.lucia import llm as lucia_llm
 from backend.ai.orchestrator import stream_ai_assist
 from backend.ai.providers import chat_completion, get_provider_store
 from backend.config import (
@@ -93,22 +92,6 @@ class AITestPayload(BaseModel):
     model: Optional[str] = None
 
 
-class OAuthCompletePayload(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    callback_url: Optional[str] = None
-    code: Optional[str] = None
-    import_local: bool = False
-
-
-class OAuthClientConfigPayload(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    google_client_id: Optional[str] = None
-    google_client_secret: Optional[str] = None
-    google_project_id: Optional[str] = None
-
-
 class AIAssistPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -123,9 +106,7 @@ class AIAssistPayload(BaseModel):
 
 @ai_router.get("/status")
 async def get_ai_status() -> Dict[str, Any]:
-    store = get_provider_store()
-    oauth = get_oauth_manager()
-    return store.get_public_status(oauth_status=oauth.get_public_status())
+    return get_provider_store().get_public_status()
 
 
 @ai_router.put("/config")
@@ -135,8 +116,12 @@ async def update_ai_config(payload: AIConfigPayload) -> Dict[str, Any]:
             status_code=403,
             detail="AI provider configuration is locked in public hosted mode.",
         )
+    if payload.mode and payload.mode.strip().lower() == "oauth":
+        raise HTTPException(
+            status_code=400,
+            detail="OAuth sign-in has been removed. Use Default (LucaGate) or BYOK.",
+        )
     store = get_provider_store()
-    oauth = get_oauth_manager()
     store.update(
         mode=payload.mode,
         provider=payload.provider,
@@ -145,68 +130,75 @@ async def update_ai_config(payload: AIConfigPayload) -> Dict[str, Any]:
         base_url=payload.base_url,
         active_provider=payload.active_provider,
     )
-    return store.get_public_status(oauth_status=oauth.get_public_status())
+    return store.get_public_status()
 
 
 @ai_router.post("/test")
 async def test_ai_connection(payload: AITestPayload, request: Request) -> Dict[str, Any]:
     _enforce_rate_limit(request, "ai_test", AI_TEST_RATE_LIMIT_PER_MIN)
     store = get_provider_store()
-    oauth = get_oauth_manager()
     public = is_public_mode()
-    p = "triad" if public else (payload.provider or store.get_active_provider() or "triad").lower()
+    p = "lucagate" if public else (payload.provider or store.get_active_provider() or "lucagate").strip().lower()
 
-    if p == "triad":
-        routes = store.build_triad_routes()
-        any_cfg = any(v["configured"] for v in routes.values())
-        if not any_cfg:
+    if p in ("lucagate", "triad", ""):
+        # If the user configured a private BYOK LucaGate key & base URL locally, test that endpoint directly.
+        if p == "lucagate" and not public and store.resolve_api_key("lucagate")[0]:
+            res = await chat_completion(
+                provider="lucagate",
+                model=payload.model,
+                system_prompt="Reply strictly with OK.",
+                user_prompt="Ping",
+                max_tokens=256,
+                timeout_s=25.0,
+            )
             return {
-                "ok": True,
-                "provider": "triad",
-                "model": "dronelab-smart-fallback",
-                "latency_ms": 0.5,
-                "fallback_mode": True,
-                "message": "No external API keys detected; deterministic Smart Fallback ready.",
+                "ok": bool(res.get("ok")),
+                "provider": "lucagate",
+                "model": res.get("model") or "lucia",
+                "latency_ms": res.get("latency_ms", 0.0),
+                "fallback_mode": False,
+                "message": "Connected" if res.get("ok") else "",
+                "error": store.redact(str(res.get("error") or "")) if not res.get("ok") else "",
             }
-        # Test triad via call_role so dead 404/empty routes fail over and cool down
-        res = await call_role(
+
+        t0 = time.perf_counter()
+        health = await lucia_llm.check_lucagate_health(force=True)
+        if not health.get("reachable"):
+            return {
+                "ok": False,
+                "provider": "lucagate",
+                "model": "lucia",
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                "fallback_mode": True,
+                "message": "",
+                "error": store.redact(str(health.get("detail") or "LucaGate is unreachable.")),
+            }
+        res = await lucia_llm._lucagate_complete(
             "analyst",
-            system_prompt="Reply strictly with OK.",
-            user_prompt="Ping",
-            max_tokens=128,
-            timeout_s=20.0,
+            "Reply strictly with OK.",
+            "Ping",
+            [],
+            None,
+            256,
+            25.0,
         )
+        latency = round((time.perf_counter() - t0) * 1000.0, 1)
         return {
-            "ok": res["ok"],
-            "provider": res.get("provider") or "triad",
-            "model": res.get("model", ""),
-            "latency_ms": res.get("latency_ms", 0.0),
-            "fallback_mode": not res["ok"],
-            "message": "Connected" if res["ok"] else "",
-            "error": store.redact(res.get("error", "")) if not res["ok"] else "",
+            "ok": bool(res.get("ok")),
+            "provider": "lucagate",
+            "model": str(res.get("model") or "lucia"),
+            "latency_ms": latency,
+            "fallback_mode": not bool(res.get("ok")),
+            "message": "Connected" if res.get("ok") else "",
+            "error": store.redact(str(res.get("error") or "")) if not res.get("ok") else "",
         }
 
-    oauth_bearer: Optional[str] = None
-    oauth_provider: Optional[str] = None
-    oauth_meta: Optional[Dict[str, Any]] = None
-    call_provider = p
-    if p in ("openai_codex", "google_gemini"):
-        oauth_bearer = await oauth.get_access_token(p)
-        if not oauth_bearer:
-            return {"ok": False, "provider": p, "error": f"{p} is not connected via OAuth yet."}
-        oauth_provider = p
-        oauth_meta = oauth.get_oauth_metadata(p)
-        call_provider = "openai" if p == "openai_codex" else "gemini"
-
     res = await chat_completion(
-        provider=call_provider,
+        provider=p,
         model=payload.model,
-        oauth_bearer=oauth_bearer,
-        oauth_provider=oauth_provider,
-        oauth_meta=oauth_meta,
         system_prompt="Reply strictly with OK.",
         user_prompt="Ping",
-        max_tokens=128,
+        max_tokens=256,
         timeout_s=20.0,
     )
     return {
@@ -218,63 +210,6 @@ async def test_ai_connection(payload: AITestPayload, request: Request) -> Dict[s
         "message": "Connected" if res["ok"] else "",
         "error": store.redact(res["error"]) if not res["ok"] else "",
     }
-
-
-@ai_router.get("/oauth/{provider}/status")
-async def oauth_status(provider: str) -> Dict[str, Any]:
-    if is_public_mode():
-        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
-    if provider not in ("openai_codex", "google_gemini"):
-        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
-    return get_oauth_manager().get_provider_status(provider)
-
-
-@ai_router.put("/oauth/{provider}/client")
-async def oauth_client_config(provider: str, payload: OAuthClientConfigPayload) -> Dict[str, Any]:
-    if is_public_mode():
-        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
-    if provider != "google_gemini":
-        raise HTTPException(status_code=400, detail=f"Custom client config is only supported for google_gemini, got: {provider}")
-    return get_oauth_manager().set_google_client_config(
-        client_id=payload.google_client_id,
-        client_secret=payload.google_client_secret,
-        project_id=payload.google_project_id,
-    )
-
-
-@ai_router.post("/oauth/{provider}/start")
-async def oauth_start(provider: str) -> Dict[str, Any]:
-    if is_public_mode():
-        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
-    if provider not in ("openai_codex", "google_gemini"):
-        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
-    return get_oauth_manager().start_flow(provider)
-
-
-@ai_router.post("/oauth/{provider}/complete")
-async def oauth_complete(provider: str, payload: OAuthCompletePayload) -> Dict[str, Any]:
-    if is_public_mode():
-        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
-    if provider not in ("openai_codex", "google_gemini"):
-        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
-    res = await get_oauth_manager().complete_flow(
-        provider,
-        callback_url=payload.callback_url,
-        code=payload.code,
-        import_local=payload.import_local,
-    )
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error", "OAuth completion failed"))
-    return res
-
-
-@ai_router.post("/oauth/{provider}/disconnect")
-async def oauth_disconnect(provider: str) -> Dict[str, Any]:
-    if is_public_mode():
-        raise HTTPException(status_code=403, detail="OAuth is disabled in public hosted mode.")
-    if provider not in ("openai_codex", "google_gemini"):
-        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
-    return get_oauth_manager().disconnect(provider)
 
 
 @ai_router.post("/assist")

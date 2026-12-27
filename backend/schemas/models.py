@@ -414,6 +414,8 @@ class RewardConfig(BaseModel):
     custom_expression: str = ""
     preset_name: str = "balanced_flight"
     case_id: Optional[TrainingCaseId] = None
+    selected_cases: List[TrainingCaseId] = Field(default_factory=list)
+    case_weights: Dict[str, float] = Field(default_factory=dict)
     component_weights: Dict[str, float] = Field(default_factory=dict)
     component_enabled: Dict[str, bool] = Field(default_factory=dict)
     shaping_params: Dict[str, float] = Field(default_factory=dict)

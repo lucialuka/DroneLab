@@ -58,7 +58,7 @@ interface LuciaState {
   setMode: (mode: LuciaMode) => void
   setEffort: (effort: LuciaEffort) => void
   setNotice: (notice: string) => void
-  refreshStatus: () => Promise<void>
+  refreshStatus: (refresh?: boolean) => Promise<void>
   addFiles: (files: FileList | File[]) => Promise<void>
   removeFile: (id: string) => void
   send: (message: string) => Promise<void>
@@ -293,9 +293,9 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
     },
     setNotice: (notice) => set({ notice }),
 
-    refreshStatus: async () => {
+    refreshStatus: async (refresh = false) => {
       try {
-        set({ status: await luciaApi.status() })
+        set({ status: await luciaApi.status(refresh) })
       } catch {
         set({
           status: {
@@ -306,7 +306,6 @@ export const useLuciaStore = create<LuciaState>((set, get) => {
             reachable: false,
             builtin_ready: false,
             detail: 'Backend unreachable.',
-            oauth_connected: [],
             public_mode: false,
           },
         })

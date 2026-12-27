@@ -219,10 +219,14 @@ async def lifespan(app: FastAPI):
                 accumulator = 0.0
                 await asyncio.sleep(FIXED_CONTROL_DT)
                 continue
+            m = hub.manual_state
+            manual_active = bool(m.get("active") or m.get("sticky"))
             mgr = app.state.rl_manager
             if mgr is not None and (
-                mgr.is_remote_ssh_active() or mgr._stop_event.is_set()
+                mgr.is_remote_ssh_active()
+                or mgr._stop_event.is_set()
                 or mgr.mode in {"training", "preview", "paused"}
+                or (mgr.mode == "stopped" and not manual_active)
             ):
                 last_t = time.perf_counter()
                 accumulator = 0.0

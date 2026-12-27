@@ -399,8 +399,17 @@ function tempToneClass(tempC: number, warnAt: number, critAt: number): string {
   return 'text-white/90'
 }
 
-export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
+export function HudOverlay({
+  onResetCamera,
+  studioOpen = true,
+  onOpenStudio,
+}: {
+  onResetCamera: () => void
+  studioOpen?: boolean
+  onOpenStudio?: () => void
+}) {
   const activeStage = useDroneLabStore((s) => s.activeStage)
+  const setActiveStage = useDroneLabStore((s) => s.setActiveStage)
   const cameraMode = useDroneLabStore((s) => s.cameraMode)
   const setCameraMode = useDroneLabStore((s) => s.setCameraMode)
   const shaderMode = useDroneLabStore((s) => s.shaderMode)
@@ -420,10 +429,8 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   const evalPolicy = useDroneLabStore((s) => s.evalPolicy)
 
   // Real-World state
-  const geoCapabilities = useDroneLabStore((s) => s.geoCapabilities)
   const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
   const realWorldRenderMode = useDroneLabStore((s) => s.realWorldRenderMode)
-  const setRealWorldRenderMode = useDroneLabStore((s) => s.setRealWorldRenderMode)
   const realWorldQuality = useDroneLabStore((s) => s.realWorldQuality)
   const setRealWorldQuality = useDroneLabStore((s) => s.setRealWorldQuality)
   const timeOfDayHours = useDroneLabStore((s) => s.timeOfDayHours)
@@ -477,7 +484,6 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
   }, [])
 
   const isRealWorld = Boolean(realWorldScene && activeStage !== 'device')
-  const google3dEnabled = Boolean(geoCapabilities?.google_photorealistic_3d)
 
   const state = simFrame?.state
   const isOverride = manual.active || simFrame?.control_source === 'human_override'
@@ -617,7 +623,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         : 'border-white/15 bg-panel/85 text-white/80'
 
   const stageLabel =
-    activeStage === 'device' ? 'STUDIO' : isRealWorld ? 'REAL-WORLD' : activeStage === 'world' ? 'WORLD' : 'FLIGHT'
+    activeStage === 'device' ? 'STUDIO' : isRealWorld ? 'REAL-WORLD' : activeStage === 'world' ? 'WORLD' : 'MODEL'
 
   const waypoints = env.waypoints ?? []
   const totalRouteDistM = useMemo(() => computePathDistanceM(waypoints), [waypoints])
@@ -695,12 +701,12 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between gap-2 overflow-hidden p-3 select-none">
-      {/* Top Toolbar Stack (clean 3-row flex layout — zero overlap at 1440x900 or 1024px) */}
-      <div className="pointer-events-auto flex w-full flex-col gap-1.5">
-        {/* Row 1: Camera modes (left) | Static status pills (right) */}
+      {/* Top Toolbar Stack — outer wrapper stays pointer-events-none so empty gaps pass directly to the 3D canvas */}
+      <div className="pointer-events-none flex w-full flex-col gap-1.5">
+        {/* Row 1: Camera modes (left) | Studio/SIM toggle or Status pills (right) */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
+            <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
               {CAMERA_MODES.map((cm) => (
                 <button
                   key={cm.id}
@@ -719,7 +725,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             <GlassButton
               material="tinted"
               size="sm"
-              className="h-7 rounded-full bg-raised px-3 text-[11px] text-white"
+              className="pointer-events-auto h-7 rounded-full bg-raised px-3 text-[11px] text-white"
               onClick={onResetCamera}
               aria-label="Reset camera view"
             >
@@ -764,14 +770,50 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
                 className="border-cyan-400/50 bg-cyan-950/85 text-cyan-200"
               />
             )}
-            <StatusPill label={stageLabel} className="border-white/12 bg-panel/80 text-white/85" />
-            <StatusPill label={badgeText} className={badgeClass} />
+            {activeStage === 'device' ? (
+              <div
+                role="group"
+                aria-label="Device Studio and Simulation toggle"
+                className="pointer-events-auto inline-flex shrink-0 items-center gap-0.5 rounded-full border border-white/15 bg-panel/85 p-0.5 backdrop-blur-md"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenStudio?.()}
+                  aria-pressed={Boolean(studioOpen)}
+                  aria-label="Open Device Studio Customizer"
+                  className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wider whitespace-nowrap uppercase transition-colors duration-150 ${
+                    studioOpen
+                      ? 'bg-ink text-black shadow-xs'
+                      : 'text-white/70 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  STUDIO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    api.previewSim().catch(() => {})
+                    setActiveStage('train')
+                  }}
+                  aria-pressed={false}
+                  aria-label="Preview robot in simulation"
+                  className="cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wider whitespace-nowrap text-sky-200 uppercase transition-colors duration-150 hover:bg-sky-500/20 hover:text-sky-100"
+                >
+                  SIM
+                </button>
+              </div>
+            ) : (
+              <>
+                <StatusPill label={stageLabel} className="border-white/12 bg-panel/80 text-white/85" />
+                <StatusPill label={badgeText} className={badgeClass} />
+              </>
+            )}
           </div>
         </div>
 
         {/* Row 2: Shader modes (left) | Debug gizmo toggles wrapping cleanly (right) */}
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
+          <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
             {SHADER_MODES.map((sm) => (
               <button
                 key={sm.id}
@@ -788,7 +830,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
             {GIZMO_ITEMS.map((g) => (
               <button
                 key={g.key}
@@ -834,42 +876,8 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
         {isRealWorld && (
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              {/* Reconstructed | Photorealistic */}
-              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
-                <button
-                  type="button"
-                  onClick={() => setRealWorldRenderMode('reconstructed')}
-                  className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors duration-150 ${
-                    realWorldRenderMode === 'reconstructed'
-                      ? 'bg-ink text-black'
-                      : 'text-white/65 hover:text-white'
-                  }`}
-                >
-                  Reconstructed
-                </button>
-                <button
-                  type="button"
-                  disabled={!google3dEnabled}
-                  title={
-                    google3dEnabled
-                      ? 'Google Photorealistic 3D Tiles'
-                      : 'Add GOOGLE_MAPS_API_KEY to .env (Map Tiles API enabled) and restart backend'
-                  }
-                  onClick={() => setRealWorldRenderMode('photorealistic')}
-                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors duration-150 ${
-                    !google3dEnabled
-                      ? 'cursor-not-allowed text-white/30'
-                      : realWorldRenderMode === 'photorealistic'
-                        ? 'cursor-pointer bg-go text-go-ink'
-                        : 'cursor-pointer text-white/65 hover:text-white'
-                  }`}
-                >
-                  Photorealistic
-                </button>
-              </div>
-
               {/* Collision & Road Labels */}
-              <div className="flex items-center gap-1 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
+              <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
                 <button
                   type="button"
                   onClick={toggleCollisionOverlay}
@@ -895,7 +903,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               </div>
 
               {/* Solar Time of Day Slider */}
-              <div className="flex items-center gap-2 rounded-full border border-white/12 bg-panel/80 px-2.5 py-0.5 backdrop-blur-md">
+              <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-white/12 bg-panel/80 px-2.5 py-0.5 backdrop-blur-md">
                 <span className="font-mono text-[10px] text-amber-300">
                   ☀ {formatHour(timeOfDayHours)}
                 </span>
@@ -914,7 +922,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
 
             <div className="flex flex-wrap items-center gap-1.5">
               {/* Quality Selector */}
-              <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
+              <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/12 bg-panel/80 p-0.5 backdrop-blur-md">
                 {QUALITY_OPTIONS.map((q) => (
                   <button
                     key={q.id}
@@ -935,7 +943,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
               <button
                 type="button"
                 onClick={() => setNavDrawerOpen((o) => !o)}
-                className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap backdrop-blur-md transition-colors duration-150 ${
+                className={`pointer-events-auto cursor-pointer rounded-full border px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap backdrop-blur-md transition-colors duration-150 ${
                   navDrawerOpen || navToolActive
                     ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
                     : 'border-white/12 bg-panel/80 text-white/80 hover:border-white/25 hover:text-white'
@@ -1155,7 +1163,7 @@ export function HudOverlay({ onResetCamera }: { onResetCamera: () => void }) {
             )}
 
             <div
-              className="w-fit max-w-full min-w-[308px] rounded-2xl border border-white/[0.11] bg-panel/88 px-3.5 py-2.5 backdrop-blur-xl"
+              className="pointer-events-auto w-fit max-w-full min-w-[308px] rounded-2xl border border-white/[0.11] bg-panel/88 px-3.5 py-2.5 backdrop-blur-xl"
               style={{
                 boxShadow:
                   'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 12px 30px -14px rgba(0, 0, 0, 0.65)',

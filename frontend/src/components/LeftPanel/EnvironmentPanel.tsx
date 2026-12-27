@@ -33,7 +33,6 @@ import type {
   TriggerMode,
   WeatherType,
 } from '@/types/dronelab'
-import type { RealWorldQuality } from '@/types/realworld'
 
 type WorldTab = 'location' | 'hazards' | 'course'
 
@@ -127,13 +126,6 @@ const MATERIAL_OPTIONS = [
   { value: 'ice', label: 'Ice / Snow' },
 ]
 
-const QUALITY_OPTIONS: { value: RealWorldQuality; label: string }[] = [
-  { value: 'low', label: 'Low (Fastest)' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High (Recommended)' },
-  { value: 'ultra', label: 'Ultra (4K Shadows)' },
-]
-
 const COURSE_TYPE_OPTIONS: { value: CourseType; label: string }[] = [
   { value: 'pillars', label: 'Pillars Field' },
   { value: 'slalom', label: 'Slalom Gates' },
@@ -162,19 +154,12 @@ export function EnvironmentPanel() {
   const moveWaypoint = useDroneLabStore((s) => s.moveWaypoint)
   const removeWaypoint = useDroneLabStore((s) => s.removeWaypoint)
 
-  const geoCapabilities = useDroneLabStore((s) => s.geoCapabilities)
   const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
   const recentRealWorldScenes = useDroneLabStore((s) => s.recentRealWorldScenes)
   const loadRealWorldScene = useDroneLabStore((s) => s.loadRealWorldScene)
   const clearRealWorldScene = useDroneLabStore((s) => s.clearRealWorldScene)
-  const realWorldRenderMode = useDroneLabStore((s) => s.realWorldRenderMode)
-  const setRealWorldRenderMode = useDroneLabStore((s) => s.setRealWorldRenderMode)
-  const realWorldQuality = useDroneLabStore((s) => s.realWorldQuality)
-  const setRealWorldQuality = useDroneLabStore((s) => s.setRealWorldQuality)
   const showCollisionOverlay = useDroneLabStore((s) => s.showCollisionOverlay)
   const toggleCollisionOverlay = useDroneLabStore((s) => s.toggleCollisionOverlay)
-  const showRoadLabels = useDroneLabStore((s) => s.showRoadLabels)
-  const toggleRoadLabels = useDroneLabStore((s) => s.toggleRoadLabels)
 
   const [tab, setTab] = useState<WorldTab>('location')
   const [saving, setSaving] = useState(false)
@@ -194,8 +179,6 @@ export function EnvironmentPanel() {
     add_waypoints: true,
   })
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
-
-  const google3dEnabled = Boolean(geoCapabilities?.google_photorealistic_3d)
 
   const commitEnv = async (next: EnvironmentSpec, label = 'World updated', silent = false) => {
     setEnv(next)
@@ -367,7 +350,35 @@ export function EnvironmentPanel() {
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Header with single Globe Picker action (eliminating duplicate buttons) */}
+      {/* Primary Hero CTA: Select on 3D Globe */}
+      <button
+        type="button"
+        onClick={() => handleOpenGlobe()}
+        aria-label="Select on 3D Globe"
+        className="group relative flex min-h-[60px] w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-emerald-300/60 bg-gradient-to-r from-emerald-500 via-emerald-400 to-cyan-400 px-4 py-3.5 text-left text-[#03130f] shadow-[0_8px_28px_-6px_rgba(16,185,129,0.55),inset_0_1px_0_rgba(255,255,255,0.45)] transition-all duration-150 hover:shadow-[0_10px_32px_-4px_rgba(34,211,238,0.6),inset_0_1px_0_rgba(255,255,255,0.6)] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 active:scale-[0.99]"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-[#03130f]">
+            <HugeiconsIcon icon={Globe02Icon} className="size-6" />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-[14px] leading-tight font-bold tracking-[-0.015em]">
+              Select on 3D Globe
+            </div>
+            <div className="mt-0.5 truncate text-[11px] font-medium text-[#03130f]/80">
+              Pick any location on Earth to build a 3D world
+            </div>
+          </div>
+        </div>
+        <span
+          aria-hidden
+          className="shrink-0 text-[16px] font-bold transition-transform duration-150 group-hover:translate-x-0.5"
+        >
+          →
+        </span>
+      </button>
+
+      {/* Active World Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-ink">
@@ -377,16 +388,6 @@ export function EnvironmentPanel() {
             {realWorldScene ? 'Real-World 3D GIS' : env.source.replace(/_/g, ' ')} · {env.weather}
           </p>
         </div>
-        <GlassButton
-          size="sm"
-          material="tinted"
-          onClick={() => handleOpenGlobe()}
-          className="shrink-0 bg-go text-go-ink"
-          icon={<HugeiconsIcon icon={Globe02Icon} />}
-          iconPosition="start"
-        >
-          3D Globe
-        </GlassButton>
       </div>
 
       {/* 4-Tile Atmospheric & Thermal Summary */}
@@ -541,61 +542,6 @@ export function EnvironmentPanel() {
           >
             {saving ? 'Applying…' : 'Apply Thermal & Atmospheric Profile'}
           </GlassButton>
-
-          {/* Active Real-World 3D Tiles Settings (only shown when a real-world scene is loaded) */}
-          {realWorldScene && (
-            <CollapsibleSection
-              title={`Real-World 3D Tiles · ${realWorldScene.name}`}
-              subtitle={`${realWorldScene.stats.buildings} bldgs · ${realWorldScene.stats.roads_km.toFixed(1)} km roads`}
-              defaultOpen
-            >
-              <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
-                <button
-                  type="button"
-                  onClick={() => setRealWorldRenderMode('reconstructed')}
-                  className={`h-7 cursor-pointer rounded-lg text-[11px] font-medium transition ${
-                    realWorldRenderMode === 'reconstructed'
-                      ? 'bg-ink text-black'
-                      : 'text-muted hover:text-ink'
-                  }`}
-                >
-                  Reconstructed
-                </button>
-                <button
-                  type="button"
-                  disabled={!google3dEnabled}
-                  title={
-                    google3dEnabled
-                      ? 'Google Photorealistic 3D Tiles'
-                      : 'Set GOOGLE_MAPS_API_KEY in .env to enable Photorealistic Tiles'
-                  }
-                  onClick={() => setRealWorldRenderMode('photorealistic')}
-                  className={`h-7 rounded-lg text-[11px] font-medium transition ${
-                    !google3dEnabled
-                      ? 'cursor-not-allowed text-faint'
-                      : realWorldRenderMode === 'photorealistic'
-                        ? 'cursor-pointer bg-go text-go-ink'
-                        : 'cursor-pointer text-muted hover:text-ink'
-                  }`}
-                >
-                  Photorealistic
-                </button>
-              </div>
-              <GlassSelect
-                label="3D Render Quality"
-                className="w-full"
-                value={realWorldQuality}
-                onValueChange={(val) => val && setRealWorldQuality(val as RealWorldQuality)}
-                options={QUALITY_OPTIONS}
-              />
-              <Switch
-                size="sm"
-                label="3D Road Name Labels"
-                checked={showRoadLabels}
-                onChange={() => toggleRoadLabels()}
-              />
-            </CollapsibleSection>
-          )}
 
           {/* Progressive Disclosure: Saved Real-World Scenes & Synthetic Arenas */}
           {recentRealWorldScenes.length > 0 && (

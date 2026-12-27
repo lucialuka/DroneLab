@@ -196,14 +196,14 @@ export function evaluateTrainingReadiness(
   } = input
 
   const checks: ReadinessCheckItem[] = []
-  const blockingIssues: ReadinessCheckItem[] = []
   const warnings: string[] = []
 
   const add = (group: ReadinessGroup, code: string, status: ReadinessStatus, message: string) => {
-    const item: ReadinessCheckItem = { group, code, status, message }
+    // Req #10: Advisory only — never block Start Online RL anywhere.
+    const advisoryStatus: ReadinessStatus = status === 'fail' ? 'warn' : status
+    const item: ReadinessCheckItem = { group, code, status: advisoryStatus, message }
     checks.push(item)
-    if (status === 'fail') blockingIssues.push(item)
-    else if (status === 'warn') warnings.push(message)
+    if (advisoryStatus === 'warn') warnings.push(message)
   }
 
   // ------------------------------------------------------------------
@@ -607,20 +607,19 @@ export function evaluateTrainingReadiness(
     parameters: summarizeGroup('parameters'),
   }
 
-  const ready = blockingIssues.length === 0
-  const summary = ready
-    ? fitLevel === 'barely_fit'
-      ? `Ready to train (Barely Fit): all checks passed with ${warnings.length} warning(s).`
+  const ready = true
+  const summary =
+    fitLevel === 'barely_fit'
+      ? `Ready to train (Tight fit): ${warnings.length} advisory note(s).`
       : warnings.length > 0
-        ? `Ready to train with ${warnings.length} warning(s).`
-        : 'Ready to train: robot, world, model, and RL parameters all passed.'
-    : `Not ready to train (${blockingIssues.length} blocking issue(s)): ${blockingIssues[0].message}`
+        ? `Ready to train with ${warnings.length} advisory note(s): ${warnings[0]}`
+        : 'Ready to train.'
 
   return {
     ready,
     fit_level: fitLevel,
     checks,
-    blocking_issues: blockingIssues,
+    blocking_issues: [],
     warnings,
     groups,
     summary,

@@ -56,7 +56,7 @@ The workflow builds with base path `/DroneLab/` and points the static UI at the 
 
 When enabled on the hosted backend:
 - **Key status responses**: The backend does not return raw configured API keys; even masked key prefixes (`nvapi-***`, `sk-or-***`) are stripped from `/api/health` and `/api/ai/status`.
-- **Provider configuration restrictions**: `PUT /api/ai/config` returns `403`, BYOK/OAuth routes return `403`, and `nvidia`/`openrouter` base URLs are locked to their official endpoints.
+- **Provider configuration restrictions**: `PUT /api/ai/config` returns `403`, BYOK routes return `403`, and `nvidia`/`openrouter` base URLs are locked to their official endpoints.
 - **AI routing restrictions**: Public-mode provider configuration is restricted. Lucia and the legacy AI routes have distinct connection paths; inspect [`backend/config.py`](../backend/config.py) and [`.env.example`](../.env.example) for the configured models and relay settings instead of assuming a particular provider or price.
 - **Rate limiting & prompt cap**: Defaults are 12 AI requests/minute, 120/day, 6 connection tests/minute, and 6,000 prompt characters. The limiter is in memory and organized by client IP and route bucket; it is not a shared, durable limit across multiple server processes or replicas.
 - **Admin endpoints disabled**: Local folder browsing (`/api/models/connect-folder`), SSH execution (`/api/ssh/*`), server-side HF downloads (`/api/models/hf/download`), and shared dataset wipe (`DELETE /api/dataset/clear`) all return `403`.
@@ -77,7 +77,7 @@ After deploying, verify:
 
 ---
 
-## Desktop App (macOS — v1.2.2)
+## Desktop App (macOS — v1.2.3)
 
 Get the latest published `.dmg` for [Apple Silicon (`arm64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) or [Mac Intel (`x64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg). The macOS app starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
 

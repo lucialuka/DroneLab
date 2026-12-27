@@ -409,28 +409,38 @@ def validate_training_readiness(
             _add("parameters", "invalid_reward_expression", "fail", f"Invalid custom reward expression: {exc}")
 
     if reward_ok:
-        if rc.case_id:
-            profile = get_reward_profile(rc.case_id)
-            if profile is None:
-                _add("parameters", "unknown_reward_profile", "fail", f"Unknown reward profile '{rc.case_id}'.")
+        active_case_list = list(getattr(rc, "selected_cases", None) or [])
+        if not active_case_list and rc.case_id:
+            active_case_list = [rc.case_id]
+        if active_case_list:
+            unknown = [cid for cid in active_case_list if get_reward_profile(cid) is None]
+            if unknown:
+                _add("parameters", "unknown_reward_profile", "fail", f"Unknown reward profile '{unknown[0]}'.")
             else:
-                enabled_map = profile.default_enabled_map()
-                enabled_map.update({k: bool(v) for k, v in (rc.component_enabled or {}).items()})
-                weight_map = profile.default_weights_map()
-                weight_map.update({k: float(v) for k, v in (rc.component_weights or {}).items()})
-                active = any(
-                    enabled_map.get(c.id, True) and abs(float(weight_map.get(c.id, 0.0))) > 1e-9
-                    for c in profile.components
-                )
-                if not active and not expr:
+                any_active = False
+                for cid in active_case_list:
+                    profile = get_reward_profile(cid)
+                    assert profile is not None
+                    enabled_map = profile.default_enabled_map()
+                    enabled_map.update({k: bool(v) for k, v in (rc.component_enabled or {}).items()})
+                    weight_map = profile.default_weights_map()
+                    weight_map.update({k: float(v) for k, v in (rc.component_weights or {}).items()})
+                    if any(
+                        enabled_map.get(c.id, True) and abs(float(weight_map.get(c.id, 0.0))) > 1e-9
+                        for c in profile.components
+                    ):
+                        any_active = True
+                        break
+                if not any_active and not expr:
                     _add(
                         "parameters",
                         "empty_reward_config",
                         "fail",
-                        f"Reward profile '{rc.case_id}' has no active non-zero components.",
+                        f"Reward profile(s) {active_case_list} have no active non-zero components.",
                     )
                 else:
-                    _add("parameters", "reward_config", "pass", f"Reward profile '{rc.case_id}' active.")
+                    label = ", ".join(active_case_list)
+                    _add("parameters", "reward_config", "pass", f"Reward profile(s) '{label}' active.")
         else:
             has_legacy_weight = any(
                 abs(float(val)) > 1e-9

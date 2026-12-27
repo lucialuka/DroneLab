@@ -1,5 +1,4 @@
 import type {
-  AIOAuthStatus,
   AIProgressEvent,
   AIStatus,
   ComponentOverrideMap,
@@ -56,6 +55,7 @@ import type {
   StageId,
   SysIDFitRequest,
   SysIDFitResponse,
+  TrainingCaseId,
   TrainingReadinessCheck,
   TrainingReadinessReport,
   TransitionRow,
@@ -525,6 +525,8 @@ export const api = {
 
   previewReward: (payload: {
     case_id: string
+    selected_cases?: TrainingCaseId[]
+    case_weights?: Record<string, number>
     component_weights?: Record<string, number>
     component_enabled?: Record<string, boolean>
     shaping_params?: Record<string, number>
@@ -806,7 +808,7 @@ export const api = {
   getAIStatus: () => requestJson<AIStatus>('/api/ai/status'),
 
   updateAIConfig: (payload: {
-    mode?: 'triad' | 'byok' | 'oauth'
+    mode?: 'lucagate' | 'byok' | 'triad'
     provider?: string
     api_key?: string
     model?: string
@@ -823,47 +825,4 @@ export const api = {
       '/api/ai/test',
       { method: 'POST', body: JSON.stringify(payload) },
     ),
-
-  oauthStatus: (provider: 'openai_codex' | 'google_gemini', signal?: AbortSignal) =>
-    requestJson<AIOAuthStatus>(`/api/ai/oauth/${provider}/status`, { signal }),
-
-  setGoogleOAuthClient: (payload: {
-    client_id?: string
-    client_secret?: string
-    project_id?: string
-  }) =>
-    requestJson<{ ok?: boolean; has_client_secret?: boolean; client_id_configured?: boolean; project_id?: string }>(
-      '/api/ai/oauth/google_gemini/client',
-      {
-        method: 'PUT',
-        body: JSON.stringify({
-          google_client_id: payload.client_id,
-          google_client_secret: payload.client_secret,
-          google_project_id: payload.project_id,
-        }),
-      },
-    ),
-
-  oauthStart: (provider: 'openai_codex' | 'google_gemini') =>
-    requestJson<{
-      authorize_url?: string
-      auth_url?: string
-      state?: string
-      redirect_uri?: string
-      loopback_active?: boolean
-      instructions?: string
-      error?: string
-    }>(`/api/ai/oauth/${provider}/start`, { method: 'POST' }),
-
-  oauthComplete: (
-    provider: 'openai_codex' | 'google_gemini',
-    payload: { callback_url?: string; code?: string; import_local?: boolean },
-  ) =>
-    requestJson<{ ok?: boolean; connected?: boolean; email?: string; message?: string; error?: string }>(
-      `/api/ai/oauth/${provider}/complete`,
-      { method: 'POST', body: JSON.stringify(payload) },
-    ),
-
-  oauthDisconnect: (provider: 'openai_codex' | 'google_gemini') =>
-    requestJson<{ ok?: boolean }>(`/api/ai/oauth/${provider}/disconnect`, { method: 'POST' }),
 }

@@ -1,33 +1,26 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
   Alert02Icon,
   BookOpen01Icon,
+  Cancel01Icon,
+  CheckmarkCircle02Icon,
+  Copy01Icon,
   CpuIcon,
   Database01Icon,
   DroneIcon,
-  GameController01Icon,
   Globe02Icon,
   Moon02Icon,
-  PauseIcon,
   PlayIcon,
-  RotateLeft01Icon,
   ServerStack01Icon,
   SidebarLeft01Icon,
   SidebarRight01Icon,
   StopIcon,
   Sun03Icon,
 } from '@hugeicons/core-free-icons'
-import {
-  GlassButton,
-  GlassButtonGroup,
-  GlassButtonGroupItem,
-  GlassButtonGroupSeparator,
-  GlassTabs,
-} from '@/components/liquid-glass'
+import { GlassButton, GlassTabs } from '@/components/liquid-glass'
 import { DroneLabMark } from '@/components/DroneLabMark'
-import { evaluateTrainingReadiness } from '@/components/LeftPanel/trainingReadiness'
 import { api } from '@/lib/api'
 import { setTheme, useTheme } from '@/lib/theme'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -36,7 +29,7 @@ import type { StageId } from '@/types/dronelab'
 const STAGE_OPTIONS = [
   { value: 'device' as StageId, label: 'Device', icon: <HugeiconsIcon icon={DroneIcon} /> },
   { value: 'world' as StageId, label: 'World', icon: <HugeiconsIcon icon={Globe02Icon} /> },
-  { value: 'train' as StageId, label: 'Train', icon: <HugeiconsIcon icon={CpuIcon} /> },
+  { value: 'train' as StageId, label: 'Model', icon: <HugeiconsIcon icon={CpuIcon} /> },
   { value: 'dataset' as StageId, label: 'Dataset', icon: <HugeiconsIcon icon={Database01Icon} /> },
 ]
 
@@ -49,6 +42,12 @@ interface SshIndicatorState {
   connected: boolean
   host: string
   status: string
+}
+
+interface TopBarError {
+  message: string
+  context: string
+  timestamp: string
 }
 
 function asRecord(val: unknown): Record<string, unknown> | null {
@@ -108,21 +107,8 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   const storeSshStatus = useDroneLabStore((s) => s.sshRemoteStatus)
   const stopTrainingAndReset = useDroneLabStore((s) => s.stopTrainingAndReset)
   const wsConnected = useDroneLabStore((s) => s.wsConnected)
-  const manualControlState = useDroneLabStore((s) => s.manualControlState)
-  const setManualControlState = useDroneLabStore((s) => s.setManualControlState)
-  const sendWsMessage = useDroneLabStore((s) => s.sendWsMessage)
-  const triggerIncidentLive = useDroneLabStore((s) => s.triggerIncidentLive)
-  const resetEpisodeLive = useDroneLabStore((s) => s.resetEpisodeLive)
   const startNewSimulation = useDroneLabStore((s) => s.startNewSimulation)
   const rlConfig = useDroneLabStore((s) => s.rlConfig)
-  const robot = useDroneLabStore((s) => s.robot)
-  const env = useDroneLabStore((s) => s.env)
-  const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
-  const realWorldBuildJob = useDroneLabStore((s) => s.realWorldBuildJob)
-  const hardwareValidation = useDroneLabStore((s) => s.hardwareValidation)
-  const rankedModels = useDroneLabStore((s) => s.rankedModels)
-  const computeTarget = useDroneLabStore((s) => s.computeTarget)
-  const sshConfig = useDroneLabStore((s) => s.sshConfig)
   const leftPanelOpen = useDroneLabStore((s) => s.leftPanelOpen)
   const rightPanelOpen = useDroneLabStore((s) => s.rightPanelOpen)
   const setLeftPanelOpen = useDroneLabStore((s) => s.setLeftPanelOpen)
@@ -135,60 +121,40 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
   const [archiveCurrent, setArchiveCurrent] = useState(true)
   const [clearDataOnNew, setClearDataOnNew] = useState(true)
   const [resetPoseOnNew, setResetPoseOnNew] = useState(true)
-  const [inlineError, setInlineError] = useState<string | null>(null)
+  const [inlineError, setInlineError] = useState<TopBarError | null>(null)
+  const [errorOpen, setErrorOpen] = useState(false)
+  const [errorCopied, setErrorCopied] = useState(false)
   const [backendMode, setBackendMode] = useState<string | null>(null)
   const [rlStatusSnapshot, setRlStatusSnapshot] = useState<Record<string, unknown> | null>(null)
   const [sshPollSnapshot, setSshPollSnapshot] = useState<Record<string, unknown> | null>(null)
+  const errorContainerRef = useRef<HTMLDivElement>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   const mode = simFrame?.mode ?? backendMode ?? 'preview'
   const isTraining = mode === 'training' || backendMode === 'training'
   const isPaused = mode === 'paused' || backendMode === 'paused'
   const sshState = extractSshState(simFrame, rlStatusSnapshot, sshPollSnapshot, storeSshStatus)
 
-  const selectedModelId =
-    rlConfig.selected_model_id ||
-    rlConfig.policy_type ||
-    rankedModels[rankedModels.length - 1]?.model_id ||
-    'edge_mlp'
-
-  const readiness = useMemo(
-    () =>
-      evaluateTrainingReadiness({
-        robot,
-        env,
-        realWorldScene,
-        realWorldBuildJob,
-        rlConfig,
-        selectedModelId,
-        hardwareValidation,
-        rankedModels,
-        computeTarget,
-        sshConfig,
-        sshRemoteStatus: storeSshStatus,
-      }),
-    [
-      robot,
-      env,
-      realWorldScene,
-      realWorldBuildJob,
-      rlConfig,
-      selectedModelId,
-      hardwareValidation,
-      rankedModels,
-      computeTarget,
-      sshConfig,
-      storeSshStatus,
-    ],
-  )
-  const startBlocked = !isTraining && !isPaused && !readiness.ready
   const primaryTitle =
     isTraining || isPaused
       ? 'Stop training and reset simulation'
-      : startBlocked
-        ? `Not ready to train: ${readiness.blocking_issues.map((i) => i.message).join(' • ')}`
-        : readiness.fit_level === 'barely_fit'
-          ? 'Start Online RL (Barely Fit — tight onboard headroom)'
-          : 'Start Online RL training'
+      : 'Start Online RL training'
+
+  const clearError = () => {
+    setInlineError(null)
+    setErrorOpen(false)
+    setErrorCopied(false)
+  }
+
+  const showError = (err: unknown, context: string) => {
+    const message = err instanceof Error ? err.message : String(err)
+    setInlineError({
+      message: message || 'Unknown error',
+      context,
+      timestamp: new Date().toLocaleTimeString(),
+    })
+    setErrorCopied(false)
+  }
 
   useEffect(() => {
     let alive = true
@@ -233,66 +199,83 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
     }
   }, [])
 
+  // Auto-dismiss after 15s ONLY while the Error Details Popover is closed.
   useEffect(() => {
-    if (!inlineError) return
-    const timer = window.setTimeout(() => setInlineError(null), 5000)
+    if (!inlineError || errorOpen) return
+    const timer = window.setTimeout(() => {
+      setInlineError(null)
+      setErrorCopied(false)
+    }, 15000)
     return () => window.clearTimeout(timer)
-  }, [inlineError])
+  }, [inlineError, errorOpen])
 
-  const handleTogglePreview = async () => {
-    setInlineError(null)
-    try {
-      if (isTraining) {
-        await api.pauseRL()
-      } else if (isPaused) {
-        await api.resumeRL()
-      } else {
-        await api.previewSim()
+  useEffect(() => {
+    if (!errorOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        errorContainerRef.current &&
+        e.target instanceof Node &&
+        !errorContainerRef.current.contains(e.target)
+      ) {
+        setErrorOpen(false)
       }
-    } catch (err) {
-      setInlineError(err instanceof Error ? err.message : String(err))
     }
-  }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setErrorOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [errorOpen])
 
-  const handleToggleManual = () => {
-    const nextSticky = !manualControlState.sticky
-    setManualControlState({
-      sticky: nextSticky,
-      active: nextSticky,
-      hoverHold: nextSticky ? manualControlState.hoverHold : false,
-    })
-    sendWsMessage({
-      type: 'manual_control',
-      active: nextSticky,
-      sticky: nextSticky,
-      throttle: 0,
-      pitch: 0,
-      roll: 0,
-      yaw: 0,
-      hover_hold: false,
-    })
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  const handleCopyError = async () => {
+    if (!inlineError) return
+    const fullText = `[${inlineError.context} · ${inlineError.timestamp}]\n${inlineError.message}`
+    try {
+      await navigator.clipboard.writeText(fullText)
+    } catch {
+      const ta = document.createElement('textarea')
+      ta.value = fullText
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try {
+        document.execCommand('copy')
+      } finally {
+        document.body.removeChild(ta)
+      }
+    }
+    setErrorCopied(true)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setErrorCopied(false), 1800)
   }
 
   const handlePrimaryAction = async () => {
     if (rlBusy) return
     setRlBusy(true)
-    setInlineError(null)
+    clearError()
     try {
       if (isTraining || isPaused) {
         const stopped = await stopTrainingAndReset()
         if (typeof stopped.mode === 'string') setBackendMode(stopped.mode)
         else setBackendMode('stopped')
       } else {
-        if (!readiness.ready) {
-          setInlineError(readiness.blocking_issues[0]?.message ?? 'Complete setup before training')
-          return
-        }
         const started = await api.startRL(rlConfig)
         if (typeof started.mode === 'string') setBackendMode(started.mode)
         if (activeStage !== 'train') setActiveStage('train')
       }
     } catch (err) {
-      setInlineError(err instanceof Error ? err.message : String(err))
+      showError(err, isTraining || isPaused ? 'Stop Training' : 'Start Online RL')
     } finally {
       setRlBusy(false)
     }
@@ -300,7 +283,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
 
   const handleConfirmNewSim = async () => {
     setNewSimBusy(true)
-    setInlineError(null)
+    clearError()
     try {
       await startNewSimulation({
         archive_current: archiveCurrent,
@@ -310,7 +293,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
       setBackendMode('preview')
       setNewSimOpen(false)
     } catch (err) {
-      setInlineError(err instanceof Error ? err.message : String(err))
+      showError(err, 'New Simulation')
     } finally {
       setNewSimBusy(false)
     }
@@ -355,7 +338,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
               setActiveStage('train')
               setLeftPanelOpen(true)
             }}
-            title={`Remote SSH active${sshState.host ? ` (${sshState.host})` : ''} — 100% simulation & training runs remotely (0% local compute). Click to open Remote SSH controls.`}
+            title={`Remote SSH active${sshState.host ? ` (${sshState.host})` : ''} — 100% simulation & training runs remotely (0% local compute). Click to open Model Remote SSH controls.`}
             aria-label="Remote SSH active — 0% local compute"
             className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2.5 text-[10.5px] font-semibold tracking-wide text-emerald-300 transition-colors duration-150 hover:border-emerald-400/55 hover:bg-emerald-500/20"
           >
@@ -380,70 +363,96 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
         className="shrink-0 border border-white/[0.08] bg-white/[0.03]"
       />
 
-      {/* Trailing: Optional inline error + Transport Group + Primary Action + Right Panel Toggle */}
+      {/* Trailing: Error pill + New Sim + Primary Action + Guide + Theme + Right Panel Toggle */}
       <div className="flex min-w-0 shrink-0 items-center gap-2">
         {inlineError && (
-          <span
-            role="status"
-            title={inlineError}
-            className="hidden max-w-[180px] truncate rounded-md border border-[#FF453A]/30 bg-[#FF453A]/10 px-2 py-1 text-[11px] font-medium text-rose-300 xl:inline-block"
-          >
-            {inlineError}
-          </span>
+          <div ref={errorContainerRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setErrorOpen((v) => !v)}
+              aria-expanded={errorOpen}
+              aria-haspopup="dialog"
+              title="Click to view full error details"
+              className="inline-flex h-8 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-full border border-[#FF453A]/45 bg-[#FF453A]/14 px-2.5 text-[11px] font-medium text-rose-200 transition-colors hover:border-[#FF453A]/70 hover:bg-[#FF453A]/22"
+            >
+              <HugeiconsIcon icon={Alert02Icon} className="size-3.5 shrink-0 text-rose-300" />
+              <span className="min-w-0 truncate">{inlineError.message}</span>
+              <span className="shrink-0 rounded-full border border-rose-300/30 bg-rose-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-rose-100">
+                Details
+              </span>
+            </button>
+
+            {errorOpen && (
+              <div
+                role="dialog"
+                aria-label="Error details"
+                className="absolute top-10 right-0 z-50 flex w-[min(92vw,420px)] flex-col gap-2.5 rounded-2xl border p-3.5 shadow-2xl"
+                style={{
+                  borderColor: 'color-mix(in srgb, #FF453A 38%, transparent)',
+                  background: 'color-mix(in srgb, var(--color-raised) 95%, transparent)',
+                  backdropFilter: 'blur(24px) saturate(165%)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-[#FF453A]/20 text-rose-300">
+                      <HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+                    </span>
+                    <div className="min-w-0 leading-tight">
+                      <div className="truncate text-[12px] font-semibold text-rose-100">
+                        {inlineError.context}
+                      </div>
+                      <div className="font-mono text-[10px] text-rose-200/70">
+                        {inlineError.timestamp}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close error details"
+                    onClick={() => setErrorOpen(false)}
+                    className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-white/[0.08] hover:text-ink"
+                  >
+                    <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+                  </button>
+                </div>
+
+                <div className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[#FF453A]/25 bg-black/45 p-2.5 font-mono text-[11px] leading-relaxed text-rose-100 select-text">
+                  {inlineError.message}
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <GlassButton
+                    size="sm"
+                    material="tinted"
+                    onClick={() => void handleCopyError()}
+                    icon={
+                      <HugeiconsIcon
+                        icon={errorCopied ? CheckmarkCircle02Icon : Copy01Icon}
+                      />
+                    }
+                    iconPosition="start"
+                    className={
+                      errorCopied
+                        ? 'border-emerald-400/40 bg-emerald-500/18 text-emerald-200'
+                        : 'bg-white/[0.07] text-ink'
+                    }
+                  >
+                    {errorCopied ? 'Copied' : 'Copy'}
+                  </GlassButton>
+                  <GlassButton
+                    size="sm"
+                    material="tinted"
+                    onClick={clearError}
+                    className="bg-white/[0.07] text-muted hover:text-ink"
+                  >
+                    Dismiss
+                  </GlassButton>
+                </div>
+              </div>
+            )}
+          </div>
         )}
-
-        <GlassButtonGroup
-          aria-label="Simulation transport"
-          size="md"
-          material="tinted"
-          className="bg-white/[0.04] text-ink"
-        >
-          <GlassButtonGroupItem
-            aria-label="Reset episode"
-            title="Reset Episode (R)"
-            onClick={() => {
-              setInlineError(null)
-              resetEpisodeLive()
-            }}
-          >
-            <HugeiconsIcon icon={RotateLeft01Icon} />
-          </GlassButtonGroupItem>
-
-          <GlassButtonGroupItem
-            aria-label={isTraining ? 'Pause training' : isPaused ? 'Resume training' : 'Physics preview'}
-            title={isTraining ? 'Pause Training' : isPaused ? 'Resume Training' : 'Start Preview'}
-            onClick={handleTogglePreview}
-          >
-            <HugeiconsIcon icon={isTraining ? PauseIcon : PlayIcon} />
-          </GlassButtonGroupItem>
-
-          <GlassButtonGroupSeparator />
-
-          <GlassButtonGroupItem
-            aria-label="Trigger dynamic incident"
-            title="Trigger Incident (B)"
-            onClick={async () => {
-              setInlineError(null)
-              try {
-                await triggerIncidentLive()
-              } catch (err) {
-                setInlineError(err instanceof Error ? err.message : String(err))
-              }
-            }}
-          >
-            <HugeiconsIcon icon={Alert02Icon} />
-          </GlassButtonGroupItem>
-
-          <GlassButtonGroupItem
-            aria-label="Toggle manual keyboard override"
-            title="Manual Override (M)"
-            aria-pressed={manualControlState.sticky}
-            onClick={handleToggleManual}
-            className={manualControlState.sticky ? 'bg-amber-500/15 text-amber-300' : ''}
-          >
-            <HugeiconsIcon icon={GameController01Icon} />
-          </GlassButtonGroupItem>
-        </GlassButtonGroup>
 
         <div className="relative">
           <GlassButton
@@ -525,7 +534,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
         <GlassButton
           size="md"
           material="tinted"
-          disabled={rlBusy || startBlocked}
+          disabled={rlBusy}
           title={primaryTitle}
           aria-label={isTraining || isPaused ? 'Stop Training' : 'Start Online RL'}
           onClick={handlePrimaryAction}
@@ -543,9 +552,7 @@ export function TopBar({ onOpenGuide, guideOpen = false }: TopBarProps = {}) {
           className={
             isTraining || isPaused
               ? 'border-[#FF453A]/40 bg-[#FF453A] text-[#fff]'
-              : startBlocked
-                ? 'border-rose-500/35 bg-rose-500/15 text-rose-200'
-                : 'border-ink bg-ink text-black'
+              : 'border-ink bg-ink text-black'
           }
         >
           {rlBusy

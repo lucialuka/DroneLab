@@ -519,6 +519,8 @@ class RealWorldCollisionWorld:
         pos: np.ndarray,
         vel: np.ndarray,
         rad: float,
+        is_aerial: bool = True,
+        already_crashed: bool = False,
     ) -> Tuple[np.ndarray, np.ndarray, Optional[str]]:
         """Resolve sphere-vs-buildings, trees (trunk cylinder + crown sphere), and furniture cylinders.
 
@@ -528,6 +530,11 @@ class RealWorldCollisionWorld:
         vel = np.array(vel, dtype=np.float64, copy=True)
         px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
         crash_reason: Optional[str] = None
+        bldg_vn_thresh = -1.0 if is_aerial else -2.2
+        obs_vn_thresh = -1.0 if is_aerial else -2.5
+        bounce_scale = 1.0 if already_crashed else 1.25
+        crown_bounce_scale = 1.0 if already_crashed else 1.2
+        crashed_state = bool(already_crashed)
 
         # 1. Buildings (extruded prisms with point-in-polygon + roof profile)
         b_cands = self._query_grid(self._bldg_grid, px - rad, py - rad, px + rad, py + rad)
@@ -559,10 +566,15 @@ class RealWorldCollisionWorld:
                         pos[0] = cx + n[0] * rad
                         pos[1] = cy + n[1] * rad
                     vn = float(np.dot(vel, n))
-                    if vn < -2.2 and crash_reason is None:
+                    speed = float(np.linalg.norm(vel))
+                    if (vn < bldg_vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
                         crash_reason = f"building_collision ({p.bid})"
+                        crashed_state = True
                     if vn < 0.0:
-                        vel = vel - 1.25 * vn * n
+                        scale = 1.0 if crashed_state else bounce_scale
+                        vel = vel - scale * vn * n
+                        if already_crashed:
+                            vel = vel * 0.2
                     px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
             else:
                 # Outside footprint: check horizontal distance to outer ring walls
@@ -575,10 +587,15 @@ class RealWorldCollisionWorld:
                         n = diff / max(1e-6, d)
                         pos = np.array([cx, cy, cz], dtype=np.float64) + n * rad
                         vn = float(np.dot(vel, n))
-                        if vn < -2.2 and crash_reason is None:
+                        speed = float(np.linalg.norm(vel))
+                        if (vn < bldg_vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
                             crash_reason = f"building_collision ({p.bid})"
+                            crashed_state = True
                         if vn < 0.0:
-                            vel = vel - 1.25 * vn * n
+                            scale = 1.0 if crashed_state else bounce_scale
+                            vel = vel - scale * vn * n
+                            if already_crashed:
+                                vel = vel * 0.2
                         px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
 
         # 2. Trees (trunk cylinder + crown sphere)
@@ -604,11 +621,16 @@ class RealWorldCollisionWorld:
                     pos[0] = tx + nx * (tr_r + rad)
                     pos[1] = ty + ny * (tr_r + rad)
                     vn = float(vel[0] * nx + vel[1] * ny)
-                    if vn < -2.5 and crash_reason is None:
+                    speed = float(np.linalg.norm(vel))
+                    if (vn < obs_vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
                         crash_reason = f"tree_trunk_collision (tree_{idx})"
+                        crashed_state = True
                     if vn < 0.0:
-                        vel[0] -= 1.25 * vn * nx
-                        vel[1] -= 1.25 * vn * ny
+                        scale = 1.0 if crashed_state else bounce_scale
+                        vel[0] -= scale * vn * nx
+                        vel[1] -= scale * vn * ny
+                        if already_crashed:
+                            vel = vel * 0.2
                     px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
                     continue
 
@@ -620,10 +642,15 @@ class RealWorldCollisionWorld:
                 n = diff / max(1e-6, d)
                 pos = np.array([tx, ty, crown_cz], dtype=np.float64) + n * (cr + rad)
                 vn = float(np.dot(vel, n))
-                if vn < -2.5 and crash_reason is None:
+                speed = float(np.linalg.norm(vel))
+                if (vn < obs_vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
                     crash_reason = f"tree_crown_collision (tree_{idx})"
+                    crashed_state = True
                 if vn < 0.0:
-                    vel = vel - 1.2 * vn * n
+                    scale = 1.0 if crashed_state else crown_bounce_scale
+                    vel = vel - scale * vn * n
+                    if already_crashed:
+                        vel = vel * 0.2
                 px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
 
         # 3. Furniture (thin cylinders)
@@ -642,11 +669,16 @@ class RealWorldCollisionWorld:
                     pos[0] = fx + nx * (fr + rad)
                     pos[1] = fy + ny * (fr + rad)
                     vn = float(vel[0] * nx + vel[1] * ny)
-                    if vn < -2.5 and crash_reason is None:
+                    speed = float(np.linalg.norm(vel))
+                    if (vn < obs_vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
                         crash_reason = f"furniture_collision ({self.furn_kind[idx]})"
+                        crashed_state = True
                     if vn < 0.0:
-                        vel[0] -= 1.25 * vn * nx
-                        vel[1] -= 1.25 * vn * ny
+                        scale = 1.0 if crashed_state else bounce_scale
+                        vel[0] -= scale * vn * nx
+                        vel[1] -= scale * vn * ny
+                        if already_crashed:
+                            vel = vel * 0.2
                     px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
 
         return pos, vel, crash_reason

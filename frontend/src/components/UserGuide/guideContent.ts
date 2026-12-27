@@ -88,7 +88,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     shortTitle: 'Quick Start',
     title: 'Welcome & Quick Start (3-Minute First Flight)',
     subtitle:
-      'Go from zero to a physics-accurate flight and live RL training run in three steps: pick a Drone, configure a World, and launch Train.',
+      'Go from zero to a physics-accurate flight and live RL training run in three steps: pick a Drone, configure a World, and launch Model.',
     readTime: '2 min',
     category: 'Foundations',
     highlights: ['3-Step Pipeline', 'Live 3D Viewport', 'Keyboard Flight', 'Instant Reset'],
@@ -106,10 +106,10 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
           'Switch to World to pick a physics testbed, build a procedural obstacle course, or enter any latitude/longitude on Earth to hydrate real elevation, ambient temperature, wind, solar heating, and 3D buildings.',
       },
       {
-        title: '3. Pick a Reward Profile & Start RL (Train)',
+        title: '3. Pick Goals & Start RL (Model)',
         badge: '60 sec',
         detail:
-          'Open Train, choose a tailored reward profile (Hover, Racing, Waypoint, Delivery, Inspection, Avoidance, Recovery, or Endurance), pick a hardware-compatible RL model, and press Start Online RL in the top bar.',
+          'Open Model, toggle one or more training goals (with per-objective weights right underneath), pick an RL model, and press Start Online RL in the top bar.',
       },
     ],
     shortcuts: [
@@ -373,7 +373,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
         title: 'Immediate Stop Training & Clean Reset',
         tag: 'Predictable Control',
         tone: 'emerald',
-        body: 'Pressing Stop Training in the top bar or Train panel immediately cancels the active local or remote SSH training loop, halts playback, and resets the drone pose and live episode telemetry cleanly back to ready state.',
+        body: 'Pressing Stop Training in the top bar or Model panel immediately cancels the active local or remote SSH training loop, halts playback, and resets the drone pose and live episode telemetry cleanly back to ready state.',
       },
     ],
     steps: [
@@ -381,13 +381,13 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
         title: 'Verify green realism compatibility',
         badge: 'Before Start',
         detail:
-          'Check the onboard compute budget card in Train (and the live TOPS/ms line in the Viewport HUD). If a model is flagged incompatible, either choose a leaner policy (like Edge MLP / LiDAR CNN / SmolLM2) or upgrade the drone’s onboard chip in Device.',
+          'Check the informational Fit / Tight / Heavy badge next to each model in Model. Training is never blocked, and picking a leaner policy (like Edge MLP or LiDAR CNN) gives the best onboard latency headroom.',
       },
       {
         title: 'Use Domain Randomization for real-world transfer',
         badge: 'Sim2Real Boost',
         detail:
-          'Enable Standard or Aggressive Domain Randomization in Train to vary wind, mass, battery sag, motor lag, and action delay across episodes — producing policies that hold steady outdoors.',
+          'Configure one or multiple training goals with live objective weights right inside Model — then switch between Local and Remote SSH execution in one click.',
       },
     ],
     callout: {
@@ -396,7 +396,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       body: 'A 1.5B parameter policy on a 0.05 TOPS flight controller can never run at 50 Hz in reality. Catching VRAM, TOPS, latency, and TDP mismatches inside DroneLab guarantees every policy you train is deployable on your target drone.',
     },
     action: {
-      label: 'Open Train & Model Selector',
+      label: 'Open Model Selector',
       description: 'Compare ranked RL models, onboard compute budgets, and launch training.',
       target: 'train',
     },
@@ -502,10 +502,10 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     highlights: ['100% Remote Execution', '0% Local Compute', 'Live Telemetry Stream', 'Instant Remote Stop'],
     steps: [
       {
-        title: 'Enter your remote SSH server details in Train',
+        title: 'Enter your remote SSH server details in Model',
         badge: 'Key or Password',
         detail:
-          'Expand Remote SSH Execution in the Train panel and provide host, port, username, private key (file path or pasted key) or password, remote working directory, Python binary, and GPU IDs (e.g., CUDA_VISIBLE_DEVICES=0).',
+          'Toggle Remote SSH inside the Model panel and provide host, port, username, private key path or password, remote working directory, and GPU IDs.',
       },
       {
         title: 'Verify connectivity & enable Remote Execution mode',
@@ -560,7 +560,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
         title: 'Lucia AI Copilot (Right Panel)',
         tag: 'Built-in Assistant',
         tone: 'accent',
-        body: 'Ask Lucia in plain language to design a custom 5" racing quad, build a 20-obstacle slalom course, inspect battery/thermal bottlenecks, tune reward weights, or diagnose flight crashes. Works across hosted relay, your own API keys, OAuth, local Ollama / LM Studio, and a built-in workspace-aware offline assistant.',
+        body: 'Ask Lucia in plain language to design a custom 5" racing quad, build a 20-obstacle slalom course, inspect battery/thermal bottlenecks, tune reward weights, or diagnose flight crashes. Works via Default (LucaGate), your own API keys (BYOK), local Ollama / LM Studio, and a built-in workspace-aware offline assistant.',
       },
       {
         title: 'External AI Agents via MCP Server',

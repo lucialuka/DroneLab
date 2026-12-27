@@ -210,7 +210,15 @@ export function InlineNotice({
   notice: { kind: 'success' | 'error' | 'warning'; text: string } | null
   onDismiss: () => void
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const [prevText, setPrevText] = useState<string | null>(null)
+  if ((notice?.text ?? null) !== prevText) {
+    setPrevText(notice?.text ?? null)
+    if (expanded) setExpanded(false)
+  }
   if (!notice) return null
+  const isLong = notice.text.length > 140
+  const displayedText = isLong && !expanded ? `${notice.text.slice(0, 140).trimEnd()}…` : notice.text
   const styles =
     notice.kind === 'error'
       ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
@@ -222,7 +230,20 @@ export function InlineNotice({
       role={notice.kind === 'error' ? 'alert' : 'status'}
       className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] leading-snug ${styles}`}
     >
-      <span className="min-w-0 break-words">{notice.text}</span>
+      <div className="min-w-0 flex-1">
+        <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words select-text">
+          {displayedText}
+        </div>
+        {isLong && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="mt-1 cursor-pointer font-mono text-[10px] font-semibold underline underline-offset-2 opacity-85 hover:opacity-100"
+          >
+            {expanded ? 'Show less' : 'Show full'}
+          </button>
+        )}
+      </div>
       <button
         type="button"
         onClick={onDismiss}

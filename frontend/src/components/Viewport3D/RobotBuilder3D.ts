@@ -106,12 +106,53 @@ function readOvBool(ov: ComponentOverrideMap, compId: string, key: string, fallb
   return typeof comp[key] === 'boolean' ? (comp[key] as boolean) : fallback
 }
 
-function getBodyComponentId(category: RobotSpec['category']): string {
+export function getBodyComponentId(category: RobotSpec['category']): string {
   if (category === 'fixed_wing' || category === 'vtol_tiltrotor') return 'fuselage'
   if (category === 'auv_underwater') return 'hull'
   if (category === 'ugv_rover') return 'chassis'
   if (category === 'quadruped' || category === 'humanoid') return 'torso'
   return 'frame'
+}
+
+function inferAssetComponentId(name: string, category: RobotSpec['category'], fallback: string): string {
+  const n = name.toLowerCase()
+  if (!n) return fallback
+  const isWing = category === 'fixed_wing' || category === 'vtol_tiltrotor'
+  const isAuv = category === 'auv_underwater'
+  const isRover = category === 'ugv_rover'
+  const isLegged = category === 'quadruped' || category === 'humanoid'
+
+  if (/battery|lipo|pack|cell/.test(n)) return 'battery'
+  if (/gimbal|camera|lens|payload/.test(n)) return 'payload_gimbal'
+  if (/lidar|gps|sensor|antenna|sonar|radar/.test(n)) return 'sensors'
+  if (isRover && /wheel|tire|tyre|rim|hub/.test(n)) return 'wheels'
+  if (isLegged && /leg|foot|feet|ankle|knee|thigh|shin|calf/.test(n)) return 'legs'
+  if (!isRover && !isLegged && /prop|blade/.test(n)) return 'propellers'
+  if (isAuv && /thruster|motor|duct|shroud/.test(n)) return 'thrusters'
+  if (/motor|bell|stator|esc/.test(n)) return 'motors'
+  if (isWing && /wing|aileron|flap|elev|rudder|stabilizer|boom|guard|duct|shroud/.test(n)) return 'wings'
+  if (!isWing && !isAuv && !isRover && !isLegged && /arm|boom|guard|duct|shroud/.test(n)) return 'arms'
+  if (!isWing && !isAuv && !isRover && !isLegged && /skid|landing|gear|strut/.test(n)) return 'landing_gear'
+  return fallback
+}
+
+function tagLoadedAssetTree(obj: THREE.Object3D, category: RobotSpec['category']): THREE.Object3D {
+  const bodyId = getBodyComponentId(category)
+  obj.userData.componentId = bodyId
+  obj.traverse((child) => {
+    if (child === obj) return
+    const ownMatch = inferAssetComponentId(child.name || '', category, '')
+    if (ownMatch) {
+      child.userData.componentId = ownMatch
+      return
+    }
+    const parentId =
+      child.parent && typeof child.parent.userData.componentId === 'string'
+        ? (child.parent.userData.componentId as string)
+        : bodyId
+    child.userData.componentId = parentId || bodyId
+  })
+  return obj
 }
 
 function tagTree(obj: THREE.Object3D, componentId: string): THREE.Object3D {
@@ -1662,7 +1703,7 @@ export function buildRobotRig(
           disposeObject3D(obj)
           return
         }
-        tagTree(obj, getBodyComponentId(robot.category))
+        tagLoadedAssetTree(obj, robot.category)
         loadedAssetBaseScale.copy(obj.scale)
         loadedAsset = obj
         modelRoot.add(obj)

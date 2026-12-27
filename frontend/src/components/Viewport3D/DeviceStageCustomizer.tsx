@@ -10,6 +10,7 @@ import {
   CubeIcon,
   Fan01Icon,
   FastWindIcon,
+  FileImportIcon,
   GitBranchIcon,
   Radar01Icon,
   RotateLeft01Icon,
@@ -566,6 +567,7 @@ function formatCompact(val: number, unit: string): string {
 }
 
 export interface DeviceStageCustomizerProps {
+  studioOpen?: boolean
   selectedComponentId: string | null
   onSelectComponent: (id: string | null) => void
   forceParametric: boolean
@@ -573,6 +575,7 @@ export interface DeviceStageCustomizerProps {
 }
 
 export function DeviceStageCustomizer({
+  studioOpen = true,
   selectedComponentId,
   onSelectComponent,
   forceParametric,
@@ -591,7 +594,10 @@ export function DeviceStageCustomizer({
   const [selectedActuatorId, setSelectedActuatorId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [resetting, setResetting] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [uploadNotice, setUploadNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const uploadInputRef = useRef<HTMLInputElement>(null)
 
   const latestRobotIdRef = useRef(robot.id)
   latestRobotIdRef.current = robot.id
@@ -798,6 +804,37 @@ export function DeviceStageCustomizer({
     }
   }, [])
 
+  useEffect(() => {
+    if (!uploadNotice || uploadNotice.kind === 'error') return
+    const timer = window.setTimeout(() => setUploadNotice(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [uploadNotice])
+
+  const handleUploadDesign = useCallback(async (file: File) => {
+    setUploading(true)
+    setUploadNotice(null)
+    setErrorMsg(null)
+    try {
+      const res = await api.uploadRobotCad(file)
+      const nextRobot = 'robot' in res ? res.robot : res
+      editSeqRef.current += 1
+      lastAppliedSigRef.current = ''
+      useDroneLabStore.getState().setRobot(nextRobot)
+      useDroneLabStore.getState().validateHardwareRealism().catch(() => {})
+      setUploadNotice({
+        kind: 'success',
+        text: `Design loaded · ${nextRobot.name || file.name}`,
+      })
+    } catch (err) {
+      setUploadNotice({
+        kind: 'error',
+        text: `Upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setUploading(false)
+    }
+  }, [])
+
   const selectedDescriptor = useMemo(
     () => (selectedComponentId ? descriptors.find((d) => d.id === selectedComponentId) ?? null : null),
     [descriptors, selectedComponentId],
@@ -844,8 +881,23 @@ export function DeviceStageCustomizer({
   const liveEnduranceMin = robot.derived_metrics?.est_endurance_min ?? 0
   const SelectedIcon = selectedDescriptor ? COMPONENT_ICONS[selectedDescriptor.id] ?? CubeIcon : CubeIcon
 
+  if (!studioOpen && !selectedComponentId) return null
+
   return (
     <>
+      <input
+        ref={uploadInputRef}
+        type="file"
+        className="hidden"
+        accept=".urdf,.sdf,.mjcf,.xml,.stl,.obj,.glb,.gltf,.step,.stp,.ply,.3mf,.dae"
+        aria-label="Upload custom robot design file"
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          if (file) void handleUploadDesign(file)
+          e.target.value = ''
+        }}
+      />
+
       {/* Selected Component Floating Glass Inspector Card (right-bottom, never overlaps top-left) */}
       {selectedDescriptor && (
         <aside
@@ -1089,6 +1141,28 @@ export function DeviceStageCustomizer({
         </aside>
       )}
 
+      {/* Inline upload status feedback just above the Studio dock */}
+      {uploadNotice && (
+        <div
+          role={uploadNotice.kind === 'error' ? 'alert' : 'status'}
+          className={`pointer-events-auto absolute bottom-[54px] left-1/2 z-30 flex max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-lg backdrop-blur-xl ${
+            uploadNotice.kind === 'error'
+              ? 'border-rose-400/50 bg-rose-950/90 text-rose-100'
+              : 'border-emerald-400/50 bg-emerald-950/90 text-emerald-100'
+          }`}
+        >
+          <span className="truncate">{uploadNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setUploadNotice(null)}
+            aria-label="Dismiss upload message"
+            className="cursor-pointer rounded-full px-1 text-[10px] opacity-75 transition-opacity hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Resting Single-Row Translucent Bottom Component Dock */}
       <nav
         aria-label="Robot component customizer"
@@ -1098,6 +1172,26 @@ export function DeviceStageCustomizer({
             'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 14px 36px -14px rgba(0, 0, 0, 0.72)',
         }}
       >
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => uploadInputRef.current?.click()}
+          title="Upload your own robot/drone design (URDF, SDF, MJCF, STL, OBJ, GLB, STEP, PLY, 3MF, DAE)"
+          aria-label="Upload Design"
+          className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-sky-500/20 px-2.5 text-[10.5px] font-semibold whitespace-nowrap text-sky-200 ring-1 ring-sky-400/40 transition-colors duration-150 hover:bg-sky-500/30 hover:text-white disabled:cursor-wait disabled:opacity-65"
+        >
+          {uploading ? (
+            <span
+              aria-hidden
+              className="size-3 shrink-0 animate-spin rounded-full border-2 border-sky-300/35 border-t-sky-100"
+            />
+          ) : (
+            <HugeiconsIcon icon={FileImportIcon} className="size-3 shrink-0" />
+          )}
+          <span>{uploading ? 'Uploading…' : 'Upload Design'}</span>
+        </button>
+        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-white/[0.12]" aria-hidden />
+
         {descriptors.map((comp) => {
           const IconComp = COMPONENT_ICONS[comp.id] ?? CubeIcon
           const active = selectedComponentId === comp.id

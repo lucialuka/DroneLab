@@ -100,7 +100,7 @@ Head straight to **[dronelab-web.lucaf.me](https://dronelab-web.lucaf.me)** and 
 
 Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
 
-Source version **v1.2.2** · [Release notes](docs/releases/v1.2.2.md)
+Source version **v1.2.3** · [Release notes](docs/releases/v1.2.3.md)
 
 | Mac Architecture | Latest Published Installer |
 | :--- | :--- |

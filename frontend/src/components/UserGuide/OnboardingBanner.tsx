@@ -90,7 +90,7 @@ export function OnboardingBanner({ visible, onOpenGuide, onDismiss }: Onboarding
                 Welcome to DroneLab Studio
               </span>
               <span className="hidden rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] font-medium text-muted sm:inline-flex">
-                Drone → World → Train
+                Drone → World → Model
               </span>
             </div>
             <p className="mt-0.5 truncate text-[12px] text-muted">

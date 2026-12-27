@@ -348,8 +348,8 @@ def test_bird_strike_swept_relative_deterministic_and_tiered_boundaries() -> Non
     np.testing.assert_allclose(dw1, dw2, atol=1e-12)
     assert evs1 == evs2
 
-    # 3. Glancing wingtip hit is non-fatal (between r_core and r_outer)
-    # r_haz=0.4, drone_radius=0.35 -> r_core=0.71, r_outer=0.89 -> y=0.80 is glancing
+    # 3. High-speed glancing wingtip bird contact (rel_speed=12 >= 2.0) is ALWAYS fatal under Req #8
+    # r_haz=0.4, drone_radius=0.35 -> r_core=0.71, r_outer=0.35+0.4*1.15=0.81 -> y=0.80 hits inside r_outer
     glancing_spec = bird_spec.model_copy(
         update={
             "id": "glance_bird",
@@ -372,7 +372,8 @@ def test_bird_strike_swept_relative_deterministic_and_tiered_boundaries() -> Non
     imp_g = [e for e in evs_g if e["kind"] == "incident_impact"]
     assert len(imp_g) == 1
     assert imp_g[0]["severity"] == "glancing_hit"
-    assert imp_g[0]["fatal"] is False
+    assert imp_g[0]["fatal"] is True
+    assert "bird_strike" in imp_g[0]["crash_reason"]
     # Bird deflects downward after impact rather than ghosting flat
     assert im_g.active[0].velocity[2] < 0.0
 

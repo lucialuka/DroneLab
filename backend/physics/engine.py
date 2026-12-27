@@ -551,6 +551,13 @@ class PhysicsEngine:
         sp = self.robot.structure_profile if isinstance(self.robot.structure_profile, dict) else {}
         return bool(sp.get("amphibious")) or ("amphibious" in str(self.robot.name or "").lower())
 
+    def _is_aerial_robot(self) -> bool:
+        return self.robot.category not in ("ugv_rover", "quadruped", "humanoid", "auv_underwater")
+
+    def _body_tilt_rad(self) -> float:
+        qx, qy = float(self.quat[1]), float(self.quat[2])
+        return math.acos(float(np.clip(1.0 - 2.0 * (qx * qx + qy * qy), -1.0, 1.0)))
+
     def _compute_domain_context(self) -> Dict[str, Any]:
         """Compute multi-domain marine/urban/surface telemetry without changing obs_dim."""
         cat = self.robot.category
@@ -1294,6 +1301,7 @@ class PhysicsEngine:
             self.contact_impulse_n_s += float(np.linalg.norm(dv_n)) * self.total_mass
 
         # 1. Terrain / bridge deck contact with Coulomb static/dynamic friction
+        is_aerial = self._is_aerial_robot()
         px, py, pz = float(self.pos[0]), float(self.pos[1]), float(self.pos[2])
         raw_th = self.terrain_height(px, py)
         th = self._surface_height_at(px, py, pz)
@@ -1308,16 +1316,40 @@ class PhysicsEngine:
             else:
                 n = self.terrain_normal(px, py)
             vn = float(np.dot(self.vel, n))
+            impact_speed = max(0.0, -vn)
+            v_t = self.vel - np.dot(self.vel, n) * n
+            vt_mag = float(np.linalg.norm(v_t))
+            tilt_rad = self._body_tilt_rad()
             self.pos[2] = min_z
             self.grounded = True
-            if vn < 0.0:
-                impact_speed = -vn
-                if impact_speed > 8.5 and self.robot.category not in ("ugv_rover", "quadruped", "humanoid"):
+            if is_aerial and not self.crashed:
+                if impact_speed >= 2.8:
                     self.crashed = True
                     self.crash_reason = f"hard_terrain_impact ({impact_speed:.1f} m/s)"
                     events.append({"kind": "crash", "reason": self.crash_reason})
-                e = float(np.clip(self.robot.restitution, 0.0, 0.6))
-                _apply_sphere_impulse(n, vn, e)
+                elif tilt_rad > math.radians(38.0):
+                    self.crashed = True
+                    self.crash_reason = f"terrain_prop_strike ({math.degrees(tilt_rad):.1f} deg)"
+                    events.append({"kind": "crash", "reason": self.crash_reason})
+                elif vt_mag >= 3.5:
+                    self.crashed = True
+                    self.crash_reason = f"terrain_skid_crash ({vt_mag:.1f} m/s)"
+                    events.append({"kind": "crash", "reason": self.crash_reason})
+            if vn < 0.0:
+                if self.crashed or (is_aerial and impact_speed >= 1.0):
+                    # Eliminate rubber-ball bouncing for fallen / hard-landing aerial robots
+                    dv_n = -vn * n
+                    self.vel += dv_n
+                    self.contact_count += 1
+                    self.contact_impulse_n_s += float(np.linalg.norm(dv_n)) * self.total_mass
+                    self.vel *= 0.2
+                    self.omega *= 0.2
+                else:
+                    e = float(np.clip(self.robot.restitution, 0.0, 0.6))
+                    _apply_sphere_impulse(n, vn, e)
+            elif self.crashed and is_aerial:
+                self.vel *= 0.2
+                self.omega *= 0.2
             if vn <= 0.05:
                 # Tangent velocity friction (Coulomb)
                 v_t = self.vel - np.dot(self.vel, n) * n
@@ -1333,19 +1365,17 @@ class PhysicsEngine:
         else:
             self.grounded = False
 
-        # 2. Water immersion flag & non-amphibious ground submersion hazard
+        # 2. Water immersion flag & non-amphibious ground/aerial water crash hazard
         over_w, w_lvl, _ = self.water_level_at(float(self.pos[0]), float(self.pos[1]))
         self.in_water = bool(over_w and (self.pos[2] < w_lvl))
-        if self.in_water and self.robot.category not in ("auv_underwater", "custom"):
+        if self.in_water and not self._is_amphibious() and not self.crashed:
             if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
-                if not self._is_amphibious():
-                    sub_depth = float(w_lvl - self.pos[2])
-                    if sub_depth > 0.55 * max(0.1, float(self.robot.dimensions_m[2])) and not self.crashed:
-                        self.crashed = True
-                        self.crash_reason = "water_submersion"
-                        events.append({"kind": "crash", "reason": self.crash_reason})
-            elif float(np.linalg.norm(self.vel)) > 6.0 and not self.crashed:
-                # Aerial drone splashing into water logs warning / crash at high speed
+                sub_depth = float(w_lvl - self.pos[2])
+                if sub_depth > 0.55 * max(0.1, float(self.robot.dimensions_m[2])):
+                    self.crashed = True
+                    self.crash_reason = "water_submersion"
+                    events.append({"kind": "crash", "reason": self.crash_reason})
+            elif is_aerial:
                 self.crashed = True
                 self.crash_reason = "water_impact"
                 events.append({"kind": "crash", "reason": self.crash_reason})
@@ -1354,7 +1384,21 @@ class PhysicsEngine:
         rad = self.body_radius
         if self._rw_collision is not None:
             prev_vel = self.vel.copy()
-            self.pos, self.vel, rw_crash = self._rw_collision.resolve_sphere_contacts(self.pos, self.vel, rad)
+            was_crashed_rw = self.crashed
+            try:
+                self.pos, self.vel, rw_crash = self._rw_collision.resolve_sphere_contacts(
+                    self.pos,
+                    self.vel,
+                    rad,
+                    is_aerial=is_aerial,
+                    already_crashed=was_crashed_rw,
+                )
+            except TypeError:
+                self.pos, self.vel, rw_crash = self._rw_collision.resolve_sphere_contacts(
+                    self.pos,
+                    self.vel,
+                    rad,
+                )
             dv_rw = float(np.linalg.norm(self.vel - prev_vel))
             if dv_rw > 1e-6:
                 self.contact_count += 1
@@ -1422,11 +1466,16 @@ class PhysicsEngine:
 
                 self.pos = np.array([cx_w, cy_w, cz_w], dtype=np.float64) + n * rad
                 vn = float(np.dot(self.vel, n))
-                if vn < -2.2 and not self.crashed:
+                speed = float(np.linalg.norm(self.vel))
+                was_crashed_b = self.crashed
+                if (vn < (-1.0 if is_aerial else -2.2) or (is_aerial and speed >= 1.5)) and not self.crashed:
                     self.crashed = True
                     self.crash_reason = f"building_collision ({b.id})"
                     events.append({"kind": "crash", "reason": self.crash_reason})
-                _apply_sphere_impulse(n, vn, 0.25)
+                _apply_sphere_impulse(n, vn, 0.0 if was_crashed_b else 0.25)
+                if was_crashed_b and is_aerial:
+                    self.vel *= 0.2
+                    self.omega *= 0.2
 
         # Synthetic trees (exact match to WorldBuilder3D.ts clamped dimensions & pine cone / deciduous ellipsoid)
         for tr in self.env.trees:
@@ -1466,11 +1515,16 @@ class PhysicsEngine:
             if hit_tr:
                 self.pos = q_tr + n_tr * rad
                 vn = float(np.dot(self.vel, n_tr))
-                if vn < -2.5 and not self.crashed:
+                speed = float(np.linalg.norm(self.vel))
+                was_crashed_t = self.crashed
+                if (vn < (-1.0 if is_aerial else -2.5) or (is_aerial and speed >= 1.5)) and not self.crashed:
                     self.crashed = True
                     self.crash_reason = f"tree_collision ({tr.id})"
                     events.append({"kind": "crash", "reason": self.crash_reason})
-                _apply_sphere_impulse(n_tr, vn, 0.25)
+                _apply_sphere_impulse(n_tr, vn, 0.0 if was_crashed_t else 0.25)
+                if was_crashed_t and is_aerial:
+                    self.vel *= 0.2
+                    self.omega *= 0.2
                 dx = float(self.pos[0]) - tx
                 dy = float(self.pos[1]) - ty
                 hd = math.hypot(dx, dy)
@@ -1511,11 +1565,16 @@ class PhysicsEngine:
                         n_cr = (diff_cr / d_cr) if d_cr > 1e-6 else np.array([ux * n_cone_2d[0], uy * n_cone_2d[0], n_cone_2d[1]], dtype=np.float64)
                     self.pos = q_cr + n_cr * rad
                     vn = float(np.dot(self.vel, n_cr))
-                    if vn < -2.5 and not self.crashed:
+                    speed = float(np.linalg.norm(self.vel))
+                    was_crashed_c = self.crashed
+                    if (vn < (-1.0 if is_aerial else -2.5) or (is_aerial and speed >= 1.5)) and not self.crashed:
                         self.crashed = True
                         self.crash_reason = f"tree_collision ({tr.id})"
                         events.append({"kind": "crash", "reason": self.crash_reason})
-                    _apply_sphere_impulse(n_cr, vn, 0.25)
+                    _apply_sphere_impulse(n_cr, vn, 0.0 if was_crashed_c else 0.25)
+                    if was_crashed_c and is_aerial:
+                        self.vel *= 0.2
+                        self.omega *= 0.2
             else:
                 cz_el = tz + 0.48 * h + 0.58 * r
                 a_el = r
@@ -1547,20 +1606,28 @@ class PhysicsEngine:
                         n_cr = (diff_cr / d_cr) if d_cr > 1e-6 else np.array([ux, uy, 0.0], dtype=np.float64)
                     self.pos = q_cr + n_cr * rad
                     vn = float(np.dot(self.vel, n_cr))
-                    if vn < -2.5 and not self.crashed:
+                    speed = float(np.linalg.norm(self.vel))
+                    was_crashed_e = self.crashed
+                    if (vn < (-1.0 if is_aerial else -2.5) or (is_aerial and speed >= 1.5)) and not self.crashed:
                         self.crashed = True
                         self.crash_reason = f"tree_collision ({tr.id})"
                         events.append({"kind": "crash", "reason": self.crash_reason})
-                    _apply_sphere_impulse(n_cr, vn, 0.25)
+                    _apply_sphere_impulse(n_cr, vn, 0.0 if was_crashed_e else 0.25)
+                    if was_crashed_e and is_aerial:
+                        self.vel *= 0.2
+                        self.omega *= 0.2
 
         # Custom 3D world mesh collider (.glb/.gltf/.obj/.stl)
         if self._mesh_collider is not None:
             prev_vel = self.vel.copy()
+            was_crashed_m = self.crashed
             self.pos, self.vel, mesh_crash = self._mesh_collider.resolve_sphere_contact(
                 self.pos,
                 self.vel,
                 rad,
-                restitution=float(np.clip(self.robot.restitution, 0.0, 0.6)),
+                restitution=0.0 if was_crashed_m else float(np.clip(self.robot.restitution, 0.0, 0.6)),
+                is_aerial=is_aerial,
+                already_crashed=was_crashed_m,
             )
             dv_mesh = float(np.linalg.norm(self.vel - prev_vel))
             if dv_mesh > 1e-6:
@@ -1571,7 +1638,20 @@ class PhysicsEngine:
                 self.crash_reason = mesh_crash
                 events.append({"kind": "crash", "reason": self.crash_reason})
 
-        # 5. World boundary clamp
+        # 5. Hard arena out-of-bounds crash check BEFORE world boundary clamp
+        bx_half = 0.5 * float(self.env.bounds_m[0]) if len(self.env.bounds_m) >= 1 else self._half_w
+        by_half = 0.5 * float(self.env.bounds_m[1]) if len(self.env.bounds_m) >= 2 else self._half_h
+        bz_max = (float(self.env.bounds_m[2]) + 10.0) if len(self.env.bounds_m) >= 3 else 90.0
+        if not self.crashed and (
+            abs(float(self.pos[0])) > bx_half
+            or abs(float(self.pos[1])) > by_half
+            or float(self.pos[2]) > bz_max
+        ):
+            self.crashed = True
+            self.crash_reason = "out_of_bounds"
+            events.append({"kind": "crash", "reason": self.crash_reason})
+
+        # World boundary clamp
         lim_x = max(20.0, self._half_w - 2.0)
         lim_y = max(20.0, self._half_h - 2.0)
         z_max = max(30.0, float(self.env.bounds_m[2]))
@@ -1989,6 +2069,25 @@ class PhysicsEngine:
             self._rk4_substep(sub_dt, self.current_wind, cmds)
             total_prop_power += self._last_propulsion_power_w
             self._resolve_contacts(sub_dt)
+
+        # Inverted low-altitude crash & hard arena OOB safety check for aerial robots
+        if self._is_aerial_robot() and not self.crashed:
+            tilt_rad_post = self._body_tilt_rad()
+            th_post = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
+            agl_post = float(self.pos[2]) - th_post
+            if tilt_rad_post > math.radians(105.0) and agl_post < 2.0:
+                self.crashed = True
+                self.crash_reason = "inverted_ground_crash"
+                self._last_events.append({"kind": "crash", "reason": self.crash_reason})
+        if not self.crashed and len(self.env.bounds_m) >= 3:
+            if (
+                abs(float(self.pos[0])) > 0.5 * float(self.env.bounds_m[0])
+                or abs(float(self.pos[1])) > 0.5 * float(self.env.bounds_m[1])
+                or float(self.pos[2]) > float(self.env.bounds_m[2]) + 10.0
+            ):
+                self.crashed = True
+                self.crash_reason = "out_of_bounds"
+                self._last_events.append({"kind": "crash", "reason": self.crash_reason})
 
         # Phase 2: physical hazards using continuous swept relative motion [pos_before, self.pos]
         imp_dv, imp_dw, haz_events, min_inc_d = self.incidents.step_physical_hazards(

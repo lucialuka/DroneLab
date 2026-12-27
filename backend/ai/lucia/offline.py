@@ -608,7 +608,7 @@ def respond_offline(message: str, ctx: Any = None, *, relay_unavailable: bool = 
             f"- **Import CAD or datasheets** — drop an STL, GLB, STEP, URDF, or PDF here and say *import this in mm*\n"
             f"- **Shape the 3D world** — e.g. *build a slalom course with 20 obstacles* or *make it foggy with 8 m/s wind*\n"
             f"- **Configure training & data** — e.g. *tune the reward for safety*, *use PPO*, or *export dataset as csv*\n\n"
-            f"*Built-in local assistant is active. Open **Settings (⚙)** anytime to connect an API key, ChatGPT/Gemini sign-in, or local Ollama for open-ended AI reasoning.*"
+            f"*Built-in local assistant is active. Open **Settings (⚙)** anytime to use Default (LucaGate) or add your own BYOK API key / local Ollama for open-ended AI reasoning.*"
         )
 
     if _THANKS_RE.match(message or ""):
@@ -616,11 +616,9 @@ def respond_offline(message: str, ctx: Any = None, *, relay_unavailable: bool = 
 
     if _SETUP_RE.search(message or ""):
         return (
-            "You can connect a live language model to Lucia in four ways (open **Settings ⚙** at the top right of this panel):\n\n"
-            "1. **My key (API Key)** — Add a key for **NVIDIA NIM**, **OpenRouter**, **Anthropic Claude**, **OpenAI**, **Google Gemini**, **DeepSeek**, or **Qwen** (or put `NVIDIA_API_KEY` / `OPENROUTER_API_KEY` / any provider key in `.env` or `~/DroneLab_Workspace/.env`).\n"
-            "2. **Sign in (OAuth)** — Sign in with **ChatGPT / Codex** or **Google Gemini CLI**, or import your local CLI login in one click.\n"
-            "3. **Local LLM (Free & Private)** — Run **Ollama** (`ollama serve` on `127.0.0.1:11434`) or **LM Studio** (`127.0.0.1:1234`); Lucia detects local servers automatically.\n"
-            "4. **Custom Relay** — Set `DRONELAB_LUCIA_RELAY_URL` to your own deployed DroneLab server (`DRONELAB_PUBLIC_MODE=1`).\n\n"
+            "You can connect a live language model to Lucia in two ways (open **Settings ⚙** at the top right of this panel):\n\n"
+            "1. **Default (LucaGate)** — Free built-in routing through LucaGate (`https://lucialuka-lucagate.hf.space`) with no API key required. Click **Test / Reconnect** in Settings if it ever disconnects.\n"
+            "2. **BYOK (My key)** — Add your own key for **NVIDIA NIM**, **OpenRouter**, **Anthropic Claude**, **OpenAI**, **Google Gemini**, **DeepSeek**, **Qwen**, or **LucaGate** — or point to local **Ollama** (`127.0.0.1:11434/v1`) / **LM Studio** (`127.0.0.1:1234/v1`) with no key required.\n\n"
             "Even without an external model, all direct drone, world, CAD, reward, and dataset commands work locally right now."
         )
 
@@ -633,7 +631,7 @@ def respond_offline(message: str, ctx: Any = None, *, relay_unavailable: bool = 
             "- **3D world & weather**: *build a slalom course with 15 obstacles*, *set wind to 8*, *make it rainy*, *add a bird strike*\n"
             "- **Training & datasets**: *tune reward for safety*, *use SAC with lr 0.0003*, *start training*, *export dataset as parquet*\n\n"
             "**Safety modes**: **Plan** previews changes before applying, **Auto** runs safe edits and asks before destructive actions, and **Undo changes** reverts robot/world/RL edits.\n\n"
-            "*Connect an API key, OAuth sign-in, or local Ollama in **Settings (⚙)** to unlock multi-step AI synthesis.*"
+            "*Use Default (LucaGate) or add a BYOK API key / local Ollama in **Settings (⚙)** to unlock multi-step AI synthesis.*"
         )
 
     if _STATUS_RE.search(message or "") or re.search(r"\b(twr|thrust|endurance|mass|weight|battery|kv|prop|spec|specs)\b", low):
@@ -682,7 +680,7 @@ def respond_offline(message: str, ctx: Any = None, *, relay_unavailable: bool = 
             tips.append("- **CAD & Sensors**: Drop an STL/OBJ/GLB/STEP/URDF/SDF/MJCF file into this panel and tell me the units (e.g. *import this in mm*), then say *place 4 rotors* or *enable lidar*.")
         return (
             "\n".join(tips)
-            + "\n\n*For deeper custom engineering Q&A, connect an API key, OAuth sign-in, or local Ollama in **Settings (⚙)**.*"
+            + "\n\n*For deeper custom engineering Q&A, use Default (LucaGate) or add a BYOK API key / local Ollama in **Settings (⚙)**.*"
         )
 
     return (
@@ -693,7 +691,7 @@ def respond_offline(message: str, ctx: Any = None, *, relay_unavailable: bool = 
         "- *build a slalom course with 20 obstacles* or *make it foggy with 8 m/s wind*\n"
         "- *tune the reward for safety*, *add a bird strike*, or *export dataset as csv*\n"
         "- *status* (live drone TWR, battery, world & training diagnostics)\n\n"
-        "For open-ended conversation and multi-step AI planning, open **Settings (⚙)** above to add an API key, sign in with ChatGPT/Gemini, or start local Ollama."
+        "For open-ended conversation and multi-step AI planning, open **Settings (⚙)** above to reconnect Default (LucaGate), add a BYOK API key, or run local Ollama."
     )
 
 

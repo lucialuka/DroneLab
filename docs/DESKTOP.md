@@ -1,6 +1,6 @@
 # DroneLab Desktop for macOS
 
-DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.2.2**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
+DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.2.3**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
 
 - [Download for Apple Silicon](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg)
 - [Download for Intel](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg)
@@ -39,7 +39,7 @@ Lucia is the assistant in the right-hand panel. It can help edit robots and worl
 | Auto | Applies ordinary edits and asks before actions such as starting training or deleting data. |
 | Without permission | Allows actions without those prompts. |
 
-Free default requests use [LucaGate](https://lucialuka-lucagate.hf.space/); availability and provider limits depend on that service. In Lucia's connection settings, you can instead configure a supported provider or your own LucaGate key. Older desktop builds may use the legacy DroneLab relay. Some direct commands and guidance can work offline, but open-ended model responses need an available provider.
+Free default requests use [LucaGate](https://lucialuka-lucagate.hf.space/); availability and provider limits depend on that service. In Lucia's connection settings, you can instead configure a BYOK provider API key (or local Ollama). Some direct commands and guidance can work offline, but open-ended model responses need an available provider.
 
 ## Build and release
 
@@ -59,7 +59,7 @@ bash desktop/scripts/release.sh patch  # alternatively minor, major, or an expli
 git push --follow-tags
 ```
 
-The push triggers `.github/workflows/release-desktop.yml`, which builds both architectures and publishes installers, ZIP archives, checksums, and stable download aliases. The workflow uses matching notes in `docs/releases/` when available. See [v1.2.2 release notes](releases/v1.2.2.md) and the historical [v1.2.1 notes](releases/v1.2.1.md).
+The push triggers `.github/workflows/release-desktop.yml`, which builds both architectures and publishes installers, ZIP archives, checksums, and stable download aliases. The workflow uses matching notes in `docs/releases/` when available. See [v1.2.3 release notes](releases/v1.2.3.md), [v1.2.2 notes](releases/v1.2.2.md), and the historical [v1.2.1 notes](releases/v1.2.1.md).
 
 ### Signing and notarization
 

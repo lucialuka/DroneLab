@@ -521,6 +521,7 @@ export interface RewardPreviewResponse {
   case_id: string
   total_reward: number
   components: Record<string, number>
+  objective_totals?: Record<string, number>
   formula_summary?: string
   warnings?: string[]
 }
@@ -539,6 +540,8 @@ export interface RewardConfig {
   custom_expression: string
   preset_name: string
   case_id?: TrainingCaseId
+  selected_cases?: TrainingCaseId[]
+  case_weights?: Record<string, number>
   component_weights?: Record<string, number>
   component_enabled?: Record<string, boolean>
   shaping_params?: Record<string, number>
@@ -830,30 +833,12 @@ export interface AIProviderInfo {
   source?: string | null
 }
 
-export interface AIOAuthStatus {
-  provider?: string
-  connected: boolean
-  pending?: boolean
-  email?: string | null
-  account_label?: string | null
-  last_error?: string | null
-  active?: boolean
-  has_client_secret?: boolean
-  expires_at?: number | string | null
-  source?: string | null
-}
-
 export interface AIStatus {
-  mode: 'triad' | 'byok' | 'oauth' | 'lucagate'
+  mode: 'lucagate' | 'byok' | 'triad'
   active_provider: string
   active_model?: string | null
   triad: Record<string, { configured: boolean; model: string; provider: string; label?: string; fallback?: boolean; status?: string }>
   providers: Record<string, AIProviderInfo>
-  oauth: {
-    openai_codex?: AIOAuthStatus
-    google_gemini?: AIOAuthStatus
-    [key: string]: AIOAuthStatus | undefined
-  }
   fallback_available?: boolean
   public_mode?: boolean
 }

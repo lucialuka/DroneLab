@@ -1,12 +1,9 @@
-"""Multi-step AI Triad SSE streaming orchestrator.
+"""Multi-step AI SSE streaming orchestrator.
 
-Triad pipeline:
-1. DeepSeek-V4.1-Flash analyzes requirements, constraints, and existing specs.
-2. Nemotron 3 Ultra (auto-failing over to live Nemotron 3.5 Super/Lightning when NIM reports DEGRADED/410)
-   solves physics, inertia tensor, thrust/control allocation, and reward math.
-3. Meta Muse Ember 1.1 generates 3D geometry, environment, incidents, or JSON spec patches.
-If BYOK or OAuth mode is selected, routes cleanly to the active provider/model.
-If no live API credentials succeed, falls back seamlessly to deterministic physically valid synthesis
+Default mode routes through LucaGate (free-tier gateway with OpenRouter/NVIDIA free models).
+Explicit BYOK mode routes cleanly to the user's chosen provider/model.
+Explicit legacy triad mode routes DeepSeek -> Nemotron -> Builder when keys are configured.
+If no live model responds, falls back seamlessly to deterministic physically valid synthesis
 explicitly flagged `fallback_mode: true` with honest upstream error details (secrets redacted).
 """
 
@@ -16,7 +13,7 @@ import json
 import re
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
-from backend.ai.oauth import get_oauth_manager
+from backend.ai.lucia import llm as lucia_llm
 from backend.ai.providers import build_fallback_patch, chat_completion, get_provider_store
 from backend.physics.control_mixer import compute_derived_metrics
 from backend.schemas.models import EnvironmentSpec, IncidentSpec, RewardConfig, RobotSpec
@@ -235,9 +232,8 @@ async def stream_ai_assist(
     provider_override: Optional[str] = None,
     model_override: Optional[str] = None,
 ) -> AsyncIterator[str]:
-    """Yield SSE JSON frames describing live multi-agent Triad or single-provider synthesis."""
+    """Yield SSE JSON frames describing live LucaGate, Triad, or single-provider BYOK synthesis."""
     store = get_provider_store()
-    oauth = get_oauth_manager()
     effective_task = _infer_task_from_prompt(task, prompt)
     mode = store.get_mode()
     context_summary = json.dumps(
@@ -248,8 +244,14 @@ async def stream_ai_assist(
         }
     )
 
-    if provider_override and provider_override != "triad":
-        mode = "oauth" if provider_override in ("openai_codex", "google_gemini") else "byok"
+    if provider_override:
+        po = provider_override.strip().lower()
+        if po == "lucagate":
+            mode = "lucagate"
+        elif po == "triad":
+            mode = "triad"
+        else:
+            mode = "byok"
 
     triad_routes = store.build_triad_routes()
     used_fallback = False
@@ -427,41 +429,36 @@ async def stream_ai_assist(
         yield _sse(complete_evt)
         return
 
-    # Single BYOK or OAuth provider mode
-    active_p = (provider_override or store.get_active_provider() or "openrouter").lower()
-    active_m = model_override or store.get_active_model() or None
-    oauth_bearer: Optional[str] = None
-    oauth_provider: Optional[str] = None
-    oauth_meta: Optional[Dict[str, Any]] = None
+    # Default LucaGate or single BYOK provider mode
+    active_p = ("lucagate" if mode == "lucagate" else (provider_override or store.get_active_provider() or "openrouter")).lower()
+    active_m = model_override or (None if mode == "lucagate" else store.get_active_model() or None)
     call_provider = active_p
-    if active_p == "openai_codex":
-        oauth_bearer = await oauth.get_access_token("openai_codex")
-        oauth_provider = "openai_codex"
-        oauth_meta = oauth.get_oauth_metadata("openai_codex")
-        call_provider = "openai"
-    elif active_p == "google_gemini":
-        oauth_bearer = await oauth.get_access_token("google_gemini")
-        oauth_provider = "google_gemini"
-        oauth_meta = oauth.get_oauth_metadata("google_gemini")
-        call_provider = "gemini"
 
-    display_model = active_m or store.get_provider_entry(call_provider)["model"]
+    display_model = "lucia" if mode == "lucagate" else (active_m or store.get_provider_entry(call_provider)["model"])
     yield _sse({
         "active": True, "stage": "analyze", "model": display_model, "status": "running",
         "progress_pct": 28, "thought": f"Connecting to {active_p} ({display_model}) for {effective_task}...",
         "patch_type": None, "patch": None, "fallback_mode": False, "done": False, "task": effective_task,
     })
 
-    res = await chat_completion(
-        provider=call_provider,
-        model=active_m,
-        oauth_bearer=oauth_bearer,
-        oauth_provider=oauth_provider,
-        oauth_meta=oauth_meta,
-        system_prompt=f"You are DroneLab AI Engineering Copilot. {_schema_instruction(effective_task)}",
-        user_prompt=f"Task: {effective_task}\nUser Prompt: {prompt}\nContext: {context_summary}",
-        max_tokens=2600,
-    )
+    if mode == "lucagate" and not store.resolve_api_key("lucagate")[0]:
+        res = await lucia_llm._lucagate_complete(
+            "builder",
+            f"You are DroneLab AI Engineering Copilot. {_schema_instruction(effective_task)}",
+            f"Task: {effective_task}\nUser Prompt: {prompt}\nContext: {context_summary}",
+            [],
+            None,
+            2600,
+            45.0,
+        )
+    else:
+        res = await chat_completion(
+            provider=call_provider,
+            model=active_m,
+            system_prompt=f"You are DroneLab AI Engineering Copilot. {_schema_instruction(effective_task)}",
+            user_prompt=f"Task: {effective_task}\nUser Prompt: {prompt}\nContext: {context_summary}",
+            max_tokens=2600,
+        )
 
     patch_type = None
     patch_obj = None
@@ -477,7 +474,8 @@ async def stream_ai_assist(
             if raw_json:
                 try:
                     patch_type, patch_obj = _validate_patch(effective_task, raw_json, robot, environment, prompt=prompt)
-                    final_thought = f"Synthesized validated `{patch_type}` via {active_p}/{res['model']} ({res['latency_ms']} ms)."
+                    latency_note = f" ({res['latency_ms']} ms)" if "latency_ms" in res else ""
+                    final_thought = f"Synthesized validated `{patch_type}` via {active_p}/{res['model']}{latency_note}."
                 except Exception as exc:
                     fb_reason = f"Schema validation: {str(exc)[:120]}"
                     used_fallback = True

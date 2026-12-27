@@ -2,6 +2,7 @@ import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, ty
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import { DeviceStageCustomizer } from './DeviceStageCustomizer'
 import { HudOverlay } from './HudOverlay'
+import { getBodyComponentId } from './RobotBuilder3D'
 import { SceneEngine } from './SceneEngine'
 
 class ViewportErrorBoundary extends Component<
@@ -43,6 +44,7 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   const engineRef = useRef<SceneEngine | null>(null)
   const [initError, setInitError] = useState<string | null>(null)
   const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null)
+  const [studioOpen, setStudioOpen] = useState(true)
   const [forceParametric, setForceParametric] = useState(false)
 
   const activeStage = useDroneLabStore((s) => s.activeStage)
@@ -207,7 +209,9 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   }, [robot.id])
 
   useEffect(() => {
-    if (activeStage !== 'device') {
+    if (activeStage === 'device') {
+      setStudioOpen(true)
+    } else {
       setSelectedComponentId(null)
     }
   }, [activeStage])
@@ -224,6 +228,11 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
     engineRef.current?.resetCamera()
   }, [])
 
+  const handleOpenStudio = useCallback(() => {
+    setStudioOpen(true)
+    setSelectedComponentId((prev) => prev ?? getBodyComponentId(useDroneLabStore.getState().robot.category))
+  }, [])
+
   return (
     <div className={`relative h-full w-full overflow-hidden bg-black ${className}`}>
       <canvas ref={canvasRef} className="block h-full w-full outline-none" />
@@ -233,9 +242,14 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
           <div className="max-w-sm text-xs text-white/60">{initError}</div>
         </div>
       )}
-      <HudOverlay onResetCamera={handleResetCamera} />
+      <HudOverlay
+        onResetCamera={handleResetCamera}
+        studioOpen={studioOpen}
+        onOpenStudio={handleOpenStudio}
+      />
       {activeStage === 'device' && (
         <DeviceStageCustomizer
+          studioOpen={studioOpen}
           selectedComponentId={selectedComponentId}
           onSelectComponent={setSelectedComponentId}
           forceParametric={forceParametric}
