@@ -1,0 +1,144 @@
+{
+  "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+  "profile_hashes": {
+    "dynamics": "a1f927606c5c94fc4ad8c278999e54beaea7d5c26ea327076206b665a0653470",
+    "propulsion": "e670ef68d695c69310619e79dc08e67c1171c88cc06c8617c401daa8d426ad4a"
+  },
+  "integration_step_s": 0.002,
+  "command_times_s": [
+    0.0,
+    2.0,
+    5.0
+  ],
+  "command_headings_deg": [
+    0.0,
+    20.0,
+    -10.0
+  ],
+  "settled_scoring_delay_s": 1.0,
+  "results": {
+    "corrected_dynamics": {
+      "4.0": {
+        "completed": true,
+        "duration_s": 8.0,
+        "failure": null,
+        "max_position_error_m": 0.1317617184419564,
+        "motor_saturation_fraction": 0.0,
+        "position_rmse_m": 0.04679241447260859,
+        "settled_heading_rmse_deg": 0.9204225543383099
+      },
+      "3.6": {
+        "completed": true,
+        "duration_s": 8.0,
+        "failure": null,
+        "max_position_error_m": 0.1276169404031637,
+        "motor_saturation_fraction": 0.0,
+        "position_rmse_m": 0.045380199045162016,
+        "settled_heading_rmse_deg": 0.9171377645861644
+      },
+      "3.3": {
+        "completed": true,
+        "duration_s": 8.0,
+        "failure": null,
+        "max_position_error_m": 0.12423329051852762,
+        "motor_saturation_fraction": 0.0,
+        "position_rmse_m": 0.044227292470644435,
+        "settled_heading_rmse_deg": 0.9146159022124137
+      }
+    },
+    "reversed_reaction": {
+      "4.0": {
+        "completed": false,
+        "duration_s": 3.61,
+        "failure": {
+          "time_s": 3.612,
+          "reason": "reached_floor",
+          "position_m": [
+            -1.1391768542850573,
+            1.6897962782841494,
+            0.06868346497257707
+          ],
+          "target_m": [
+            0.0,
+            0.0,
+            2.5
+          ],
+          "voltage_v": 4.0
+        },
+        "max_position_error_m": 3.154942749154946,
+        "motor_saturation_fraction": 0.0
+      },
+      "3.6": {
+        "completed": false,
+        "duration_s": 3.602,
+        "failure": {
+          "time_s": 3.604,
+          "reason": "reached_floor",
+          "position_m": [
+            -0.9911354976533225,
+            1.6507726700409582,
+            0.0673282496699551
+          ],
+          "target_m": [
+            0.0,
+            0.0,
+            2.5
+          ],
+          "voltage_v": 3.6
+        },
+        "max_position_error_m": 3.085595170259083,
+        "motor_saturation_fraction": 0.25749167591564925
+      },
+      "3.3": {
+        "completed": false,
+        "duration_s": 3.672,
+        "failure": {
+          "time_s": 3.674,
+          "reason": "reached_floor",
+          "position_m": [
+            -1.6012568487353631,
+            0.6218017765214718,
+            0.07491622982951153
+          ],
+          "target_m": [
+            0.0,
+            0.0,
+            2.5
+          ],
+          "voltage_v": 3.3
+        },
+        "max_position_error_m": 2.9565122591501156,
+        "motor_saturation_fraction": 0.8454001088731627
+      }
+    },
+    "propulsion_only": {
+      "4.0": {
+        "completed": true,
+        "duration_s": 8.0,
+        "failure": null,
+        "max_position_error_m": 1.0790177860883834,
+        "motor_saturation_fraction": 0.0,
+        "position_rmse_m": 0.213647911816953,
+        "settled_heading_rmse_deg": 12.248699711616842
+      },
+      "3.6": {
+        "completed": true,
+        "duration_s": 8.0,
+        "failure": null,
+        "max_position_error_m": 0.9798530698162607,
+        "motor_saturation_fraction": 0.0,
+        "position_rmse_m": 0.20345317318723985,
+        "settled_heading_rmse_deg": 12.28440585674869
+      },
+      "3.3": {
+        "completed": true,
+        "duration_s": 8.0,
+        "failure": null,
+        "max_position_error_m": 0.8600087194919813,
+        "motor_saturation_fraction": 0.0,
+        "position_rmse_m": 0.1896539324758843,
+        "settled_heading_rmse_deg": 12.298020858951345
+      }
+    }
+  }
+}

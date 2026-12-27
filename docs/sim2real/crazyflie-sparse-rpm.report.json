@@ -1,0 +1,1491 @@
+{
+  "dataset": "https://github.com/IMRCLab/crazyflie-data-collection/tree/4d777a5aef86ec45fb957f70dddb5b7fec2dfbe5/brushed_flights",
+  "references": {
+    "aerodynamics_profile_sha256": "53754672cc815a3768e5c9634cb468f140994513989f3e4789d7cd13afa4637f",
+    "propulsion_prior_sha256": "e670ef68d695c69310619e79dc08e67c1171c88cc06c8617c401daa8d426ad4a",
+    "marker_alignment_report_sha256": "dbdd7ebddcf690a1b2dfff5d54ba1631755661e35b3d151fdcd16f442933f907"
+  },
+  "capture_hashes": {
+    "jana01": "87425400f56b11b321fdc581ffe0dd63bf613caab134e1bd8948a8c566648a5d",
+    "jana03": "e10743d31b7e9a5126dd57674a6b57d6ccaf27e0be79b9610030beb7269cba49",
+    "jana05": "254587a0ef24c7fcf7a5caa8fa49e44ccbae9e278bd5f6b06b235a5db62d7479",
+    "jana11": "21c7104d2c14f449726fc03cdb04adaa1f9292bd75de376cc9c916e73651faa8",
+    "jana20": "a12ed8fef934751690f2fb2bdcf0bbdc585dc9a89283d86225a6a21a6ec24b09",
+    "jana23": "02c5399d09855353bedf9ba194aaffc090b230ba47a910202fae06ce6c153e61",
+    "jana24": "bbac5ecfd3540ee0210a5a5e74f22f2cf80f4197256ce37397e1d32b84d6984a",
+    "jana25": "de4ce2e30e5a8e7635c5ec820341c7868afe3eeedcc84abe0cc3c1ecff580013",
+    "jana27": "3947b89737a69bd5b2d2607bb124ba54f04777cf8138d3f7209430acde6a9631",
+    "jana28": "2a8c2c0d1710e50af3fb32700ee347a515e4d033bc1b350517324c0a03ce169b",
+    "jana29": "e1b2a64b9482dcac2d5be1872b578a951705cc407b69377e4570e2510eba4803",
+    "jana30": "0cdfe3cb3faf16549f82cfe0b930df3b88766ef0d09f6ad9feb537e37cd30188",
+    "jana32": "38a6091ded51d08f8cb002907d86330aa115ad5c77b774d2ac44710dfe2f019a",
+    "jana33": "23d6884565ff51b2d68f20c9203701019b9e8684e1a3387cff34b25285ba4393"
+  },
+  "integration_hz": 400,
+  "recent_gain_history_s": 1.0,
+  "recent_trim_history_s": 0.4,
+  "controlled_m1_outage": {
+    "motion": {
+      "all": {
+        "windows": 195,
+        "rmse": {
+          "frozen_studio": {
+            "100": {
+              "position_m": 0.0035763895684820897,
+              "attitude_deg": 4.819112795017523,
+              "heading_deg": 0.8739019911215599
+            },
+            "250": {
+              "position_m": 0.029866090325676803,
+              "attitude_deg": 24.401704759517663,
+              "heading_deg": 5.106860911674778
+            },
+            "500": {
+              "position_m": 0.3024042976034159,
+              "attitude_deg": 52.28258339613712,
+              "heading_deg": 31.410160284922952
+            }
+          },
+          "sparse_prefix": {
+            "100": {
+              "position_m": 0.0030298459771096417,
+              "attitude_deg": 1.199989532222915,
+              "heading_deg": 0.3128851157261934
+            },
+            "250": {
+              "position_m": 0.011140293037132465,
+              "attitude_deg": 5.9961643900834565,
+              "heading_deg": 1.4010836465935328
+            },
+            "500": {
+              "position_m": 0.07645331674735034,
+              "attitude_deg": 12.471686567282722,
+              "heading_deg": 4.645735527599965
+            }
+          },
+          "sparse_recent": {
+            "100": {
+              "position_m": 0.0029614715468660614,
+              "attitude_deg": 0.8813700935581844,
+              "heading_deg": 0.28703881506617485
+            },
+            "250": {
+              "position_m": 0.009023729258894185,
+              "attitude_deg": 4.578834945071612,
+              "heading_deg": 1.0468879877509079
+            },
+            "500": {
+              "position_m": 0.05740471998311518,
+              "attitude_deg": 11.688732185458095,
+              "heading_deg": 2.632412451241166
+            }
+          },
+          "complete_prefix": {
+            "100": {
+              "position_m": 0.003013116062147668,
+              "attitude_deg": 1.2056181390394627,
+              "heading_deg": 0.31410296338724825
+            },
+            "250": {
+              "position_m": 0.010926772957539686,
+              "attitude_deg": 6.026216020864992,
+              "heading_deg": 1.4044633701181382
+            },
+            "500": {
+              "position_m": 0.07613146122153518,
+              "attitude_deg": 12.510799328905126,
+              "heading_deg": 4.627908916749614
+            }
+          },
+          "complete_recent": {
+            "100": {
+              "position_m": 0.0029603048853434097,
+              "attitude_deg": 0.8855072338822901,
+              "heading_deg": 0.2873386348143162
+            },
+            "250": {
+              "position_m": 0.008966925770069375,
+              "attitude_deg": 4.605098770322685,
+              "heading_deg": 1.0480348373766295
+            },
+            "500": {
+              "position_m": 0.05748479205008086,
+              "attitude_deg": 11.764936038103267,
+              "heading_deg": 2.630175067981651
+            }
+          }
+        }
+      },
+      "per_flight": {
+        "jana01": {
+          "windows": 96,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.0032292724541990252,
+                "attitude_deg": 6.777683256872454,
+                "heading_deg": 1.2196553356204016
+              },
+              "250": {
+                "position_m": 0.038962720208285416,
+                "attitude_deg": 34.31584970448025,
+                "heading_deg": 7.220094587588407
+              },
+              "500": {
+                "position_m": 0.42192515403714204,
+                "attitude_deg": 73.54190885674073,
+                "heading_deg": 44.6423713983106
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.002718244783914311,
+                "attitude_deg": 1.1830806150650135,
+                "heading_deg": 0.38159806596138696
+              },
+              "250": {
+                "position_m": 0.00900709346033571,
+                "attitude_deg": 5.8210348855675695,
+                "heading_deg": 1.5570099588880537
+              },
+              "500": {
+                "position_m": 0.07046664977985449,
+                "attitude_deg": 11.717623191284659,
+                "heading_deg": 3.98100494753942
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.00271606656755889,
+                "attitude_deg": 1.0856160480207526,
+                "heading_deg": 0.3337569182327823
+              },
+              "250": {
+                "position_m": 0.007870731141896056,
+                "attitude_deg": 5.713044659355726,
+                "heading_deg": 1.307434990350109
+              },
+              "500": {
+                "position_m": 0.06820189140296637,
+                "attitude_deg": 13.844653005600659,
+                "heading_deg": 2.663984959317935
+              }
+            },
+            "complete_prefix": {
+              "100": {
+                "position_m": 0.002748982642991118,
+                "attitude_deg": 1.1977874749963846,
+                "heading_deg": 0.38380344879774736
+              },
+              "250": {
+                "position_m": 0.00909998109929844,
+                "attitude_deg": 5.8887558369656015,
+                "heading_deg": 1.5690835051917216
+              },
+              "500": {
+                "position_m": 0.07102009199848823,
+                "attitude_deg": 11.750829493596848,
+                "heading_deg": 3.9765813281585842
+              }
+            },
+            "complete_recent": {
+              "100": {
+                "position_m": 0.002758078498325445,
+                "attitude_deg": 1.0920428499599832,
+                "heading_deg": 0.3341730716626345
+              },
+              "250": {
+                "position_m": 0.008096926771157042,
+                "attitude_deg": 5.750052382846511,
+                "heading_deg": 1.3084491085677228
+              },
+              "500": {
+                "position_m": 0.06881209609758535,
+                "attitude_deg": 13.941005049583591,
+                "heading_deg": 2.656630481438674
+              }
+            }
+          }
+        },
+        "jana03": {
+          "windows": 11,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.007456477096831255,
+                "attitude_deg": 2.0984456499568056,
+                "heading_deg": 0.33221510246603414
+              },
+              "250": {
+                "position_m": 0.024512175220198953,
+                "attitude_deg": 10.806906687675557,
+                "heading_deg": 1.5436059577908732
+              },
+              "500": {
+                "position_m": 0.14227089819107505,
+                "attitude_deg": 18.57107147351791,
+                "heading_deg": 4.695080676959732
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0074294130683288905,
+                "attitude_deg": 2.0992739507250673,
+                "heading_deg": 0.3331704147401327
+              },
+              "250": {
+                "position_m": 0.024329602728977547,
+                "attitude_deg": 10.807277301759227,
+                "heading_deg": 1.5514976024411693
+              },
+              "500": {
+                "position_m": 0.1418836941090119,
+                "attitude_deg": 18.603316298817997,
+                "heading_deg": 4.7012857174783225
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.007468613384072486,
+                "attitude_deg": 0.8060114058954782,
+                "heading_deg": 0.26207094453993895
+              },
+              "250": {
+                "position_m": 0.02202581363962799,
+                "attitude_deg": 4.266131572295933,
+                "heading_deg": 1.4372992901496564
+              },
+              "500": {
+                "position_m": 0.07380747873561586,
+                "attitude_deg": 12.985172190768447,
+                "heading_deg": 6.370513604029409
+              }
+            },
+            "complete_prefix": {
+              "100": {
+                "position_m": 0.007456477096831255,
+                "attitude_deg": 2.0984456499568056,
+                "heading_deg": 0.33221510246603414
+              },
+              "250": {
+                "position_m": 0.024512175220198953,
+                "attitude_deg": 10.806906687675557,
+                "heading_deg": 1.5436059577908732
+              },
+              "500": {
+                "position_m": 0.14227089819107505,
+                "attitude_deg": 18.57107147351791,
+                "heading_deg": 4.695080676959732
+              }
+            },
+            "complete_recent": {
+              "100": {
+                "position_m": 0.007463698482908881,
+                "attitude_deg": 0.8037962022584858,
+                "heading_deg": 0.2624718725798179
+              },
+              "250": {
+                "position_m": 0.021941015823502406,
+                "attitude_deg": 4.258654732832262,
+                "heading_deg": 1.441226215503454
+              },
+              "500": {
+                "position_m": 0.07322325642814044,
+                "attitude_deg": 12.954659681893514,
+                "heading_deg": 6.372525508512179
+              }
+            }
+          }
+        },
+        "jana05": {
+          "windows": 77,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.0031887901872002943,
+                "attitude_deg": 0.7582478229619547,
+                "heading_deg": 0.22848959646122072
+              },
+              "250": {
+                "position_m": 0.01638629108693844,
+                "attitude_deg": 3.720480133445256,
+                "heading_deg": 0.6437818498823572
+              },
+              "500": {
+                "position_m": 0.07454859950041928,
+                "attitude_deg": 9.158095411593855,
+                "heading_deg": 2.4109510442472772
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0022018408216107773,
+                "attitude_deg": 1.0746652487115964,
+                "heading_deg": 0.21776847241150535
+              },
+              "250": {
+                "position_m": 0.010881520188685866,
+                "attitude_deg": 5.313425235673583,
+                "heading_deg": 1.2519723262358629
+              },
+              "500": {
+                "position_m": 0.07189282742917963,
+                "attitude_deg": 12.367521165932454,
+                "heading_deg": 5.605816667061256
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.0019251304673569341,
+                "attitude_deg": 0.5835262613432748,
+                "heading_deg": 0.2377306021453167
+              },
+              "250": {
+                "position_m": 0.006837550621741961,
+                "attitude_deg": 2.769977768874129,
+                "heading_deg": 0.5578864424756358
+              },
+              "500": {
+                "position_m": 0.03636643374479407,
+                "attitude_deg": 8.127198398267046,
+                "heading_deg": 1.5607752579475616
+              }
+            },
+            "complete_prefix": {
+              "100": {
+                "position_m": 0.002087650941147898,
+                "attitude_deg": 1.068216446332778,
+                "heading_deg": 0.21754893436725706
+              },
+              "250": {
+                "position_m": 0.010197089504032267,
+                "attitude_deg": 5.288213026862666,
+                "heading_deg": 1.2441024809137398
+              },
+              "500": {
+                "position_m": 0.07010359372111107,
+                "attitude_deg": 12.381320118962744,
+                "heading_deg": 5.573049503403926
+              }
+            },
+            "complete_recent": {
+              "100": {
+                "position_m": 0.0018544514448229107,
+                "attitude_deg": 0.5847060183900998,
+                "heading_deg": 0.23784658164664624
+              },
+              "250": {
+                "position_m": 0.006389376972465691,
+                "attitude_deg": 2.7829616107650748,
+                "heading_deg": 0.5587913075300015
+              },
+              "500": {
+                "position_m": 0.03544111116102424,
+                "attitude_deg": 8.19092110638433,
+                "heading_deg": 1.564116072746673
+              }
+            }
+          }
+        },
+        "jana11": {
+          "windows": 11,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.00299237460669313,
+                "attitude_deg": 1.5371383280379978,
+                "heading_deg": 0.28328022767898536
+              },
+              "250": {
+                "position_m": 0.009121133593808789,
+                "attitude_deg": 8.05360279444773,
+                "heading_deg": 1.4467850608227415
+              },
+              "500": {
+                "position_m": 0.09137919006182717,
+                "attitude_deg": 18.007573766837282,
+                "heading_deg": 5.832647306904141
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0030196560437124285,
+                "attitude_deg": 0.9056222381011185,
+                "heading_deg": 0.1471197812524131
+              },
+              "250": {
+                "position_m": 0.008441410228050885,
+                "attitude_deg": 5.217535043420221,
+                "heading_deg": 0.5125651725492056
+              },
+              "500": {
+                "position_m": 0.0630168359776882,
+                "attitude_deg": 11.929043971438766,
+                "heading_deg": 1.4878027612991596
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.0030609511055262636,
+                "attitude_deg": 0.6722884409105394,
+                "heading_deg": 0.15529852231951158
+              },
+              "250": {
+                "position_m": 0.0095104705297343,
+                "attitude_deg": 3.8610214323614107,
+                "heading_deg": 0.5156237696284536
+              },
+              "500": {
+                "position_m": 0.05582702824571892,
+                "attitude_deg": 10.87407172613758,
+                "heading_deg": 1.8087009303698447
+              }
+            },
+            "complete_prefix": {
+              "100": {
+                "position_m": 0.0029808294979254274,
+                "attitude_deg": 0.9245575449337984,
+                "heading_deg": 0.14749005317265296
+              },
+              "250": {
+                "position_m": 0.008069875072732017,
+                "attitude_deg": 5.346562487854997,
+                "heading_deg": 0.5131767190632689
+              },
+              "500": {
+                "position_m": 0.06391847640460113,
+                "attitude_deg": 12.31385268329303,
+                "heading_deg": 1.4874611269327993
+              }
+            },
+            "complete_recent": {
+              "100": {
+                "position_m": 0.003030380678028811,
+                "attitude_deg": 0.6732992135802676,
+                "heading_deg": 0.15539688052100228
+              },
+              "250": {
+                "position_m": 0.009275543506285592,
+                "attitude_deg": 3.8781613601712466,
+                "heading_deg": 0.5166527211108684
+              },
+              "500": {
+                "position_m": 0.05568747885984999,
+                "attitude_deg": 10.957948140584122,
+                "heading_deg": 1.8180913817446578
+              }
+            }
+          }
+        }
+      }
+    },
+    "motor_1_forecast": {
+      "frozen_studio": {
+        "100": {
+          "observations": 195,
+          "rpm_rmse": 400.86958764174426
+        },
+        "250": {
+          "observations": 195,
+          "rpm_rmse": 401.8379160769839
+        },
+        "500": {
+          "observations": 195,
+          "rpm_rmse": 386.1262172150775
+        }
+      },
+      "sparse_prefix": {
+        "100": {
+          "observations": 195,
+          "rpm_rmse": 277.4677474692748
+        },
+        "250": {
+          "observations": 195,
+          "rpm_rmse": 284.21633145924625
+        },
+        "500": {
+          "observations": 195,
+          "rpm_rmse": 270.49447849026484
+        }
+      },
+      "sparse_recent": {
+        "100": {
+          "observations": 195,
+          "rpm_rmse": 225.9255436861637
+        },
+        "250": {
+          "observations": 195,
+          "rpm_rmse": 236.87108613105354
+        },
+        "500": {
+          "observations": 195,
+          "rpm_rmse": 233.22876334025048
+        }
+      },
+      "complete_prefix": {
+        "100": {
+          "observations": 195,
+          "rpm_rmse": 173.34303293424952
+        },
+        "250": {
+          "observations": 195,
+          "rpm_rmse": 184.2549229559364
+        },
+        "500": {
+          "observations": 195,
+          "rpm_rmse": 175.07960060507892
+        }
+      },
+      "complete_recent": {
+        "100": {
+          "observations": 195,
+          "rpm_rmse": 110.43131531819681
+        },
+        "250": {
+          "observations": 195,
+          "rpm_rmse": 141.04500376065394
+        },
+        "500": {
+          "observations": 195,
+          "rpm_rmse": 157.09447688036025
+        }
+      }
+    },
+    "prefix_calibration": {
+      "jana01": {
+        "observations_by_motor": [
+          0,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29923.303801284186,
+          30637.769805553584,
+          29829.975770407716,
+          30527.923675158247
+        ]
+      },
+      "jana03": {
+        "observations_by_motor": [
+          0,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29883.356697652474,
+          30315.695167355418,
+          29882.978635885534,
+          30768.184452153342
+        ]
+      },
+      "jana05": {
+        "observations_by_motor": [
+          0,
+          501,
+          501,
+          501
+        ],
+        "reference_rpm_by_motor": [
+          30223.649794326102,
+          30660.911465868616,
+          30725.660839145865,
+          31024.756698051504
+        ]
+      },
+      "jana11": {
+        "observations_by_motor": [
+          0,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29453.598783899888,
+          29831.83181228369,
+          29361.73571974823,
+          31088.466077577265
+        ]
+      }
+    },
+    "recorded_voltage_range_v": {
+      "jana01": [
+        3.325,
+        3.547
+      ],
+      "jana03": [
+        3.341,
+        3.388
+      ],
+      "jana05": [
+        3.452,
+        3.61
+      ],
+      "jana11": [
+        3.256,
+        3.293
+      ]
+    }
+  },
+  "random_flights": {
+    "rpm_scale_firmware_order": [
+      2.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "motion": {
+      "all": {
+        "windows": 201,
+        "rmse": {
+          "frozen_studio": {
+            "100": {
+              "position_m": 0.004884477053184717,
+              "attitude_deg": 3.297184372459348,
+              "heading_deg": 0.2256547760593338
+            },
+            "250": {
+              "position_m": 0.032043170148342695,
+              "attitude_deg": 16.58509106515692,
+              "heading_deg": 1.490075877818113
+            },
+            "500": {
+              "position_m": 0.23544638280455063,
+              "attitude_deg": 33.63692403308759,
+              "heading_deg": 6.047310090159672
+            }
+          },
+          "sparse_prefix": {
+            "100": {
+              "position_m": 0.003512335315816953,
+              "attitude_deg": 1.5420671150621306,
+              "heading_deg": 0.15872445637374655
+            },
+            "250": {
+              "position_m": 0.016914433925548842,
+              "attitude_deg": 8.109486519262578,
+              "heading_deg": 0.7769614578011765
+            },
+            "500": {
+              "position_m": 0.11439558542759436,
+              "attitude_deg": 19.24188373069977,
+              "heading_deg": 3.8074769061989886
+            }
+          },
+          "sparse_recent": {
+            "100": {
+              "position_m": 0.0032872609835401345,
+              "attitude_deg": 0.7270885751687068,
+              "heading_deg": 0.1300925683108601
+            },
+            "250": {
+              "position_m": 0.012908401455560749,
+              "attitude_deg": 3.540869234737485,
+              "heading_deg": 0.45704372314382663
+            },
+            "500": {
+              "position_m": 0.0624255271259371,
+              "attitude_deg": 10.065489728283865,
+              "heading_deg": 1.590684088368441
+            }
+          }
+        }
+      },
+      "per_flight": {
+        "jana20": {
+          "windows": 19,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.002940221603865781,
+                "attitude_deg": 2.989978354370193,
+                "heading_deg": 0.18775877170769456
+              },
+              "250": {
+                "position_m": 0.02342536807545347,
+                "attitude_deg": 14.469157037554563,
+                "heading_deg": 0.7467699491215339
+              },
+              "500": {
+                "position_m": 0.19711354398650657,
+                "attitude_deg": 27.089964616002167,
+                "heading_deg": 2.732751614339358
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0023920426468995873,
+                "attitude_deg": 2.2877952813495805,
+                "heading_deg": 0.14118403549345582
+              },
+              "250": {
+                "position_m": 0.013650335827882009,
+                "attitude_deg": 13.101075399781001,
+                "heading_deg": 0.9307969639014523
+              },
+              "500": {
+                "position_m": 0.1537613459993481,
+                "attitude_deg": 33.344059009467166,
+                "heading_deg": 4.536616223579197
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.002309666553011446,
+                "attitude_deg": 0.617825798905021,
+                "heading_deg": 0.12490278889286506
+              },
+              "250": {
+                "position_m": 0.010493558760554933,
+                "attitude_deg": 2.8769106078806113,
+                "heading_deg": 0.24806398189843748
+              },
+              "500": {
+                "position_m": 0.04788730897746464,
+                "attitude_deg": 8.515590101560743,
+                "heading_deg": 1.139775256714355
+              }
+            }
+          }
+        },
+        "jana23": {
+          "windows": 24,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.004402905183476039,
+                "attitude_deg": 2.6807024746448236,
+                "heading_deg": 0.20207204959556663
+              },
+              "250": {
+                "position_m": 0.028128479453154297,
+                "attitude_deg": 13.155535327237658,
+                "heading_deg": 1.2272322641443154
+              },
+              "500": {
+                "position_m": 0.19180406325252405,
+                "attitude_deg": 24.77103747234369,
+                "heading_deg": 4.5543597749860885
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0033829342177230763,
+                "attitude_deg": 1.231689318422986,
+                "heading_deg": 0.21979115993173243
+              },
+              "250": {
+                "position_m": 0.015941122207146545,
+                "attitude_deg": 6.740711832914001,
+                "heading_deg": 1.2416562487732192
+              },
+              "500": {
+                "position_m": 0.09320828307871686,
+                "attitude_deg": 17.743194985597555,
+                "heading_deg": 4.978317804581264
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.0033528103511275024,
+                "attitude_deg": 0.6435913117232799,
+                "heading_deg": 0.12630428781862565
+              },
+              "250": {
+                "position_m": 0.016641485205483572,
+                "attitude_deg": 3.133946863495807,
+                "heading_deg": 0.39807443604816234
+              },
+              "500": {
+                "position_m": 0.073777034459502,
+                "attitude_deg": 8.265737109156145,
+                "heading_deg": 1.4808735015176056
+              }
+            }
+          }
+        },
+        "jana24": {
+          "windows": 24,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.006296948161360711,
+                "attitude_deg": 3.0468139333603244,
+                "heading_deg": 0.2842548539091324
+              },
+              "250": {
+                "position_m": 0.03879953013542332,
+                "attitude_deg": 15.334663131023886,
+                "heading_deg": 1.6442636150341465
+              },
+              "500": {
+                "position_m": 0.23876365732591234,
+                "attitude_deg": 29.688116265960257,
+                "heading_deg": 5.232352538417563
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.003906742811382264,
+                "attitude_deg": 0.9864756998764868,
+                "heading_deg": 0.14914689142796927
+              },
+              "250": {
+                "position_m": 0.015832165084489116,
+                "attitude_deg": 4.910551727990467,
+                "heading_deg": 0.6626378640682967
+              },
+              "500": {
+                "position_m": 0.0786208241036568,
+                "attitude_deg": 10.601771839077212,
+                "heading_deg": 1.754408736053335
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.003704648708381287,
+                "attitude_deg": 0.6037204353946686,
+                "heading_deg": 0.14497921492795046
+              },
+              "250": {
+                "position_m": 0.01353763588155747,
+                "attitude_deg": 3.49486969258516,
+                "heading_deg": 0.7095879904135206
+              },
+              "500": {
+                "position_m": 0.0636824770364617,
+                "attitude_deg": 9.247699851286058,
+                "heading_deg": 2.2905210620232146
+              }
+            }
+          }
+        },
+        "jana25": {
+          "windows": 19,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.007247156177850537,
+                "attitude_deg": 3.9633740372254276,
+                "heading_deg": 0.24016434881988796
+              },
+              "250": {
+                "position_m": 0.04785027186108175,
+                "attitude_deg": 20.086866967195785,
+                "heading_deg": 1.9219807973898184
+              },
+              "500": {
+                "position_m": 0.30584802011225315,
+                "attitude_deg": 40.94668841492725,
+                "heading_deg": 9.041256478282158
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.003325199935829214,
+                "attitude_deg": 1.396204555916922,
+                "heading_deg": 0.127765202414701
+              },
+              "250": {
+                "position_m": 0.016213418453812436,
+                "attitude_deg": 6.523236141115192,
+                "heading_deg": 0.6168155870276684
+              },
+              "500": {
+                "position_m": 0.09932540670771363,
+                "attitude_deg": 11.514150673560396,
+                "heading_deg": 2.1018497592897547
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.0029896720025968586,
+                "attitude_deg": 0.8559902108848029,
+                "heading_deg": 0.10513285957926898
+              },
+              "250": {
+                "position_m": 0.011208085924615401,
+                "attitude_deg": 3.4719994722642396,
+                "heading_deg": 0.2953155159315666
+              },
+              "500": {
+                "position_m": 0.05395421747416418,
+                "attitude_deg": 7.743959461179513,
+                "heading_deg": 1.243155102442994
+              }
+            }
+          }
+        },
+        "jana27": {
+          "windows": 21,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.00458524249382609,
+                "attitude_deg": 2.9129420771462358,
+                "heading_deg": 0.2668012805606175
+              },
+              "250": {
+                "position_m": 0.02379578930062313,
+                "attitude_deg": 15.088893022693163,
+                "heading_deg": 1.5306168174824426
+              },
+              "500": {
+                "position_m": 0.2045925983443623,
+                "attitude_deg": 30.74807989367722,
+                "heading_deg": 6.276109538256545
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.004982646770281053,
+                "attitude_deg": 2.422318792007294,
+                "heading_deg": 0.21482446368796854
+              },
+              "250": {
+                "position_m": 0.0261800475959302,
+                "attitude_deg": 13.193334890639182,
+                "heading_deg": 1.0844474029537652
+              },
+              "500": {
+                "position_m": 0.1946204561600662,
+                "attitude_deg": 32.79224487446773,
+                "heading_deg": 8.44275184898573
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.0044473407173135065,
+                "attitude_deg": 0.7779965123957302,
+                "heading_deg": 0.17307026010384483
+              },
+              "250": {
+                "position_m": 0.015006962311536944,
+                "attitude_deg": 4.454100793383053,
+                "heading_deg": 0.7118610708481921
+              },
+              "500": {
+                "position_m": 0.07500789057849837,
+                "attitude_deg": 13.401838409031596,
+                "heading_deg": 2.3425779766017096
+              }
+            }
+          }
+        },
+        "jana28": {
+          "windows": 20,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.0038350893163540158,
+                "attitude_deg": 2.96490911988548,
+                "heading_deg": 0.22770238940815835
+              },
+              "250": {
+                "position_m": 0.02567754409623328,
+                "attitude_deg": 15.33962328485674,
+                "heading_deg": 1.6017116852792885
+              },
+              "500": {
+                "position_m": 0.20945608615236405,
+                "attitude_deg": 35.01816220507423,
+                "heading_deg": 6.505513827142136
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0031495384968632874,
+                "attitude_deg": 1.1433334104547808,
+                "heading_deg": 0.17857126983701538
+              },
+              "250": {
+                "position_m": 0.015154524363002447,
+                "attitude_deg": 5.928628821128303,
+                "heading_deg": 0.5746929994566177
+              },
+              "500": {
+                "position_m": 0.09217139080705093,
+                "attitude_deg": 15.25576278948595,
+                "heading_deg": 1.9586229584098844
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.002981064138708045,
+                "attitude_deg": 0.9414230544546232,
+                "heading_deg": 0.15893416358866794
+              },
+              "250": {
+                "position_m": 0.01295456846188026,
+                "attitude_deg": 5.085533011795805,
+                "heading_deg": 0.4082003815874804
+              },
+              "500": {
+                "position_m": 0.08043450248031188,
+                "attitude_deg": 15.350134120418085,
+                "heading_deg": 1.3870195422108849
+              }
+            }
+          }
+        },
+        "jana29": {
+          "windows": 20,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.005588315789183712,
+                "attitude_deg": 3.6143700148149778,
+                "heading_deg": 0.2603059340054216
+              },
+              "250": {
+                "position_m": 0.033227304720572164,
+                "attitude_deg": 18.380159986070144,
+                "heading_deg": 2.1062003404763305
+              },
+              "500": {
+                "position_m": 0.25509677460296476,
+                "attitude_deg": 39.052579215128056,
+                "heading_deg": 7.936004325235931
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.00436731637138283,
+                "attitude_deg": 1.3960951689051422,
+                "heading_deg": 0.14191485115168925
+              },
+              "250": {
+                "position_m": 0.016566268360597648,
+                "attitude_deg": 7.029012423444049,
+                "heading_deg": 0.6855064804874078
+              },
+              "500": {
+                "position_m": 0.098095867634053,
+                "attitude_deg": 13.64698041190886,
+                "heading_deg": 2.1044569570375655
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.004246048772256107,
+                "attitude_deg": 0.7725373731331395,
+                "heading_deg": 0.10638474677864074
+              },
+              "250": {
+                "position_m": 0.013557784134728277,
+                "attitude_deg": 3.6684499082638458,
+                "heading_deg": 0.4102160302284874
+              },
+              "500": {
+                "position_m": 0.06021344643599397,
+                "attitude_deg": 11.354647115419537,
+                "heading_deg": 1.6282070868053566
+              }
+            }
+          }
+        },
+        "jana30": {
+          "windows": 19,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.005487118672228435,
+                "attitude_deg": 3.7226040243697374,
+                "heading_deg": 0.19560739520162218
+              },
+              "250": {
+                "position_m": 0.03925663458874339,
+                "attitude_deg": 18.49310939548659,
+                "heading_deg": 1.1554104325178725
+              },
+              "500": {
+                "position_m": 0.27154402667421873,
+                "attitude_deg": 37.72803684525102,
+                "heading_deg": 6.483894222378149
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0027946267081020173,
+                "attitude_deg": 1.7530847580855813,
+                "heading_deg": 0.12003378836665893
+              },
+              "250": {
+                "position_m": 0.01675491569006597,
+                "attitude_deg": 8.139914963191396,
+                "heading_deg": 0.6039002863269362
+              },
+              "500": {
+                "position_m": 0.11843061159013359,
+                "attitude_deg": 15.360537541775855,
+                "heading_deg": 2.0608457128743556
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.002517747010314967,
+                "attitude_deg": 0.7706948698927549,
+                "heading_deg": 0.11573574945258322
+              },
+              "250": {
+                "position_m": 0.0110933712698154,
+                "attitude_deg": 3.216973548248085,
+                "heading_deg": 0.4480052542971847
+              },
+              "500": {
+                "position_m": 0.055307215307408286,
+                "attitude_deg": 8.495243433660923,
+                "heading_deg": 1.4889615147053779
+              }
+            }
+          }
+        },
+        "jana32": {
+          "windows": 14,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.0029049005297511555,
+                "attitude_deg": 3.190180011339821,
+                "heading_deg": 0.18595421405282747
+              },
+              "250": {
+                "position_m": 0.020812644263860477,
+                "attitude_deg": 15.933012191348132,
+                "heading_deg": 1.2319903080650951
+              },
+              "500": {
+                "position_m": 0.20631791764158583,
+                "attitude_deg": 32.23384994495063,
+                "heading_deg": 4.401640798504351
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0031218316548220263,
+                "attitude_deg": 1.114571901943303,
+                "heading_deg": 0.1217095980250026
+              },
+              "250": {
+                "position_m": 0.014744641340800065,
+                "attitude_deg": 6.106714006113626,
+                "heading_deg": 0.33712970898083694
+              },
+              "500": {
+                "position_m": 0.0850323121270927,
+                "attitude_deg": 16.11532925115105,
+                "heading_deg": 1.2260400950880057
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.0028630478629194786,
+                "attitude_deg": 0.5498208678828359,
+                "heading_deg": 0.12015890671949205
+              },
+              "250": {
+                "position_m": 0.010729195478763895,
+                "attitude_deg": 2.7292752501040507,
+                "heading_deg": 0.3192439605141267
+              },
+              "500": {
+                "position_m": 0.04986630359511563,
+                "attitude_deg": 8.750092602061372,
+                "heading_deg": 1.1694783766185206
+              }
+            }
+          }
+        },
+        "jana33": {
+          "windows": 21,
+          "rmse": {
+            "frozen_studio": {
+              "100": {
+                "position_m": 0.002811342354937503,
+                "attitude_deg": 3.782922208756768,
+                "heading_deg": 0.14669812826955722
+              },
+              "250": {
+                "position_m": 0.02657216957978667,
+                "attitude_deg": 18.962474622891722,
+                "heading_deg": 1.1675662108705063
+              },
+              "500": {
+                "position_m": 0.25079871806058546,
+                "attitude_deg": 37.33246146124368,
+                "heading_deg": 4.866890453901427
+              }
+            },
+            "sparse_prefix": {
+              "100": {
+                "position_m": 0.0025243575983103935,
+                "attitude_deg": 0.9152773659066361,
+                "heading_deg": 0.09534456273534361
+              },
+              "250": {
+                "position_m": 0.013807097469059684,
+                "attitude_deg": 4.095430819417493,
+                "heading_deg": 0.2055754590689553
+              },
+              "500": {
+                "position_m": 0.07281486148187456,
+                "attitude_deg": 8.289497753277676,
+                "heading_deg": 0.5477628857842904
+              }
+            },
+            "sparse_recent": {
+              "100": {
+                "position_m": 0.002317571553481806,
+                "attitude_deg": 0.6364787918318248,
+                "heading_deg": 0.09531614342371231
+              },
+              "250": {
+                "position_m": 0.010365148207659112,
+                "attitude_deg": 2.193031995088046,
+                "heading_deg": 0.18165168883519917
+              },
+              "500": {
+                "position_m": 0.04548786684736178,
+                "attitude_deg": 5.557986769150158,
+                "heading_deg": 0.6165496527534057
+              }
+            }
+          }
+        }
+      }
+    },
+    "motor_1_forecast": {
+      "frozen_studio": {
+        "100": {
+          "observations": 76,
+          "rpm_rmse": 455.44169531834274
+        },
+        "250": {
+          "observations": 77,
+          "rpm_rmse": 340.16506389496465
+        },
+        "500": {
+          "observations": 86,
+          "rpm_rmse": 370.20592455008165
+        }
+      },
+      "sparse_prefix": {
+        "100": {
+          "observations": 76,
+          "rpm_rmse": 437.04735806820366
+        },
+        "250": {
+          "observations": 77,
+          "rpm_rmse": 223.51397193912868
+        },
+        "500": {
+          "observations": 86,
+          "rpm_rmse": 231.3500413350518
+        }
+      },
+      "sparse_recent": {
+        "100": {
+          "observations": 76,
+          "rpm_rmse": 420.66905743437894
+        },
+        "250": {
+          "observations": 77,
+          "rpm_rmse": 249.6737577305854
+        },
+        "500": {
+          "observations": 86,
+          "rpm_rmse": 277.49665503026455
+        }
+      }
+    },
+    "prefix_calibration": {
+      "jana20": {
+        "observations_by_motor": [
+          461,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          30068.77474890544,
+          30096.416730933677,
+          28817.97324773457,
+          31220.39586726334
+        ]
+      },
+      "jana23": {
+        "observations_by_motor": [
+          319,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29518.360518342648,
+          29845.39415006907,
+          28931.042182908892,
+          31005.869146045352
+        ]
+      },
+      "jana24": {
+        "observations_by_motor": [
+          0,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          28775.4610657744,
+          29191.771018101503,
+          28568.367195005947,
+          30388.598960458574
+        ]
+      },
+      "jana25": {
+        "observations_by_motor": [
+          0,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          28328.8897363208,
+          28738.738902895402,
+          28218.38515233442,
+          30084.62214977597
+        ]
+      },
+      "jana27": {
+        "observations_by_motor": [
+          409,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          30099.617299000143,
+          30293.51930305589,
+          30091.10838482409,
+          31466.442540995387
+        ]
+      },
+      "jana28": {
+        "observations_by_motor": [
+          376,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29431.04452226821,
+          29719.483547998298,
+          29271.351763531766,
+          31108.6487233417
+        ]
+      },
+      "jana29": {
+        "observations_by_motor": [
+          413,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29166.81774469803,
+          29620.582239590985,
+          28774.954597127653,
+          30728.393957670745
+        ]
+      },
+      "jana30": {
+        "observations_by_motor": [
+          260,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29002.67354482007,
+          29138.316720866114,
+          28421.952337516264,
+          30374.454376757203
+        ]
+      },
+      "jana32": {
+        "observations_by_motor": [
+          445,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          30121.552828509943,
+          30568.164736425577,
+          29867.045774085214,
+          31475.28244444707
+        ]
+      },
+      "jana33": {
+        "observations_by_motor": [
+          405,
+          507,
+          507,
+          507
+        ],
+        "reference_rpm_by_motor": [
+          29649.265336628127,
+          30091.543487649586,
+          29496.407782036993,
+          31218.060368487153
+        ]
+      }
+    },
+    "recorded_voltage_range_v": {
+      "jana20": [
+        3.7,
+        3.7
+      ],
+      "jana23": [
+        3.7,
+        3.7
+      ],
+      "jana24": [
+        3.7,
+        3.7
+      ],
+      "jana25": [
+        3.7,
+        3.7
+      ],
+      "jana27": [
+        3.7,
+        3.7
+      ],
+      "jana28": [
+        3.7,
+        3.7
+      ],
+      "jana29": [
+        3.7,
+        3.7
+      ],
+      "jana30": [
+        3.7,
+        3.7
+      ],
+      "jana32": [
+        3.7,
+        3.7
+      ],
+      "jana33": [
+        3.7,
+        3.7
+      ]
+    }
+  },
+  "export": {
+    "calibration_capture": "jana05",
+    "robot_sha256": "84f072dd0761efd4255a287b0d4b638be5cc875dd0f0d90e0127e9e9bdc5452c"
+  }
+}

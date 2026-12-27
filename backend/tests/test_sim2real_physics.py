@@ -18,7 +18,7 @@ import pytest
 from backend.catalog import get_default_robot, get_robot_by_id
 from backend.control.adaptive_control import derive_context_control_config
 from backend.physics.constants import FIXED_CONTROL_DT, G0, RHO_STD
-from backend.physics.control_mixer import ControlMixer
+from backend.physics.control_mixer import ControlMixer, compute_allocation_matrix
 from backend.physics.engine import PhysicsEngine
 from backend.physics.propulsion import motor_target_speed
 from backend.physics.sensors import SensorSuite
@@ -222,13 +222,15 @@ def test_nanobench_thrust_calibration_recovers_the_hover_force() -> None:
     assert calibrated.actuators[0].torque_coeff_kq == pytest.approx(reference.actuators[0].torque_coeff_kq * gain)
 
 
-def test_nanobench_rollout_fit_matches_production_dynamics() -> None:
+@pytest.mark.parametrize("flapping_moment", [None, (0.0012, 0.0017)])
+def test_nanobench_rollout_fit_matches_production_dynamics(flapping_moment) -> None:
     from backend.schemas.models import RobotSpec
     from backend.scripts.benchmark_nanobench import HORIZONS, SUBSTEPS, WIND, lab_environment
     from backend.scripts.refine_nanobench import SUBSTEP, BatchReplay, ReplayBatch, apply_parameters
 
     profile = ROOT / "docs/sim2real/nanobench.robotspec.json"
     reference = RobotSpec.model_validate_json(profile.read_text())
+    reference.rotor_flapping_moment_s = flapping_moment
     params = np.array([0.2, -0.3, 0.3, 0.2, 0.4, 0.5, 0.6])
     env = lab_environment()
     refined = apply_parameters(reference, params)
@@ -256,6 +258,200 @@ def test_nanobench_rollout_fit_matches_production_dynamics() -> None:
     assert np.linalg.norm(errors[..., :3], axis=-1).max() < 1e-3
     assert np.linalg.norm(errors[..., 3:9], axis=-1).max() < 2e-3
     assert np.linalg.norm(errors[..., 9:], axis=-1).max() < 2e-3
+
+
+@pytest.mark.parametrize(("decay_s", "tilt_only"), [(None, False), (0.12, False), (0.12, True)])
+def test_crazyflie_trim_uses_only_pre_handoff_poses(decay_s: float | None, tilt_only: bool) -> None:
+    from dataclasses import replace
+
+    from scipy.spatial.transform import Rotation
+
+    from backend.scripts.benchmark_crazyflie_dynamics import Flight, trim_per_thrust
+    from backend.scripts.benchmark_crazyflie_rpm import MotorCapture
+
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    robot.rotor_flapping_moment_s = (0.0012, 0.0017)
+    robot.angular_drag_nm_per_radps = (4e-5, 6e-5, 2e-5)
+    t = np.linspace(0, 0.5, 251)
+    pose_t = np.linspace(0, 0.5, 11)
+    motor_capture = MotorCapture(t, np.ones((len(t), 4)), np.ones((len(t), 4)),
+                                 np.ones(len(t), dtype=bool), np.zeros(len(t)), {})
+    rates = np.column_stack((np.zeros((len(t), 2)), 3.0 * t ** 2))
+    flight = Flight(motor_capture, rates, np.tile([0.6, 0.3, 0.0], (len(t), 1)),
+                    pose_t, np.zeros((len(pose_t), 3)), Rotation.identity(len(pose_t)))
+    handoff = 0.228
+    modified_yaw = np.where(pose_t > handoff, 0.8, 0.0)
+    modified = replace(flight, rotation=Rotation.from_euler("z", modified_yaw))
+    speeds = np.full((len(t), 4), 2000.0)
+    before = trim_per_thrust(flight, robot, Rotation.identity(), speeds, 0.05, handoff, decay_s=decay_s, tilt_only=tilt_only)
+    after = trim_per_thrust(modified, robot, Rotation.identity(), speeds, 0.05, handoff, decay_s=decay_s, tilt_only=tilt_only)
+    np.testing.assert_array_equal(before, after)
+    if tilt_only:
+        uniform = trim_per_thrust(flight, robot, Rotation.identity(), speeds, 0.05, handoff)
+        assert before[2] == pytest.approx(uniform[2])
+
+
+def test_crazyflie_thrust_calibration_uses_only_recent_airborne_samples() -> None:
+    from scipy.spatial.transform import Rotation
+
+    from backend.scripts.benchmark_crazyflie_dynamics import Flight
+    from backend.scripts.benchmark_crazyflie_force_trim import recent_thrust_scale
+    from backend.scripts.benchmark_crazyflie_rpm import MotorCapture
+    from backend.scripts.benchmark_crazyflie_sparse_rpm import MotorInputs
+
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    t = np.arange(12) / 20.0
+    speed = np.full((len(t), 4), 1800.0)
+    predicted = 1800.0 ** 2 * sum(motor.thrust_coeff_kt for motor in robot.actuators) / (robot.mass_kg + robot.payload_kg)
+    airborne = np.ones(len(t), dtype=bool)
+    airborne[7] = False
+    observed = np.where((t >= 0.15) & (t < 0.4) & airborne, 1.08 * predicted, 3.0 * predicted)
+    capture = MotorCapture(t, speed, speed, airborne, observed, {})
+    zeros = np.zeros((len(t), 3))
+    flight = Flight(capture, zeros, zeros, t, zeros, Rotation.identity(len(t)))
+    inputs = MotorInputs(t, speed, speed, np.ones_like(speed, dtype=bool), airborne, 0.0)
+
+    assert recent_thrust_scale(flight, robot, inputs, speed, 0.0, 0.4) == pytest.approx(1.08)
+
+
+def test_measured_rpm_replay_accepts_constant_voltage_and_skips_dropout() -> None:
+    from scipy.spatial.transform import Rotation
+
+    from backend.scripts.benchmark_crazyflie_aerodynamics import measured_rpm_windows
+    from backend.scripts.benchmark_crazyflie_dynamics import Flight
+    from backend.scripts.benchmark_crazyflie_rpm import MOTORS, MotorCapture
+
+    t = np.arange(8) * 0.125
+    signals = {"timestamp": t * 1000, "pm.vbatMV": np.full(len(t), 3800),
+               "stateEstimate.z": np.ones(len(t)), "acc.z": np.ones(len(t))}
+    for motor in MOTORS:
+        signals[f"pwm.{motor}_pwm"] = np.full(len(t), 42000)
+        signals[f"rpm.{motor}"] = np.full(len(t), 12000)
+    signals[f"rpm.{MOTORS[0]}"][2] = 0
+    events = {"fixedFrequency": signals}
+    with pytest.raises(ValueError, match="needs airborne motor and battery measurements"):
+        MotorCapture.from_events(events, "constant_voltage")
+
+    capture = MotorCapture.from_events(events, "constant_voltage", measured_rpm_only=True)
+    zeros = np.zeros((len(t), 3))
+    flight = Flight(capture, zeros, zeros, t, zeros, Rotation.identity(len(t)))
+    np.testing.assert_array_equal(measured_rpm_windows(flight, 0.25), [0.375, 0.625])
+
+
+def test_motor_speed_audit_recovers_half_speed_readings_without_editing_capture() -> None:
+    from scipy.spatial.transform import Rotation
+
+    from backend.scripts.benchmark_crazyflie_aerodynamics import audit_rpm
+    from backend.scripts.benchmark_crazyflie_dynamics import RAD_PER_RPM, Flight
+    from backend.scripts.benchmark_crazyflie_rpm import MotorCapture
+    from backend.scripts.benchmark_nanobench import CATALOG_TO_LOG_ORDER
+
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    motors = [robot.actuators[i] for i in CATALOG_TO_LOG_ORDER]
+    t = np.arange(8) * 0.125
+    target = np.full((len(t), 4), 0.65)
+    rpm = target * [motor.max_rpm for motor in motors]
+    total_thrust = np.sum((rpm * RAD_PER_RPM) ** 2 * [motor.thrust_coeff_kt for motor in motors], axis=1)
+    specific_force = total_thrust / (robot.mass_kg + robot.payload_kg)
+    observed = rpm.copy()
+    observed[:, 0] *= 0.5
+    capture = MotorCapture(t, target, observed, np.ones(len(t), dtype=bool), specific_force, {})
+    zeros = np.zeros((len(t), 3))
+    flight = Flight(capture, zeros, zeros, t, zeros, Rotation.identity(len(t)))
+
+    corrected, diagnostics = audit_rpm(flight, robot)
+    np.testing.assert_allclose(corrected, rpm)
+    np.testing.assert_allclose(capture.rpm[:, 0], rpm[:, 0] * 0.5)
+    assert diagnostics["rpm_scale_in_firmware_order"] == [2.0, 1.0, 1.0, 1.0]
+    assert diagnostics["audited_vertical_specific_force_rmse_mps2"] < 1e-8
+
+    capture.rpm = rpm
+    corrected, diagnostics = audit_rpm(flight, robot)
+    np.testing.assert_allclose(corrected, rpm)
+    assert diagnostics["rpm_scale_in_firmware_order"] == [1.0, 1.0, 1.0, 1.0]
+
+
+def test_sparse_gain_fit_uses_sibling_motors_and_excludes_future_observations() -> None:
+    from backend.scripts.benchmark_crazyflie_sparse_rpm import MotorInputs
+
+    t = np.arange(6, dtype=float)
+    reference = np.array([30000.0, 31000.0, 32000.0, 33000.0])
+    state = np.full((len(t), 4), 0.65)
+    available = np.ones_like(state, dtype=bool)
+    available[:, 0] = False
+    rpm = state * (reference * 0.9)
+    inputs = MotorInputs(t, state, rpm.copy(), available, np.ones(len(t), dtype=bool), 1.0)
+    inputs.rpm[t >= 3.0] *= 2.0
+
+    result, counts = inputs.gains(available, reference, 0.0, 3.0)
+    np.testing.assert_allclose(result, reference * 0.9)
+    np.testing.assert_array_equal(counts, [0, 3, 3, 3])
+    fallback, _ = inputs.gains(np.zeros_like(available), reference, 0.0, 3.0)
+    np.testing.assert_array_equal(fallback, reference)
+
+
+def test_command_windows_accept_pwm_with_missing_rpm_channels() -> None:
+    from scipy.spatial.transform import Rotation
+
+    from backend.scripts.benchmark_crazyflie_aerodynamics import covered_windows, measured_rpm_windows
+    from backend.scripts.benchmark_crazyflie_dynamics import Flight
+    from backend.scripts.benchmark_crazyflie_rpm import MOTORS, MotorCapture
+
+    t = np.arange(8) * 0.125
+    signals = {"timestamp": t * 1000, "pm.vbatMV": np.full(len(t), 3700),
+               "stateEstimate.z": np.ones(len(t)), "acc.z": np.ones(len(t))}
+    for motor in MOTORS:
+        signals[f"pwm.{motor}_pwm"] = np.full(len(t), 42000)
+
+    capture = MotorCapture.from_events({"fixedFrequency": signals}, "no_tachometer", command_replay=True)
+    zeros = np.zeros((len(t), 3))
+    flight = Flight(capture, zeros, zeros, t, zeros, Rotation.identity(len(t)))
+    assert len(measured_rpm_windows(flight, 0.5)) == 0
+    np.testing.assert_array_equal(covered_windows(flight, 0.5, capture.command_airborne, 0.125), [0.125])
+
+
+@pytest.mark.parametrize("robot_id", ["crazyflie_21", "crazyflie_21_brushless"])
+def test_crazyflie_yaw_reaction_matches_firmware_motor_positions(robot_id: str) -> None:
+    from backend.scripts.benchmark_nanobench import CATALOG_TO_LOG_ORDER
+
+    robot = get_robot_by_id(robot_id)
+    assert robot is not None
+    engine = PhysicsEngine(robot, _flat_env())
+    axes = np.sign([robot.actuators[i].position[:2] for i in CATALOG_TO_LOG_ORDER])
+    np.testing.assert_array_equal(axes, [[1, -1], [-1, -1], [-1, 1], [1, 1]])
+    spins = [robot.actuators[i].spin_direction for i in CATALOG_TO_LOG_ORDER]
+    np.testing.assert_array_equal(spins, [1, -1, 1, -1])
+    allocation, _ = compute_allocation_matrix(robot)
+    np.testing.assert_array_equal(np.sign(allocation[5, CATALOG_TO_LOG_ORDER]), [-1, 1, -1, 1])
+
+    yaw_moments = []
+    for index in CATALOG_TO_LOG_ORDER:
+        rotor_speeds = np.zeros(4)
+        rotor_speeds[index] = 1000.0
+        _, torque, _ = engine._compute_forces_and_torques(
+            engine.pos, engine.vel, engine.quat, engine.omega, rotor_speeds, np.zeros(3),
+        )
+        yaw_moments.append(torque[2])
+    np.testing.assert_array_equal(np.sign(yaw_moments), [-1, 1, -1, 1])
+
+
+def test_rate_controller_uses_validated_small_airframe_inertia() -> None:
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    robot.control_profile = {**(robot.control_profile or {}), "rate_ki": 0.0, "rate_kd": 0.0}
+    engine = PhysicsEngine(robot, _flat_env())
+    action = np.array([0.0, 0.0, 0.0, 0.02])
+
+    for scale in (1.0, 2.0):
+        scaled = robot.model_copy(update={"inertia_matrix": (np.asarray(robot.inertia_matrix) * scale).tolist()})
+        engine.set_robot(scaled)
+        commands = engine.mixer.mix(action, engine.quat, engine.omega, FIXED_CONTROL_DT)
+        yaw_torque = engine.mixer.B[5] @ np.square(commands)
+        requested = engine._I[2, 2] * engine.mixer.rate_kp[2] * engine.mixer.max_rate_rads[2] * action[3]
+        assert yaw_torque == pytest.approx(requested, rel=1e-6)
 
 
 @pytest.mark.parametrize("mode", ["ctbr", "attitude"])

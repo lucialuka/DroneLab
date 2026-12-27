@@ -466,7 +466,7 @@ export function UserGuideModal({
               </div>
               <div>
                 <div className="font-serif-display text-[15px] leading-tight tracking-tight text-ink">
-                  DroneLab Guide
+                  DroneLab Guide <span className="font-mono text-[10px] text-faint">v{__DRONELAB_VERSION__}</span>
                 </div>
                 <div className="font-mono text-[10px] tracking-wide text-faint">
                   {visitedIds.size}/{GUIDE_CHAPTERS.length} chapters · {progressPct}%

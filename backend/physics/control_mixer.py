@@ -94,7 +94,7 @@ def compute_allocation_matrix(robot: RobotSpec, *, rotor_density_scale: float = 
             q_max *= rotor_density_scale
         if act.type in ("rotor", "thruster"):
             force_vec = f_max * axis
-            torque_vec = np.cross(pos, force_vec) + float(act.spin_direction) * q_max * axis
+            torque_vec = np.cross(pos, force_vec) + act.drag_torque_sign * q_max * axis
             B[0:3, i] = force_vec
             B[3:6, i] = torque_vec
         elif act.type == "wheel":
@@ -223,6 +223,7 @@ class ControlMixer:
         self.n_actuators = len(robot.actuators)
         self._rotor_density_scale = 1.0
         self._weight_n = max(MIN_ROBOT_MASS_KG, robot.mass_kg + robot.payload_kg) * G0
+        self._inertia_diagonal_kgm2: Optional[np.ndarray] = None
         self._rebuild_allocation()
         # Platform-specific control engineering profile with safe defaults
         cp = robot.control_profile if isinstance(robot.control_profile, dict) else {}
@@ -263,11 +264,15 @@ class ControlMixer:
             self._B_att_pinv = np.zeros((0, 6), dtype=np.float64)
             self._B_pinv = np.zeros((0, 6), dtype=np.float64)
 
-    def set_flight_environment(self, weight_n: float, rotor_density_scale: float) -> None:
+    def set_flight_environment(
+        self, weight_n: float, rotor_density_scale: float, *, inertia_diagonal_kgm2: Optional[np.ndarray] = None,
+    ) -> None:
         """Match thrust and torque requests to the local plant in wrench-based flight modes."""
         if self.robot.control_mode not in ("ctbr", "attitude"):
             return
         self._weight_n = weight_n
+        if inertia_diagonal_kgm2 is not None:
+            self._inertia_diagonal_kgm2 = inertia_diagonal_kgm2
         if rotor_density_scale != self._rotor_density_scale:
             self._rotor_density_scale = rotor_density_scale
             self._rebuild_allocation()
@@ -321,7 +326,9 @@ class ControlMixer:
         omega: np.ndarray,
         dt: float,
     ) -> np.ndarray:
-        I_diag = np.maximum(np.diag(np.array(self.robot.inertia_matrix, dtype=np.float64)), 1e-4)
+        inertia = self._inertia_diagonal_kgm2
+        if inertia is None:
+            inertia = np.maximum(np.diag(np.array(self.robot.inertia_matrix, dtype=np.float64)), 1e-4)
         err = desired_rates - omega
         # Anti-windup: freeze integrator accumulation on saturated axes (still allow unwinding)
         for ax in range(3):
@@ -334,7 +341,7 @@ class ControlMixer:
         alpha_d = dt / (self._d_lpf_tau_s + max(dt, 1e-6))
         self._d_err_filt = self._d_err_filt + alpha_d * (raw_d_err - self._d_err_filt)
 
-        tau_des = I_diag * (
+        tau_des = inertia * (
             self.rate_kp * err
             + self.rate_ki * self._rate_integral
             + self.rate_kd * self._d_err_filt
@@ -544,7 +551,7 @@ class ControlMixer:
             for i, act in enumerate(self.robot.actuators[: len(base)]):
                 py_sign = 1.0 if act.position[0] < 0 else -1.0
                 rl_sign = 1.0 if act.position[1] < 0 else -1.0
-                yw_sign = float(act.spin_direction)
+                yw_sign = act.drag_torque_sign
                 base[i] = float(np.clip(throttle + 0.25 * py_sign * pitch + 0.25 * rl_sign * roll + 0.2 * yw_sign * yaw, -1.0, 1.0))
             return base
         # ctbr / attitude: W (+pitch) pitches nose forward, D (+roll) banks right

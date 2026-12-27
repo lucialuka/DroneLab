@@ -195,6 +195,8 @@ def fit_profile(segments: list[FlightSegment], stock: RobotSpec, env: Environmen
         act = stock.actuators[catalog_i].model_copy(deep=True)
         act.id = f"m{i + 1}"
         act.name = f"Rotor {i + 1}"
+        # Preserve the calibrated NanoBench profile convention for archived replay comparisons.
+        act.reaction_torque_direction = None
         act.spin_direction = int(CALIBRATION_SPIN[i])
         act.pwm_speed_exponent = PWM_EXPONENT
         act.motor_time_constant_s = MOTOR_LAG_S

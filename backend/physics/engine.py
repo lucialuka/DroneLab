@@ -434,6 +434,7 @@ class PhysicsEngine:
     def _sync_flight_allocator(self) -> None:
         self.mixer.set_flight_environment(
             self.total_mass * self.env.physics.gravity_mps2, self._rotor_density_scale(),
+            inertia_diagonal_kgm2=np.diag(self._I),
         )
 
     def set_include_thermo_obs(self, enabled: bool) -> None:
@@ -887,6 +888,8 @@ class PhysicsEngine:
         agl = max(0.05, float(pos[2]) - th)
         v_air_world = vel - wind_world
         v_air_body = R_T @ v_air_world
+        moment_coeffs = self.robot.rotor_flapping_moment_s
+        flapping_moment = None if moment_coeffs is None else np.array([*moment_coeffs, 0.0], dtype=np.float64)
 
         # Actuator forces / torques
         for i, act in enumerate(self.robot.actuators):
@@ -956,7 +959,9 @@ class PhysicsEngine:
                     d_prop = max(0.05, float(act.prop_diameter_m))
                     v_h = np.array([float(v_air_body[0]), float(v_air_body[1]), 0.0], dtype=np.float64)
                     # ENU right-handed: cross([vx, vy, 0], [0, 0, 1]) = [vy, -vx, 0] -> nose pitch-up (-tau_y) for +vx
-                    tau_flap_b = (0.08 * k_flapping * abs(thrust) * d_prop) * np.cross(v_h, axis)
+                    moment_gain = (0.08 * k_flapping * abs(thrust) * d_prop if flapping_moment is None
+                                   else flapping_moment * abs(thrust))
+                    tau_flap_b = moment_gain * np.cross(v_h, axis)
                     tau_flap_b = np.clip(tau_flap_b, -15.0, 15.0)
                     if np.all(np.isfinite(tau_flap_b)):
                         tau_body += tau_flap_b
@@ -969,7 +974,7 @@ class PhysicsEngine:
                             tau_gyro = np.clip(-np.cross(omega, h_rotor), -20.0, 20.0)
                             if np.all(np.isfinite(tau_gyro)):
                                 tau_body += tau_gyro
-                tau_body += np.cross(r_arm, f_b) + float(act.spin_direction) * drag_q * axis
+                tau_body += np.cross(r_arm, f_b) + act.drag_torque_sign * drag_q * axis
 
                 # Electrical motor power: mechanical + temperature-dependent copper loss + core loss
                 mech_p = abs(drag_q * w_m)
