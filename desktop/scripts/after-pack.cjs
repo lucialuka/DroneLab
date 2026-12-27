@@ -25,6 +25,8 @@ exports.default = async function afterPack(context) {
   const staged = path.join(stage, path.basename(appPath));
   try {
     execFileSync('ditto', [appPath, staged], { stdio: 'inherit' });
+    // HFS+ disk images convert hidden file flags into FinderInfo attributes.
+    execFileSync('chflags', ['-R', 'nohidden', staged], { stdio: 'inherit' });
     execFileSync('xattr', ['-cr', staged], { stdio: 'inherit' });
     // Ad-hoc signature so unsigned builds still open on Apple Silicon. A Developer ID
     // identity, when configured, re-signs over this afterwards.
