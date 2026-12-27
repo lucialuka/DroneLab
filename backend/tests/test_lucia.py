@@ -31,8 +31,9 @@ def of(evs: List[Dict[str, Any]], kind: str) -> List[Dict[str, Any]]:
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch):
     monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "off")
+    monkeypatch.setenv("DRONELAB_LUCAGATE_URL", "off")
     monkeypatch.setenv("DRONELAB_LOCAL_LLM_AUTODETECT", "0")
-    for name in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "DRONELAB_PUBLIC_MODE", "LUCIA_RELAY_ENABLED"):
+    for name in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "DRONELAB_PUBLIC_MODE", "LUCIA_RELAY_ENABLED", "LUCAGATE_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     llm.clear_relay_health_cache()
     llm.clear_local_llm_cache()
@@ -250,11 +251,11 @@ def test_relay_answers_without_exposing_keys_and_is_rate_limited(client, monkeyp
     monkeypatch.setenv("LUCIA_RELAY_PER_MIN", "2")
     calls: List[Dict[str, Any]] = []
 
-    async def fake_call_role(role, **kwargs):
-        calls.append(kwargs)
-        return {"ok": True, "text": f"echo {secret}", "model": "nvidia/nemotron:free", "provider": "openrouter"}
+    async def fake_lucagate(role, system, user, history, effort, max_tokens, timeout_s):
+        calls.append({"role": role, "user": user, "allow_paid": False})
+        return {"ok": True, "text": f"echo {secret}", "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"}
 
-    monkeypatch.setattr(relay, "call_role", fake_call_role)
+    monkeypatch.setattr(llm, "_lucagate_complete", fake_lucagate)
     body = {"role": "builder", "model": "openai/expensive", "messages": [{"role": "user", "content": "hi"}]}
     first = client.post("/api/relay/v1/chat", json=body)
     assert first.status_code == 200

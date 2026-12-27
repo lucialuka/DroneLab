@@ -41,8 +41,8 @@ function connectionLabel(status: LuciaStatus | null): string {
   if (status.connection === 'local') {
     return models[0] ? `Local LLM · ${models[0]}` : `Local · ${status.provider}`
   }
-  if (status.connection === 'relay') {
-    return models[0] ? `Free · via DroneLab (${models[0]})` : 'Free · via DroneLab'
+  if (status.connection === 'lucagate' || status.connection === 'relay') {
+    return models[0] ? `Free · LucaGate (${models[0]})` : 'Free · LucaGate'
   }
   if (status.connection === 'triad') {
     if (status.public_mode) return models[0] ? `Free · ${models[0]}` : 'Free · hosted'

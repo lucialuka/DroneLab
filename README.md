@@ -133,7 +133,7 @@ Open the studio, hit **Start Preview** (or press `M`), and take the sticks:
 
 ## 🤖 Ask Lucia Anything
 
-Lucia lives in the right-hand panel. She handles common workspace commands locally and can use the DroneLab relay or your own API key for open-ended help. Try asking her:
+Lucia lives in the right-hand panel. She handles common workspace commands locally. Free default requests go through LucaGate; you can also use your own API key for open-ended help. Try asking her:
 
 > *"Design a light 5-inch racing quad with a 4S pack."*  
 > *"Make it foggy with 8 m/s crosswind."*  

@@ -353,15 +353,19 @@ class AIProviderStore:
                 "label": defaults["label"],
             }
 
-        mode = "triad" if public else self.get_mode()
+        mode = "lucagate" if public else self.get_mode()
         return {
             "mode": mode,
             "public_mode": public,
-            "active_provider": "triad" if public else self.get_active_provider(),
+            "active_provider": "lucagate" if public else self.get_active_provider(),
             "active_model": (
-                DEFAULT_NVIDIA_MODEL
-                if mode == "triad"
-                else (self.get_active_model() or providers_out.get(self.get_active_provider(), {}).get("model"))
+                "lucia"
+                if public
+                else (
+                    DEFAULT_NVIDIA_MODEL
+                    if mode == "triad"
+                    else (self.get_active_model() or providers_out.get(self.get_active_provider(), {}).get("model"))
+                )
             ),
             "triad": self.build_triad_routes(),
             "providers": providers_out,
@@ -567,8 +571,9 @@ async def chat_completion(
     else:
         api_key, _ = store.resolve_api_key(p)
 
-    # Ollama / custom local endpoint can run without an API key
-    if not api_key and p not in ("ollama", "custom"):
+    # Ollama / custom local endpoint can run without an API key.
+    # Free LucaGate also accepts unauthenticated desktop traffic on /api/free.
+    if not api_key and p not in ("ollama", "custom", "lucagate"):
         return {
             "ok": False,
             "text": "",
@@ -804,7 +809,7 @@ async def chat_completion(
                 text = str(msg.get("content") or "").strip()
                 if p == "lucagate":
                     eff_model = resp.headers.get("X-LucaGate-Model") or eff_model
-                elif not text:
+                if not text:
                     # Handle reasoning models (DeepSeek-V4.1-Flash uses `reasoning`, NVIDIA uses `reasoning_content`)
                     rc = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
                     if not rc and isinstance(msg.get("reasoning_details"), list):

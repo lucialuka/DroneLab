@@ -55,9 +55,12 @@ def _clean_caches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         "QWEN_API_KEY",
         "DRONELAB_LUCIA_RELAY_FALLBACK_URLS",
         "DRONELAB_LOCAL_LLM_URL",
+        "LUCAGATE_API_KEY",
+        "GATEWAY_API_KEY",
     ):
         monkeypatch.delenv(env_key, raising=False)
     monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "off")
+    monkeypatch.setenv("DRONELAB_LUCAGATE_URL", "off")
     monkeypatch.setenv("DRONELAB_LOCAL_LLM_AUTODETECT", "0")
 
     isolated_store = AIProviderStore(config_path=tmp_path / "providers.json")
@@ -576,11 +579,12 @@ def test_resolve_connection_auto_falls_back_to_connected_oauth(monkeypatch: pyte
         {"access_token": "test-gemini-tok", "expires_in": 3600},
         activate=False,
     )
+    # Free default stays on the relay/LucaGate path; OAuth is used only after Sign in.
     # Provider store is still in triad mode without API keys
     assert providers.get_provider_store().get_mode() == "triad"
     conn = llm.resolve_connection()
-    assert conn.kind == "oauth"
-    assert conn.provider == "google_gemini"
+    assert conn.kind == "relay"
+    assert conn.provider == ""
 
 
 def test_agent_relay_404_tries_local_oauth_before_offline(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -613,12 +617,10 @@ def test_agent_relay_404_tries_local_oauth_before_offline(monkeypatch: pytest.Mo
     with TestClient(app):
         evts = asyncio.run(run())
 
-    notices = [e["text"] for e in evts if e["type"] == "notice"]
-    assert any("unreachable" in n.lower() and "DRONELAB_LUCIA_RELAY_URL" in n for n in notices)
-    assert any(c.startswith("oauth:openai_codex") for c in seen_connections)
-    msgs = [e["text"] for e in evts if e["type"] == "message"]
-    assert msgs == ["Answered via local OAuth."]
-    assert evts[-1]["offline"] is False
+    # Free default does not silently switch to a signed-in OAuth account.
+    assert seen_connections == ["relay:triad"] or seen_connections[0].startswith("relay:")
+    assert not any(c.startswith("oauth:") for c in seen_connections)
+    assert evts[-1]["offline"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -833,8 +835,26 @@ def test_resolve_connection_uses_non_triad_env_keys_before_relay(monkeypatch: py
     monkeypatch.setenv("DRONELAB_LUCIA_RELAY_URL", "https://dead.example.test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key-1234567890")
     conn = llm.resolve_connection()
-    assert conn.kind == "byok"
-    assert conn.provider == "anthropic"
+    assert conn.kind == "relay"
+    assert conn.provider == ""
+
+
+def test_default_free_lucia_routes_through_lucagate(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DRONELAB_LUCAGATE_URL", raising=False)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-should-not-be-used-for-free")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-should-not-be-used-for-free")
+    conn = llm.resolve_connection()
+    assert conn.kind == "lucagate"
+    assert conn.model == "lucia"
+    assert conn.base_url == "https://lucialuka-lucagate.hf.space"
+
+
+def test_public_mode_lucia_uses_lucagate(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DRONELAB_PUBLIC_MODE", "1")
+    monkeypatch.delenv("DRONELAB_LUCAGATE_URL", raising=False)
+    conn = llm.resolve_connection()
+    assert conn.kind == "lucagate"
+    assert llm.resolve_fallback_connections(exclude=conn) == []
 
 
 def test_byok_failure_falls_back_to_configured_triad(monkeypatch: pytest.MonkeyPatch) -> None:

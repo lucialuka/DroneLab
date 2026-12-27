@@ -44,7 +44,7 @@ def test_public_mode_health_hides_paths_and_key_prefixes(monkeypatch):
         assert res.headers.get("x-content-type-options") == "nosniff"
 
 
-def test_public_mode_ai_status_shows_triad_without_secrets(monkeypatch):
+def test_public_mode_ai_status_shows_lucagate_without_secrets(monkeypatch):
     fake_nv = "nvapi-PUBLIC_STATUS_SECRET_1234567890"
     fake_or = "sk-or-v1-PUBLIC_STATUS_SECRET_0987654321"
     monkeypatch.setenv("DRONELAB_PUBLIC_MODE", "1")
@@ -58,7 +58,8 @@ def test_public_mode_ai_status_shows_triad_without_secrets(monkeypatch):
         raw = res.text
 
         assert data["public_mode"] is True
-        assert data["mode"] == "triad"
+        assert data["mode"] == "lucagate"
+        assert data["active_provider"] == "lucagate"
         assert data["oauth"] == {}
         assert data["triad"]["nemotron_ultra"]["configured"] is True
         assert data["triad"]["muse_ember"]["configured"] is True

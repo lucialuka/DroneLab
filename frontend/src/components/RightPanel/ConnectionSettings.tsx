@@ -262,8 +262,8 @@ export function ConnectionSettings() {
   }
 
   const freeNote = aiStatus.public_mode
-    ? 'Free hosted Lucia combines Nemotron 3.5 Super VL, Lightning, and DeepSeek. Rate limits apply and keys stay on the server.'
-    : 'Default routing automatically tries configured API keys, connected OAuth accounts, local Ollama / LM Studio, and any reachable relay — falling back cleanly to the built-in local assistant.'
+    ? 'Free hosted Lucia routes through LucaGate. OpenRouter free models are tried first, then other free-tier providers. Limit: 1,000,000 tokens per minute. Keys stay on the gateway.'
+    : 'Default free Lucia routes through LucaGate with OpenRouter free models first. Bring-your-own-key and sign-in stay optional. Rate limit: 1,000,000 tokens per minute.'
 
   return (
     <div className="max-h-[60%] shrink-0 overflow-y-auto border-b border-white/10 bg-panel p-3 text-[12px]">

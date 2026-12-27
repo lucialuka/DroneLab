@@ -842,7 +842,7 @@ export interface AIOAuthStatus {
 }
 
 export interface AIStatus {
-  mode: 'triad' | 'byok' | 'oauth'
+  mode: 'triad' | 'byok' | 'oauth' | 'lucagate'
   active_provider: string
   active_model?: string | null
   triad: Record<string, { configured: boolean; model: string; provider: string; label?: string; fallback?: boolean; status?: string }>

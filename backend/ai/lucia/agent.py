@@ -367,7 +367,7 @@ class LuciaRun:
                 err = get_provider_store().redact(str(res.get("error") or "")).strip()
                 if res.get("ok"):
                     notes[role] = text[:1500]
-                elif connection.kind == "relay" and _is_relay_unreachable(err):
+                elif connection.kind in ("relay", "lucagate") and _is_relay_unreachable(err):
                     relay_down_reason = relay_down_reason or err
                 yield _sse({"type": "advisor", "role": role, "status": "done" if res.get("ok") else "failed",
                             "model": llm.short_model(res.get("model") or llm.ROLE_NAMES[role]), "text": text[:600]})
@@ -420,6 +420,12 @@ class LuciaRun:
                     skip_dead_relay = True
                     self.fallback = True
                     self._relay_failed_reason = str(cached.get("detail") or "relay is unreachable")
+            elif connection.kind == "lucagate":
+                health = await llm.check_lucagate_health()
+                if not health.get("reachable"):
+                    skip_dead_relay = True
+                    self.fallback = True
+                    self._relay_failed_reason = str(health.get("detail") or "LucaGate is unreachable")
 
             if not skip_dead_relay:
                 async for item in self._agent_loop(connection, message, attached, context):
@@ -433,14 +439,13 @@ class LuciaRun:
                         alts.append(local_conn)
 
                 if alts:
-                    if connection.kind == "relay":
-                        reason = self._relay_failed_reason or "relay returned 404 or is unreachable"
+                    if connection.kind in ("relay", "lucagate"):
+                        reason = self._relay_failed_reason or "the free service is unreachable"
                         yield _sse({
                             "type": "notice",
                             "text": (
-                                f"Hosted Lucia relay is unreachable ({reason}); switching to local "
-                                f"{alts[0].kind} ({alts[0].provider or 'triad'}). "
-                                "Set DRONELAB_LUCIA_RELAY_URL to use a custom relay."
+                                f"Free Lucia via LucaGate is unreachable ({reason}); switching to local "
+                                f"{alts[0].kind} ({alts[0].provider or 'assistant'})."
                             ),
                         })
                     for alt in alts:

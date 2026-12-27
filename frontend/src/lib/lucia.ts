@@ -18,7 +18,7 @@ export const EFFORT_OPTIONS: { value: LuciaEffort; label: string }[] = [
 
 export interface LuciaStatus {
   name?: string
-  connection: 'triad' | 'byok' | 'oauth' | 'local' | 'relay' | 'offline'
+  connection: 'triad' | 'byok' | 'oauth' | 'local' | 'relay' | 'lucagate' | 'offline'
   provider: string
   models: string[]
   active_models?: string[]

@@ -114,6 +114,7 @@ _KEY_ENV_MAP: Dict[str, str] = {
     "openai": "OPENAI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "qwen": "QWEN_API_KEY",
+    "lucagate": "LUCAGATE_API_KEY",
     "google_maps": "GOOGLE_MAPS_API_KEY",
 }
 

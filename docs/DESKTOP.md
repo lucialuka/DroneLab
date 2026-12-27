@@ -34,11 +34,11 @@ Lucia is the agent in the right panel. She can import CAD files, edit the robot 
 
 Reasoning effort is Medium, High, Extra high, or Max.
 
-Without your own key, Lucia is free and requests go through the DroneLab relay. The relay keeps the owner's provider keys on the server. You can still add your own key, or sign in, from the connection settings in the Lucia panel.
+Without your own key, Lucia is free. Desktop and the hosted website send those default requests through LucaGate at `https://lucialuka-lucagate.hf.space`. LucaGate uses the owner's free-tier keys, prefers OpenRouter `:free` models, then other free providers, and caps traffic at 1,000,000 tokens per minute. You can still add your own key, or sign in, from the connection settings in the Lucia panel.
 
-The relay address is baked in at release time from the repository variable `DRONELAB_LUCIA_RELAY_URL`. Until that service is deployed, free Lucia falls back to direct commands.
+Older desktop builds that still call the DroneLab relay are proxied to the same LucaGate path.
 
-To use LucaGate, open Lucia’s connection settings, choose **My key**, and select **LucaGate**. Enter your gateway key, select **Save and use**, and then **Test**. DroneLab sends chat requests to the `lucia` alias at `https://lucialuka-lucagate.hf.space/v1` by default. For a self-hosted gateway, enter its API base URL ending in `/v1`. [LucaGate API](https://lucialuka-lucagate.hf.space/)
+To use your own LucaGate key, open Lucia’s connection settings, choose **My key**, and select **LucaGate**. Enter your gateway key, select **Save and use**, and then **Test**. [LucaGate API](https://lucialuka-lucagate.hf.space/)
 
 ## Releasing
 
@@ -72,4 +72,4 @@ The packaged app carries `resources/engine/{python,app,ui}`. Development uses `d
 - *The studio stays on the splash screen*: use **Retry** on the splash screen, then open the logs folder.
 - *Gatekeeper blocks launch*: see Install above.
 - *`codesign --verify --deep --strict` fails on a copy sitting in iCloud Desktop*: File Provider can put `com.apple.FinderInfo` back on that copy. Check the app inside the DMG, or copy the app to `/tmp` and verify that copy.
-- *Lucia says the free service is unreachable*: add your own key, or wait until the relay host is deployed.
+- *Lucia says the free service is unreachable*: add your own key, or wait until LucaGate is reachable.

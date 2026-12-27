@@ -65,7 +65,13 @@ async def status() -> Dict[str, Any]:
     )
     local_llm_detected = False
 
-    if connection.kind == "relay":
+    if connection.kind == "lucagate":
+        health = await llm.check_lucagate_health()
+        reachable = bool(health.get("reachable"))
+        models = ["Nemotron 3 Ultra Free", "Nemotron 3.5 Super VL Free", "GLM 5.3 Free"]
+        active_models = [llm.short_model(m) for m in (health.get("models") or [])] or models
+        detail = str(health.get("detail") or "Free Lucia routes through LucaGate.")
+    elif connection.kind == "relay":
         health = await llm.check_relay_health()
         reachable = bool(health.get("reachable"))
         if not reachable and not is_public_mode():

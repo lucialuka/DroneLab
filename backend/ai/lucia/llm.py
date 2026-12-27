@@ -1,10 +1,11 @@
 """Where Lucia's reasoning comes from.
 
-triad    the user's own NVIDIA / OpenRouter keys (or server keys when hosted)
+lucagate the free default: LucaGate spends the owner's free-tier keys
+triad    the user's own NVIDIA / OpenRouter keys
 byok     one provider the user chose with their own key (or configured env key)
 oauth    ChatGPT or Gemini sign-in
 local    auto-detected local Ollama / LM Studio OpenAI-compatible runtime
-relay    the hosted DroneLab relay: free, no key on this machine
+relay    legacy hosted relay, now a LucaGate proxy for older desktop builds
 offline  no model reachable; Lucia runs its built-in local assistant & commands
 """
 
@@ -26,7 +27,14 @@ from backend.ai.providers import chat_completion, get_provider_store
 from backend.config import is_public_mode
 
 DEFAULT_RELAY_URL = "https://dronelab-web.lucaf.me"
+DEFAULT_LUCAGATE_URL = "https://lucialuka-lucagate.hf.space"
 RELAY_URL_FILE = Path(__file__).with_name("relay_url.txt")
+LUCAGATE_ROLE_MODELS = {
+    "analyst": "lucia-analyst",
+    "math": "lucia-math",
+    "builder": "lucia-builder",
+    "critic": "lucia-math",
+}
 
 ROLE_NAMES = {
     "analyst": "DeepSeek-V4.1-Flash",
@@ -284,7 +292,7 @@ class Connection:
 
     @property
     def uses_triad(self) -> bool:
-        return self.kind in ("triad", "relay")
+        return self.kind in ("triad", "relay", "lucagate")
 
 
 def local_llm_autodetect_enabled() -> bool:
@@ -395,12 +403,30 @@ def _configured_other_byok_connections() -> List[Connection]:
     return out
 
 
+def lucagate_url() -> str:
+    raw = os.getenv("DRONELAB_LUCAGATE_URL")
+    if raw is not None and raw.strip().lower() in _DISABLED_VALUES:
+        return ""
+    return (raw or DEFAULT_LUCAGATE_URL).strip().rstrip("/")
+
+
+def lucagate_api_key() -> str:
+    return (os.getenv("LUCAGATE_API_KEY") or os.getenv("GATEWAY_API_KEY") or "").strip()
+
+
+def free_lucagate_connection() -> Connection:
+    return Connection("lucagate", "lucagate", "lucia", base_url=lucagate_url())
+
+
 def resolve_connection() -> Connection:
-    """Priority: explicit BYOK/OAuth -> Triad keys -> connected OAuth -> other BYOK/env keys -> Relay -> Offline."""
+    """Priority: explicit BYOK/OAuth -> free LucaGate -> Offline.
+
+    Default/free Lucia never spends a user's own keys. BYOK and OAuth stay
+    available only after the user chooses them.
+    """
     store = get_provider_store()
-    has_triad_keys = bool(available_routes("builder", allow_paid=paid_allowed_on_server()))
     if is_public_mode():
-        return Connection("triad" if has_triad_keys else "offline")
+        return free_lucagate_connection() if lucagate_url() else Connection("offline")
     mode = store.get_mode()
     active = store.get_active_provider()
     if mode == "byok" and active != "triad":
@@ -411,30 +437,26 @@ def resolve_connection() -> Connection:
                 "byok",
                 active,
                 store.get_active_model() or entry["model"],
-                base_url=entry["base_url"] if active in ("ollama", "custom") else "",
+                base_url=entry["base_url"] if active in ("ollama", "custom", "lucagate") else "",
             )
     if mode == "oauth" and active in ("openai_codex", "google_gemini"):
         status = get_oauth_manager().get_public_status().get(active, {})
         if status.get("connected"):
             return Connection("oauth", active, store.get_active_model())
-    if has_triad_keys:
-        return Connection("triad")
-    connected_oauth = _connected_oauth_providers()
-    if connected_oauth:
-        return Connection("oauth", connected_oauth[0], "")
-    other_byok = _configured_other_byok_connections()
-    if other_byok:
-        return other_byok[0]
+    if lucagate_url():
+        return free_lucagate_connection()
     if relay_url():
         return Connection("relay")
     return Connection("offline")
 
 
 def resolve_fallback_connections(exclude: Optional[Connection] = None) -> List[Connection]:
-    """Return locally configured non-relay fallback connections (BYOK, OAuth, Triad, other env keys)."""
+    """Return locally configured fallback connections after an explicit BYOK/OAuth choice."""
     if is_public_mode():
         return []
     store = get_provider_store()
+    if store.get_mode() not in ("byok", "oauth"):
+        return []
     candidates: List[Connection] = []
     seen = set()
 
@@ -476,6 +498,115 @@ def resolve_fallback_connections(exclude: Optional[Connection] = None) -> List[C
             _add(Connection("byok", p, store.get_provider_entry(p)["model"]))
 
     return candidates
+
+
+async def check_lucagate_health() -> Dict[str, Any]:
+    base = lucagate_url()
+    if not base:
+        return {"configured": False, "reachable": False, "url": "", "detail": "LucaGate is disabled.", "models": []}
+    info_url = f"{base}/api/free/v1/info"
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            resp = await client.get(info_url)
+        if resp.status_code == 200:
+            data = resp.json() if resp.content else {}
+            models = [str(m) for m in (data.get("models") or []) if isinstance(m, str)] if isinstance(data, dict) else []
+            available = isinstance(data, dict) and data.get("available") is True
+            return {
+                "configured": True,
+                "reachable": bool(available),
+                "url": base,
+                "detail": "Free LucaGate is reachable." if available else "LucaGate is online but has no free providers.",
+                "models": models or ["lucia"],
+            }
+        return {
+            "configured": True,
+            "reachable": False,
+            "url": base,
+            "detail": f"LucaGate returned HTTP {resp.status_code}.",
+            "models": [],
+        }
+    except (httpx.HTTPError, ValueError):
+        return {
+            "configured": True,
+            "reachable": False,
+            "url": base,
+            "detail": "Free LucaGate is unreachable.",
+            "models": [],
+        }
+
+
+async def _lucagate_complete(
+    role: str,
+    system: str,
+    user: str,
+    history: List[Dict[str, str]],
+    effort: Optional[str],
+    max_tokens: int,
+    timeout_s: float,
+) -> Dict[str, Any]:
+    base = lucagate_url()
+    if not base:
+        return {"ok": False, "text": "", "model": "", "error": "LucaGate is disabled.", "error_kind": "disabled"}
+    model = LUCAGATE_ROLE_MODELS.get(role, "lucia")
+    messages = [{"role": "system", "content": system}]
+    messages.extend(
+        {"role": t["role"], "content": str(t.get("content") or "")}
+        for t in history
+        if t.get("role") in ("user", "assistant") and t.get("content")
+    )
+    messages.append({"role": "user", "content": user})
+    payload = {"model": model, "messages": messages, "temperature": 0.25, "max_tokens": max_tokens}
+    key = lucagate_api_key()
+    url = f"{base}/v1/chat/completions" if key else f"{base}/api/free/v1/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s + 10, connect=8.0)) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+        if resp.status_code == 429:
+            return {
+                "ok": False,
+                "text": "",
+                "model": model,
+                "error": "Free Lucia is at the 1,000,000 token per minute limit. Try again shortly.",
+                "error_kind": "quota",
+                "status_code": 429,
+            }
+        if resp.status_code >= 400:
+            return {
+                "ok": False,
+                "text": "",
+                "model": model,
+                "error": f"LucaGate returned HTTP {resp.status_code}.",
+                "error_kind": "lucagate_http_error",
+                "status_code": resp.status_code,
+            }
+        data = resp.json()
+        choices = data.get("choices") or []
+        msg = choices[0].get("message", {}) if choices else {}
+        text = str(msg.get("content") or "").strip()
+        if not text:
+            text = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+        resolved = resp.headers.get("X-LucaGate-Model") or (data.get("lucagate") or {}).get("resolved_model") or model
+        return {
+            "ok": bool(text),
+            "text": text,
+            "model": str(resolved),
+            "error": "" if text else "Empty reply",
+            "error_kind": "" if text else "upstream",
+            "status_code": resp.status_code,
+        }
+    except (httpx.HTTPError, ValueError) as exc:
+        return {
+            "ok": False,
+            "text": "",
+            "model": model,
+            "error": f"LucaGate is unreachable ({type(exc).__name__}).",
+            "error_kind": "lucagate_unreachable",
+            "status_code": None,
+        }
 
 
 async def _relay_complete(
@@ -603,6 +734,8 @@ async def complete(
     timeout_s: float = 60.0,
 ) -> Dict[str, Any]:
     history = history or []
+    if connection.kind == "lucagate":
+        return await _lucagate_complete(role, system_prompt, user_prompt, history, effort, max_tokens, timeout_s)
     if connection.kind == "relay":
         return await _relay_complete(role, system_prompt, user_prompt, history, effort, max_tokens, timeout_s)
     if connection.kind == "triad":

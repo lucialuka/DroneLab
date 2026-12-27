@@ -1,8 +1,7 @@
-"""Free-tier relay: desktop users without a key reason through the owner's keys.
+"""Free-tier relay: older desktop builds still call this host.
 
-The keys stay on this server. Callers pick a role, never a model, and get back only
-text. Per-IP and global daily caps bound how much the owner's keys can be used.
-Free models only unless LUCIA_RELAY_ALLOW_PAID=1.
+Requests are forwarded to LucaGate. Provider keys stay on LucaGate. Callers pick
+a role, never a paid model, and get back only text.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from typing import Any, Deque, Dict, List, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.ai.model_routes import available_routes, call_role
+from backend.ai.lucia import llm
 from backend.ai.providers import get_provider_store
 from backend.config import is_public_mode
 
@@ -101,11 +100,12 @@ class RelayPayload(BaseModel):
 async def info() -> Dict[str, Any]:
     if not relay_enabled():
         raise HTTPException(status_code=404, detail="Relay is not enabled on this server.")
-    allow_paid = os.getenv("LUCIA_RELAY_ALLOW_PAID", "0").strip() == "1"
+    health = await llm.check_lucagate_health()
     return {
         "enabled": True,
-        "available": bool(available_routes("builder", allow_paid=allow_paid)),
-        "models": sorted({m.split("/")[-1] for r in ("analyst", "math", "builder") for _, m, _ in available_routes(r, allow_paid=allow_paid)[:1]}),
+        "available": bool(health.get("reachable")),
+        "models": health.get("models") or ["lucia"],
+        "via": "lucagate",
     }
 
 
@@ -119,17 +119,16 @@ async def chat(payload: RelayPayload, request: Request) -> Dict[str, Any]:
     if size > MAX_INPUT_CHARS:
         raise HTTPException(status_code=413, detail="Request is too large for the free service.")
     _enforce_limits(request)
-    result = await call_role(
+    result = await llm._lucagate_complete(
         payload.role,
-        system_prompt=payload.system,
-        user_prompt=payload.messages[-1].content,
-        history=[m.model_dump() for m in payload.messages[:-1]],
-        effort=payload.effort,
-        max_tokens=min(payload.max_tokens, MAX_OUTPUT_TOKENS),
-        timeout_s=120.0,
-        allow_paid=os.getenv("LUCIA_RELAY_ALLOW_PAID", "0").strip() == "1",
+        payload.system,
+        payload.messages[-1].content,
+        [m.model_dump() for m in payload.messages[:-1]],
+        payload.effort,
+        min(payload.max_tokens, MAX_OUTPUT_TOKENS),
+        120.0,
     )
     store = get_provider_store()
     if not result["ok"]:
         return {"ok": False, "text": "", "model": "", "error": "The upstream model is unavailable right now."}
-    return {"ok": True, "text": store.redact(result["text"]), "model": result["model"].split("/")[-1], "error": ""}
+    return {"ok": True, "text": store.redact(result["text"]), "model": str(result.get("model") or "lucia").split("/")[-1], "error": ""}
