@@ -128,11 +128,13 @@ Real-world mode uses source data and cached data where available. If required da
    ENU re-centre at `origin`), Google attribution shown in the HUD (required by the Google Maps Platform ToS).
 2. `reconstructed` (always available, keyless): satellite-textured terrain, extruded buildings, textured roads, water, land cover, and instanced trees and furniture. Solar lighting uses the scene's latitude, longitude, and local time.
 
-Both modes use a pure black or light beige viewport backdrop according to the Studio theme.
+The viewport uses the Studio theme above water and water-column fog below the surface. Marine scenes use reconstructed terrain. **Seafloor** hides the surface and frames the regional terrain for inspection. [Marine simulator guide](MARINE.md)
 
 ## Working with the scene artifacts
 
 A successful job returns a `scene_id`; use it to fetch the scene JSON and its terrain and imagery assets. The terrain buffer has `rows × cols` float32 values, so its expected length is `rows × cols × 4` bytes. Its first row is the southern edge; this differs from the north-up imagery. Heights are relative to `origin.alt_m`, so an absolute elevation is `origin.alt_m + local_z`. In marine scenes, the water surface may therefore have a positive local z even though its absolute elevation is near sea level.
+
+Set `prefer_marine: true` when building an offshore or coastal selection to request GMRT masked multibeam data. When GMRT contributes data, `bathymetry.source` is `gmrt_multibeam`, `regional_cell_m` reports the GMRT source spacing, and `regional_coverage` reports the fraction of wet cells contributed by GMRT. `regional_status` distinguishes use, missing coverage, and an unavailable provider. `fallback_source` identifies the global bathymetry used in coverage gaps. `water_conditions_source: "modeled"` applies to currents and water conditions. The ocean surface is clipped using the same wet elevations as the simulator.
 
 To refresh a scene built with an earlier elevation pipeline, build the same geographic bounds again. Updated builds receive a separate scene ID, so the original cache remains available for offline experiments.
 

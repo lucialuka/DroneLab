@@ -4,7 +4,7 @@ DroneLab Onboard is a dependency-free Python package for companion computers. It
 
 ## Install and try it offline
 
-Install the `dronelab_onboard-1.3.0-py3-none-any.whl` from the [v1.3.0 release](https://github.com/lucialuka/DroneLab/releases/tag/desktop-v1.3.0) with `python3 -m pip install --no-deps ./dronelab_onboard-1.3.0-py3-none-any.whl`. Python 3.10 or later is required. From a source checkout, use `python3 -m pip install ./backend/onboard`.
+Install the `dronelab_onboard-1.4.0-py3-none-any.whl` from the [v1.4.0 release](https://github.com/lucialuka/DroneLab/releases/tag/desktop-v1.4.0) with `python3 -m pip install --no-deps ./dronelab_onboard-1.4.0-py3-none-any.whl`. Python 3.10 or later is required. From a source checkout, use `python3 -m pip install ./backend/onboard`.
 
 Run `dronelab-onboard` or import `Box`, `Limits`, `MapFrame`, `MissionSupervisor`, and `Telemetry` from `dronelab_onboard`. The command accepts one JSON message per line and responds on standard output. This example uses simulated time and a wall between the start and the goal.
 

@@ -1,7 +1,7 @@
 {
   "name": "dronelab-desktop",
   "productName": "DroneLab",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Native macOS desktop shell (Apple Silicon & Intel) for github.com/lucialuka/DroneLab local web panel.",
   "author": "lucialuka",
   "license": "MIT",

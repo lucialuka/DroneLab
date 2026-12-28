@@ -11,9 +11,16 @@ Simulation can make a controller look convincing before it has faced a real vehi
 | How a brushed vehicle responds to commands and firmware | [NanoBench experiments](sim2real/NanoBench.md) | The answer varies by experiment: recorded PWM and voltage for replay, or firmware-generated commands for closed-loop simulation. |
 | How motor response and recording rate affect estimates | [High-rate experiments](sim2real/CrazyflieHighRate.md) | Recorded high-rate motor and sensor signals; see each experiment for its calibration and held-out split. |
 | What changes when thrust is sampled throughout an integration step | [Rotor timing](#rotor-timing-under-recorded-inputs) | Recorded PWM and voltage with the same prefit vehicle model evaluated twice. |
+| How to calibrate an underwater vehicle | [Marine vehicle calibration](#marine-vehicle-calibration) | Synchronized submerged motion, actuator commands, and RPM. |
 | Whether a local supervisor can route around an obstacle | [Waypoint supervisor experiments](ONBOARD.md#closed-loop-simulator-experiment) | Simulator-supplied pose and map, wind and command delay, and the same flight controller in both arms. |
 
 Each study has its own airframe, inputs, fit, test split, and metric. Read a result alongside its baseline and conditions; numbers from different rows or experiments are not automatically a ranking. In particular, “closed loop” here describes a simulated plant driven by a controller, not a physical aircraft flight.
+
+## Marine vehicle calibration
+
+The marine SysID path fits a reduced-order force model to velocity changes in submerged logs. It excludes surface and near-bottom intervals, uses logged signed thruster RPM to initialize motor state when available, and maps logged ENU current into the modeled water flow. For a separate test, reserve later passes or entire episode IDs and compare nominal versus fitted velocity error. The workflow applies a calibration only when the held-out replay improves.
+
+Headless marine evaluation reports simulated mission success, bottom clearance, DVL lock, and energy under seeded perturbations. Values from the simulator describe those scenarios. Physical transfer for a specific AUV requires independent field telemetry. [Marine simulator guide](MARINE.md)
 
 ## Results at a glance
 

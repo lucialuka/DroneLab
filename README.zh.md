@@ -43,6 +43,8 @@
 <br>
 - **真实地球 3D 飞行场** — 在 6 个预设场景中试飞，或加载真实地形及当地大气条件。引擎在积分子步内计算电机响应，并沿机体移动路径检测与薄障碍物的接触。
 <br>
+- **海洋勘测与水下训练** — 加载 GMRT 多波束覆盖，或运行离线峡谷场景。在 **Seafloor** 视图查看海底地形，再用压力深度、DVL 和声呐观测训练水下航行器。[海洋仿真指南](docs/MARINE.md)
+<br>
 - **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
 <br>
 - **拖入你自己的 3D 模型** — 支持直接拖入 URDF、SDF、MJCF、STEP、USD、网格模型或 PX4 配置文件，让你的原创作品立刻在 3D 世界里动起来。
@@ -89,6 +91,8 @@
 ```mermaid
 flowchart LR
   Robot["在 Warehouse 选择机型"] --> World["在 World 加载地图区域"]
+  World --> Seafloor["查看海洋测深数据"]
+  Seafloor --> Goals
   World --> Goals["在 Model 设置训练目标和权重"]
   Goals --> Run["启动在线强化学习"]
   Run --> Data["在 Dataset 查看并导出数据"]
@@ -111,7 +115,7 @@ flowchart LR
 
 支持 macOS 12 及以上系统，内置独立仿真引擎。下载后拖入**应用程序**文件夹即可启动。
 
-源码版本 **v1.3.0** · [发布说明](docs/releases/v1.3.0.md)
+源码版本 **v1.4.0** · [发布说明](docs/releases/v1.4.0.md)
 
 [下载最新版 macOS 安装包](https://lucaf.me/DroneLab/download/)，支持 Apple 芯片和 Intel 芯片。
 

@@ -11,10 +11,11 @@ DroneLab brings a robot, a world, and a controller together in one simulation wo
 | Deploy a backend and browser UI | [Deployment](DEPLOYMENT.md) |
 | Connect an MCP-compatible client | [MCP server](MCP.md) |
 | Build or integrate a real-world scene | [Real-world contract](REALWORLD_CONTRACT.md) |
+| Build and train an underwater mission | [Marine simulator guide](MARINE.md) |
 | Evaluate simulator-to-hardware agreement | [Sim-to-real validation](SIM2REAL.md) |
 | Run a local model with waypoint supervision | [Onboard supervisor](ONBOARD.md) |
 | Read a guided explanation of the engineering | [Engineering blog](blog/README.md) |
-| See what shipped in a particular version | [v1.3.0 release notes](releases/v1.3.0.md) |
+| See what shipped in a particular version | [v1.4.0 release notes](releases/v1.4.0.md) |
 
 For installation from source and a first launch, see the [project README](../README.md). For contribution and testing conventions, see [CONTRIBUTING](../CONTRIBUTING.md).
 

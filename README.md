@@ -43,6 +43,8 @@
 <br>
 - **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas or load real terrain and local atmospheric conditions. The engine models rotor response throughout each integration step and checks swept contact with thin obstacles.
 <br>
+- **Marine Surveys and Underwater Training** — Build a seabed from GMRT multibeam coverage or try the offline canyon. Inspect the relief in **Seafloor** view and train an AUV with pressure depth, DVL, and sonar observations. [Marine simulator guide](docs/MARINE.md)
+<br>
 - **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
 <br>
 - **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
@@ -89,6 +91,8 @@
 ```mermaid
 flowchart LR
   Robot["Choose a robot in Warehouse"] --> World["Load an area in World"]
+  World --> Seafloor["Inspect marine bathymetry"]
+  Seafloor --> Goals
   World --> Goals["Choose goals and weights in Model"]
   Goals --> Run["Start Online RL"]
   Run --> Data["Inspect and export in Dataset"]
@@ -111,7 +115,7 @@ Head straight to **[lucaf.me/DroneLab/](https://lucaf.me/DroneLab/)** and start 
 
 Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
 
-Source version **v1.3.0** · [Release notes](docs/releases/v1.3.0.md)
+Source version **v1.4.0** · [Release notes](docs/releases/v1.4.0.md)
 
 [Download the latest macOS installer](https://lucaf.me/DroneLab/download/) for Apple silicon and Intel.
 
