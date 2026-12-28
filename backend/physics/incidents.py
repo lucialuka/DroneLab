@@ -464,8 +464,9 @@ class IncidentManager:
             r_drone = obstacle_radius if civilian_contact and obstacle_radius is not None else drone_radius
             r_haz = max(0.005 if civilian_contact else 0.15, float(s.radius_m))
             if s.type == "bird_strike":
-                r_outer = r_drone + r_haz
-                r_core = r_drone + 0.75 * r_haz
+                # The swept wings extend beyond the configured body radius.
+                r_outer = r_drone + 1.15 * r_haz
+                r_core = r_drone + 0.90 * r_haz
                 r_near_miss = r_outer + 1.0
             else:
                 r_core = r_drone + 0.75 * r_haz
