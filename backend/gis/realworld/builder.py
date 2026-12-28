@@ -71,6 +71,7 @@ class BuildRealWorldRequest(BaseModel):
     name: str = "Selected Region"
     terrain_cell_m: float = Field(default=2.0, gt=0.2, le=50.0)
     imagery_zoom: Optional[int] = Field(default=None, ge=10, le=19)
+    prefer_marine: bool = False
     features: FeatureFlags = Field(default_factory=FeatureFlags)
 
 
@@ -170,7 +171,7 @@ def get_job(job_id: str) -> Optional[BuildJob]:
 
 def _make_scene_id(req: BuildRealWorldRequest) -> str:
     raw = req.model_dump_json(exclude={"name"})
-    h = hashlib.sha256(f"grid-v3:{raw}".encode("utf-8")).hexdigest()[:16]
+    h = hashlib.sha256(f"grid-v4:{raw}".encode("utf-8")).hexdigest()[:16]
     return f"rw_{h}"
 
 
@@ -383,6 +384,7 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
                 req.north,
                 req.east,
                 terrain_cell_m=req.terrain_cell_m,
+                prefer_marine=req.prefer_marine,
                 progress_cb=lambda p, m: job.update(stage="terrain", progress=0.05 + 0.25 * p, message=m),
             )
 
@@ -583,7 +585,13 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
             "landcover": landcover,
             "trees": trees,
             "furniture": furniture,
-            "attribution": list(ATTRIBUTION_LINES),
+            "attribution": [
+                *ATTRIBUTION_LINES,
+                *(
+                    ["Bathymetry: Global Multi-Resolution Topography (GMRT) Synthesis"]
+                    if bathy_meta.get("source") == "gmrt_multibeam" else []
+                ),
+            ],
             "stats": {
                 "buildings": len(buildings),
                 "roads_km": roads_km,

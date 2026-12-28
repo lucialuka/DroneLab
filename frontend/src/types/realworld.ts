@@ -47,6 +47,7 @@ export interface RealWorldBuildRequest {
   north: number
   east: number
   name: string
+  prefer_marine?: boolean
   terrain_cell_m?: number
   imagery_zoom?: number
   features?: {
@@ -243,6 +244,9 @@ export interface RealWorldBathymetry {
   ocean_fraction: number
   domain: 'marine' | 'coastal' | 'land' | string
   source: string
+  regional_cell_m?: [number, number]
+  regional_coverage?: number
+  regional_status?: "used" | "no_coverage" | "unavailable"
   seabed_slope_max_deg: number
   water_temp_c: number
   salinity_psu: number

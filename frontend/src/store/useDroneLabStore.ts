@@ -555,7 +555,7 @@ export interface DroneLabState {
   loadRecentRealWorldScenes: () => Promise<CachedSceneSummary[]>
   loadRealWorldScene: (sceneId: string, activate?: boolean) => Promise<RealWorldScene>
   clearRealWorldScene: () => void
-  buildRealWorldFromBbox: (bbox: RealWorldBBox, name: string) => Promise<void>
+  buildRealWorldFromBbox: (bbox: RealWorldBBox, name: string, preferMarine?: boolean) => Promise<void>
   cancelRealWorldBuildJob: () => void
   setRealWorldRenderMode: (mode: RealWorldRenderMode) => void
   setRealWorldQuality: (quality: RealWorldQuality) => void
@@ -867,7 +867,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       navToolActive: false,
     }),
 
-  buildRealWorldFromBbox: async (bbox, name) => {
+  buildRealWorldFromBbox: async (bbox, name, preferMarine = false) => {
     if (activeBuildUnsub) {
       activeBuildUnsub()
       activeBuildUnsub = null
@@ -890,6 +890,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         north: bbox.north,
         east: bbox.east,
         name: name.trim() || 'Real-World Area',
+        prefer_marine: preferMarine,
       })
 
       set({

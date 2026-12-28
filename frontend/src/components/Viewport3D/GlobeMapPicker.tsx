@@ -639,6 +639,7 @@ export function GlobeMapPicker({
     loading: boolean
   } | null>(null)
   const [showOsmLabels, setShowOsmLabels] = useState(true)
+  const [preferMarine, setPreferMarine] = useState(false)
   const [showOceanBathymetry, setShowOceanBathymetry] = useState(false)
   const [drawTool, setDrawTool] = useState<'select' | 'rectangle'>('select')
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null)
@@ -830,11 +831,11 @@ export function GlobeMapPicker({
     if (areaExceeded || areaInvalid) return
     setInlineError(null)
     try {
-      await buildRealWorldFromBbox(bbox, placeName)
+      await buildRealWorldFromBbox(bbox, placeName, preferMarine)
     } catch (err) {
       setInlineError(err instanceof Error ? err.message : String(err))
     }
-  }, [areaExceeded, areaInvalid, bbox, buildRealWorldFromBbox, placeName])
+  }, [areaExceeded, areaInvalid, bbox, buildRealWorldFromBbox, placeName, preferMarine])
 
   const handleReloadCachedScene = useCallback(
     async (sceneId: string, _name: string) => {
@@ -1080,7 +1081,8 @@ export function GlobeMapPicker({
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setPreferMarine(p.region === 'Marine')
                         openAreaOnMap(
                           p.lat,
                           p.lon,
@@ -1089,7 +1091,7 @@ export function GlobeMapPicker({
                           undefined,
                           p.region === 'Marine' ? true : undefined,
                         )
-                      }
+                      }}
                       className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
                         active
                           ? 'border-cyan-400/65 bg-cyan-500/15'
@@ -1295,6 +1297,15 @@ export function GlobeMapPicker({
                     {areaExceeded && !areaInvalid && ` (max ${maxAreaKm2} km²)`}
                   </div>
                   <div className="font-mono text-neutral-400">Est. ~{estBuildMb.toFixed(1)} MB</div>
+                  <label className="flex items-center gap-1.5 text-neutral-200">
+                    <input
+                      type="checkbox"
+                      checked={preferMarine}
+                      onChange={(event) => setPreferMarine(event.target.checked)}
+                      className="accent-cyan-400"
+                    />
+                    Use marine survey data
+                  </label>
                   {inlineError && !buildError && (
                     <div role="status" className="rounded border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-300">
                       {inlineError}

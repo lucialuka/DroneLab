@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, median_filter, rank_filter, zoom as nd_zoom
 
+from backend.gis.realworld.bathymetry import GMRT_SOURCE, fetch_gmrt_grid
 from backend.gis.realworld.geo import (
     bbox_center,
     bbox_size_m,
@@ -302,6 +303,7 @@ def fuse_topobathymetry(
     center_lon: float = 0.0,
     *,
     cell_m: Optional[Tuple[float, float]] = None,
+    regional_grid: Optional[Tuple[np.ndarray, list[float]]] = None,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Fuse high-resolution land DEM with z10/z9/z8 global bathymetry using a ~2-cell shoreline feather.
 
@@ -345,6 +347,22 @@ def fuse_topobathymetry(
         fused = land.copy()
         source = "aws_terrarium_topo_only"
 
+    regional_cells = np.zeros_like(fused, dtype=bool)
+    regional_resolution = None
+    if regional_grid is not None:
+        surveyed, regional_resolution = regional_grid
+        if surveyed.shape != fused.shape:
+            raise ValueError("Regional seafloor and terrain grids must be aligned")
+        regional_cells = np.isfinite(surveyed) & (surveyed < -0.25) & (land <= 0.15)
+        if np.any(regional_cells):
+            if np.all(regional_cells):
+                fused = surveyed.copy()
+            else:
+                # Fade provider seams over two cells where a global seabed is
+                # available. Survey-only cells retain their measured depth.
+                weight = np.minimum(1.0, distance_transform_edt(regional_cells) / 2.0)
+                weight = np.where(fused < -0.25, weight, 1.0)
+                fused[regional_cells] += weight[regional_cells] * (surveyed[regional_cells] - fused[regional_cells])
     origin_alt_m = _center_height_bilinear(fused)
     sea_level_z = round(-origin_alt_m, 3)
 
@@ -355,6 +373,9 @@ def fuse_topobathymetry(
 
     if has_marine and not has_bathy:
         source = "aws_terrarium_highres_bathy"
+    if np.any(regional_cells):
+        fallback_source = source
+        source = GMRT_SOURCE
 
     if ocean_fraction >= 0.85:
         domain = "marine"
@@ -409,7 +430,14 @@ def fuse_topobathymetry(
         "water_temp_c": round(water_temp_c, 2),
         "salinity_psu": salinity_psu,
         "current_mps": current_mps,
+        "water_conditions_source": "modeled",
     }
+    if source == GMRT_SOURCE:
+        meta.update(
+            regional_cell_m=regional_resolution,
+            regional_coverage=round(float(np.count_nonzero(regional_cells)) / max(1, ocean_count), 4),
+            fallback_source=fallback_source if np.any(ocean_mask & ~regional_cells) else None,
+        )
     return fused, meta
 
 
@@ -450,6 +478,7 @@ async def build_terrain(
     *,
     terrain_cell_m: float = 2.0,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    prefer_marine: bool = False,
 ) -> Tuple[TerrainSampler, float, Dict[str, Any], str]:
     """Fetch AWS Terrarium tiles + global z10 bathymetry, fuse topobathymetry, and return TerrainSampler.
 
@@ -466,6 +495,11 @@ async def build_terrain(
     last_error: Optional[str] = None
 
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        regional_grid = None
+        if prefer_marine:
+            if progress_cb:
+                progress_cb(0.05, "Checking GMRT multibeam coverage...")
+            regional_grid = await fetch_gmrt_grid(client, (south, west, north, east), (rows, cols))
         for zoom in zoom_candidates:
             tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, zoom)
             nx = tx1 - tx0 + 1
@@ -504,6 +538,7 @@ async def build_terrain(
                     center_lat=clat,
                     center_lon=clon,
                     cell_m=(dx, dy),
+                    regional_grid=regional_grid,
                 )
                 origin_alt = _center_height_bilinear(fused_abs)
                 bathy_meta["sea_level_z"] = round(-origin_alt, 3)
@@ -516,11 +551,22 @@ async def build_terrain(
                 progress_cb(0.7, f"Resampling DEM (z{zoom}) & fusing bathymetry...")
 
             sampler, origin_alt_m, bathy_meta = await asyncio.to_thread(_assemble)
+            if prefer_marine and not bathy_meta["has_marine"]:
+                raise RuntimeError("No marine bathymetry is available in this area. Select an offshore area or retry the build.")
+            if prefer_marine:
+                bathy_meta["regional_status"] = (
+                    "used" if bathy_meta["source"] == GMRT_SOURCE else
+                    "no_coverage" if regional_grid is not None else "unavailable"
+                )
+            if bathy_meta["source"] == GMRT_SOURCE:
+                source_status = "live"
             src_label = (
                 f"aws_terrarium z{zoom} + bathy + bicubic"
                 if bathy_meta["has_marine"] and bathy_abs is not None
                 else f"aws_terrarium z{zoom} + bicubic"
             )
+            if bathy_meta["source"] == GMRT_SOURCE:
+                src_label = f"GMRT multibeam + {src_label}"
             meta = {
                 "cols": sampler.cols,
                 "rows": sampler.rows,

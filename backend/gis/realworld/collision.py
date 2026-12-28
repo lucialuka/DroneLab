@@ -436,9 +436,13 @@ class RealWorldCollisionWorld:
 
     def water_level_at(self, x: float, y: float) -> Tuple[bool, float]:
         """Test whether (x, y) lies inside any real-world water polygon or bathymetric marine basin."""
+        if abs(x) > self.sampler.half_w or abs(y) > self.sampler.half_h:
+            return False, -1e6
         cand = self._query_grid(self._water_grid, x, y, x, y)
         for idx in cand:
             w = self.waters[idx]
+            if w.wid == "global_ocean_surface":
+                continue  # The persisted rectangle is a render extent, not a wet mask.
             if not (w.min_x <= x <= w.max_x and w.min_y <= y <= w.max_y):
                 continue
             if _point_in_ring_np_single(x, y, w.outer):
