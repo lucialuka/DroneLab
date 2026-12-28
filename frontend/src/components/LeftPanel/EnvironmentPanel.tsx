@@ -45,6 +45,9 @@ interface BathymetrySummaryLike {
   ocean_fraction?: number
   domain?: string
   water_temp_c?: number
+  regional_status?: 'used' | 'no_coverage' | 'unavailable'
+  regional_cell_m?: [number, number]
+  regional_coverage?: number
 }
 
 interface UrbanProfileSummaryLike {
@@ -450,13 +453,13 @@ export function EnvironmentPanel() {
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
-                  <div className="text-[9px] text-faint">Sea Level</div>
+                  <div className="text-[9px] text-faint">Sea level (local)</div>
                   <div className="font-semibold text-ink">
                     {formatNum(activeBathymetry?.sea_level_z ?? env.physics.water_level_m ?? 0, 1)} m
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
-                  <div className="text-[9px] text-faint">Water Temp</div>
+                  <div className="text-[9px] text-faint">Water temp (modeled)</div>
                   <div className="font-semibold text-ink">
                     {formatNum(activeBathymetry?.water_temp_c ?? env.physics.temperature_c ?? 12, 1)}°C
                   </div>
@@ -468,6 +471,20 @@ export function EnvironmentPanel() {
                   </div>
                 </div>
               </div>
+              {activeBathymetry?.regional_status && (
+                <div className="text-[10px] text-neutral-300">
+                  {activeBathymetry.regional_status === 'used'
+                    ? `GMRT multibeam · ${Math.round((activeBathymetry.regional_coverage ?? 0) * 100)}% of wet cells`
+                    : activeBathymetry.regional_status === 'no_coverage'
+                      ? 'Global bathymetry · no GMRT coverage in this area'
+                      : 'Global bathymetry · GMRT was unavailable'}
+                  {activeBathymetry.regional_cell_m && (
+                    <span className="block text-faint">
+                      Survey spacing {activeBathymetry.regional_cell_m.map((cell) => formatNum(cell, 0)).join(' × ')} m
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

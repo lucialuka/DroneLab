@@ -627,6 +627,26 @@ export class SceneEngine {
     return Boolean(this.realWorldRenderer && this.stage !== 'device')
   }
 
+  private getMarineLevel(): number | null {
+    const bathy = this.rwSceneData?.bathymetry
+    if (bathy?.has_marine) return bathy.sea_level_z
+    if (this.envSpec.source_metadata?.domain === 'marine') return this.envSpec.physics.water_level_m ?? 0
+    return null
+  }
+
+  private getPreviewSpawn(): THREE.Vector3 {
+    const spawn = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5])
+    const level = this.getMarineLevel()
+    if (this.robotSpec.category !== 'auv_underwater' || level === null) return spawn
+    const floor = this.sampleGroundHeightAtThree(spawn.x, spawn.z)
+    const rating = Number(this.robotSpec.structure_profile?.depth_rating_m) || 100
+    const minY = Math.max(floor + 1.5, level - rating * 0.9)
+    if (minY <= level - 1) {
+      spawn.y = THREE.MathUtils.clamp(this.rwSceneData || spawn.y >= level ? floor + 5 : spawn.y, minY, level - 1)
+    }
+    return spawn
+  }
+
   private syncTheme(): void {
     const light = getTheme() === 'light'
     this.backdrop.set(getCanvasBackground())
@@ -688,7 +708,7 @@ export class SceneEngine {
       // Real-world mode supplies its own terrain, water, and buildings.
       if (this.worldRig.terrainMesh) this.worldRig.terrainMesh.visible = !rwActive
       this.worldRig.waterMeshes.forEach((m) => {
-        m.visible = !rwActive
+        m.visible = !rwActive && !(this.cameraMode === 'seafloor' && this.getMarineLevel() !== null)
       })
       const synthBldg = this.worldRig.root.getObjectByName('Buildings')
       if (synthBldg) synthBldg.visible = !rwActive || (this.envSpec.buildings?.length ?? 0) > 0
@@ -809,7 +829,7 @@ export class SceneEngine {
       this.robotRig.root.position.set(0, 0.08, 0)
       this.robotRig.root.rotation.set(0, 0, 0)
     } else if (!this.hasTelemetryPose || this.stage === 'world') {
-      enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5], this.currentPos)
+      this.currentPos.copy(this.getPreviewSpawn())
       this.targetPos.copy(this.currentPos)
       this.targetQuat.identity()
       this.currentQuat.identity()
@@ -822,7 +842,22 @@ export class SceneEngine {
     this.camAnimActive = false
     this.freeflyVelocity.set(0, 0, 0)
     this.applyControlsConfigForStage()
-    if (stage === 'device') {
+    const marineLevel = this.getMarineLevel()
+    if (stage !== 'device' && this.cameraMode === 'seafloor' && marineLevel !== null) {
+      const terrain = this.rwSceneData?.terrain
+      const minZ = terrain?.min_z ?? this.envSpec.terrain?.min_height_m ?? 0
+      const maxZ = Math.min(marineLevel, terrain?.max_z ?? this.envSpec.terrain?.max_height_m ?? marineLevel)
+      const presetSpan = this.envSpec.terrain?.size_m ?? 200
+      const [width, height] = this.rwSceneData?.size_m ?? [presetSpan, presetSpan]
+      const halfFov = THREE.MathUtils.degToRad(this.camera.fov * 0.5)
+      const limitingFov = Math.min(halfFov, Math.atan(Math.tan(halfFov) * this.camera.aspect))
+      const distance = 0.54 * Math.hypot(width, height, maxZ - minZ) / Math.sin(limitingFov)
+      this.controls.target.set(0, (minZ + maxZ) * 0.5, 0)
+      this.camera.position.copy(this.controls.target).addScaledVector(this.tmpOffset.set(0.64, 0.55, 0.70).normalize(), distance)
+      this.camera.lookAt(this.controls.target)
+      this.controls.update()
+      this.syncFreeflyAnglesFromCamera()
+    } else if (stage === 'device') {
       const span = Math.max(
         0.065,
         ...this.robotSpec.dimensions_m.map(Math.abs),
@@ -833,8 +868,15 @@ export class SceneEngine {
       this.controls.target.set(0, Math.min(0.08, span * 0.14), 0)
       this.camera.lookAt(this.controls.target)
       this.controls.update()
+    } else if (this.robotSpec.category === 'auv_underwater' && marineLevel !== null && this.cameraMode !== 'topdown') {
+      const p = stage === 'train' && this.hasTelemetryPose ? this.currentPos : this.getPreviewSpawn()
+      this.camera.position.set(p.x - 4.5, Math.min(p.y + 1.1, marineLevel - 0.22), p.z + 3.5)
+      this.controls.target.copy(p)
+      this.camera.lookAt(p)
+      this.controls.update()
+      this.syncFreeflyAnglesFromCamera()
     } else if (stage === 'world') {
-      const spawn = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5])
+      const spawn = this.getPreviewSpawn()
       if (this.cameraMode === 'topdown') {
         this.controls.target.set(spawn.x, spawn.y, spawn.z)
         this.snapWorldTopDown()
@@ -1007,7 +1049,13 @@ export class SceneEngine {
 
   public setRobot(robot: RobotSpec): void {
     const sameId = robot.id === this.robotSpec.id && robot.category === this.robotSpec.category
+    const changeDomain = (this.robotSpec.category === 'auv_underwater') !== (robot.category === 'auv_underwater')
     this.rebuildRobot(robot, !sameId)
+    if (changeDomain && this.stage !== 'device') {
+      this.hasTelemetryPose = false
+      this.updateRobotPlacement()
+      this.resetCameraForStage(this.stage)
+    }
   }
 
   public setSelectedComponent(componentId: string | null): void {
@@ -1033,10 +1081,15 @@ export class SceneEngine {
   }
 
   public setCameraMode(mode: CameraMode): void {
+    const previous = this.cameraMode
     this.cameraMode = mode
     this.camAnimActive = false
     this.freeflyVelocity.set(0, 0, 0)
     this.applyControlsConfigForStage()
+    if (mode === 'seafloor' || previous === 'seafloor') {
+      this.applyStageVisibility()
+      this.resetCameraForStage(this.stage)
+    }
     if (mode === 'freefly') {
       this.syncFreeflyAnglesFromCamera()
       this.controls.enabled = false
@@ -1093,6 +1146,12 @@ export class SceneEngine {
       this.controls.target.lerpVectors(this.camAnimFromTarget, this.camAnimToTarget, eased)
       this.camera.position.lerpVectors(this.camAnimFromPos, this.camAnimToPos, eased)
       if (t >= 1) this.camAnimActive = false
+    }
+
+    if (this.cameraMode === 'seafloor' && this.getMarineLevel() !== null) {
+      this.controls.enabled = true
+      this.controls.update()
+      return
     }
 
     // Free-Fly camera works in BOTH `world` and `train` stages with silky velocity & look damping
@@ -1167,7 +1226,7 @@ export class SceneEngine {
     const pos = this.currentPos
     const quat = this.currentQuat
 
-    if (this.cameraMode === 'orbit') {
+    if (this.cameraMode === 'orbit' || this.cameraMode === 'seafloor') {
       this.controls.enabled = true
       const delta = this.tmpVec.copy(pos).sub(this.controls.target)
       delta.multiplyScalar(Math.min(1, dt * 4.5))
@@ -1186,6 +1245,10 @@ export class SceneEngine {
       const back = Math.max(3.8, span * 4.4)
       const up = Math.max(1.9, span * 2.1)
       this.tmpOffset.copy(pos).addScaledVector(this.tmpForward, -back).add(new THREE.Vector3(0, up, 0))
+      const level = this.getMarineLevel()
+      if (level !== null && this.robotSpec.category === 'auv_underwater' && pos.y < level) {
+        this.tmpOffset.y = Math.min(this.tmpOffset.y, level - 0.22)
+      }
       this.camera.position.lerp(this.tmpOffset, Math.min(1, dt * 6.5))
       this.tmpLook.copy(pos).addScaledVector(this.tmpForward, 2.5)
       this.camera.lookAt(this.tmpLook)
@@ -1219,6 +1282,7 @@ export class SceneEngine {
     this.elapsed += dt
     const animateIdle = !this.reducedMotion.matches
 
+    this.scene.background = this.backdrop
     if (this.stage === 'device') {
       this.studioFloorMat.uniforms.uTime.value = this.elapsed
       if (this.robotRig) {
@@ -1248,7 +1312,7 @@ export class SceneEngine {
           })
         }
       } else if (this.robotRig) {
-        const sp = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5], this.tmpRight)
+        const sp = this.getPreviewSpawn()
         this.currentPos.copy(sp)
         this.robotRig.root.position.set(sp.x, sp.y + (animateIdle ? Math.sin(this.elapsed * 2.0) * 0.14 : 0), sp.z)
         this.robotRig.root.quaternion.identity()
@@ -1258,9 +1322,22 @@ export class SceneEngine {
       this.updateCamera(dt)
 
       if (this.realWorldRenderer) {
+        this.realWorldRenderer.setSurveyView(this.cameraMode === 'seafloor')
         this.realWorldRenderer.update(dt, this.elapsed, this.camera.position, this.controls.target)
+        const waterBackdrop = this.realWorldRenderer.getMarineBackdrop()
+        const fog = this.scene.fog
+        if (fog instanceof THREE.FogExp2) {
+          const settings = this.realWorldRenderer.getFogState()
+          fog.color.copy(settings.color)
+          fog.density = settings.density
+        }
+        if (waterBackdrop) this.scene.background = waterBackdrop
       }
 
+      const marineRoute = f?.state?.domain_context?.marine_route
+      this.worldRig?.setMissionWaypoints(this.robotSpec.category === 'auv_underwater'
+        ? (Array.isArray(marineRoute) ? marineRoute : this.rwSceneData ? [] : this.envSpec.waypoints)
+        : undefined)
       this.worldRig?.update(dt, this.elapsed, this.camera.position, {
         goalIndex: f?.state?.goal_index ?? 0,
         activeIncidents: this.stage === 'train' ? f?.active_incidents : [],

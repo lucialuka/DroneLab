@@ -243,6 +243,12 @@ def _tailored_reward(
     road_offset_m = abs(float(domain_ctx.get("road_offset_m", 0.0) or 0.0))
     min_depth_m = shaping.get("min_depth_m", 2.0)
     max_depth_m = shaping.get("max_depth_m", 40.0)
+    if profile.id == "marine_bathymetry_nav":
+        goal = state.get("goal_position", [0.0, 0.0, 0.0])
+        level = domain_ctx.get("water_level_z")
+        if level is not None:
+            # Legal deep targets still need an attainable depth envelope.
+            max_depth_m = max(max_depth_m, float(level) - float(goal[2]) + 1.0)
     min_seabed_clearance_m = shaping.get("min_seabed_clearance_m", 2.5)
     max_lane_offset_m = shaping.get("max_lane_offset_m", 1.75)
     dist = values["dist_goal"]
@@ -322,10 +328,10 @@ def _tailored_reward(
         )),
         "cruise_smoothness": -(jerk**2 + 0.2 * abs(float(state.get("action_accel", 0.0)))),
         # Multi-domain profiles: marine, humanoid, autonomous vehicle
-        "subsea_progress": progress,
+        "subsea_progress": progress + 1.5 * float(goal_reached) + 4.0 * float(task_done),
         "depth_envelope": -(max(0.0, min_depth_m - depth_m) + max(0.0, depth_m - max_depth_m)),
-        "seabed_clearance": min(seabed_alt_m / max(0.2, min_seabed_clearance_m), 1.0) - max(0.0, min_seabed_clearance_m - seabed_alt_m) ** 2,
-        "current_stability": -(tilt**2 + 0.25 * omega**2),
+        "seabed_clearance": -max(0.0, min_seabed_clearance_m - seabed_alt_m) ** 2 - min(2.0, float(state.get("contact_impulse_n_s", 0.0))),
+        "current_stability": -(tilt**2 + 0.25 * omega**2 + 0.25 * max(0.0, speed - target_speed) ** 2),
         "energy_efficiency": -power / max(20.0, float(state.get("hover_power_w", 120.0))) - reserve_penalty,
         "walk_progress": progress,
         "upright_balance": math.cos(tilt) - 0.5 * (tilt**2 + 0.2 * omega**2) - max(0.0, tilt - math.radians(shaping.get("max_tilt_deg", 18.0))) ** 2,
@@ -407,6 +413,10 @@ def compute_reward_with_objectives(
     ev_list = events if events is not None else state_dict.get("events", [])
     goal_reached = any(e.get("kind") == "waypoint_reached" for e in ev_list if isinstance(e, dict))
     task_done = any(e.get("kind") == "task_completed" for e in ev_list if isinstance(e, dict))
+    if goal_reached and robot_category == "auv_underwater":
+        reached = next(e for e in ev_list if isinstance(e, dict) and e.get("kind") == "waypoint_reached")
+        if "distance_to_reached_m" in reached:
+            progress = max(-3.0, min(3.0, prev_dist_goal - float(reached["distance_to_reached_m"])))
     survived_inc = any(e.get("kind") == "incident_cleared" for e in ev_list if isinstance(e, dict))
 
     # Strict crash penalty: always <= -35.0 across both legacy and tailored/multi-goal paths

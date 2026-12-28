@@ -30,6 +30,7 @@ from backend.rl.compute_budget import (
     validate_hardware_model_realism,
 )
 from backend.rl.external_data import ExternalDatasetManager, UserSchemaCoTrainer
+from backend.rl.marine_training import marine_episode_conditions, marine_reward_default
 from backend.rl.ssh_runner import get_ssh_runner
 from backend.rl.policies import (
     BaseActorCritic,
@@ -175,11 +176,16 @@ def evaluate_policy(
     max_episode_steps: int = 300,
     deterministic: bool = True,
     compute_workload: Optional[Dict[str, Any]] = None,
+    domain_randomization: Optional[DomainRandomizationConfig] = None,
 ) -> Dict[str, Any]:
     """Run deterministic/stochastic held-out evaluation episodes in fixed-dt PhysicsEngine."""
     n_eps = max(1, int(num_episodes))
     max_steps = max(1, int(max_episode_steps))
     r_cfg = reward_cfg.model_copy(deep=True) if reward_cfg is not None else _default_reward_for_task(task)
+    is_marine = robot_spec.category == "auv_underwater"
+    if is_marine:
+        r_cfg = marine_reward_default(reward_cfg)
+    eval_dr = domain_randomization or DomainRandomizationConfig()
     task_l = str(task or "obstacle_avoidance").lower()
 
     was_training = policy.training
@@ -194,7 +200,9 @@ def evaluate_policy(
     try:
         for ep_idx in range(n_eps):
             ep_seed = int(seed) + ep_idx * 10007
-            obs = engine.reset(seed=ep_seed)
+            if is_marine:
+                engine.marine_randomization = marine_episode_conditions(eval_dr, seed, 0, ep_idx, evaluation=True)
+            obs = engine.reset(seed=ep_seed % (2 ** 64))
             sd0 = engine.get_state_dict()
             init_dist = float(sd0.get("dist_goal_m", 10.0))
             prev_dist = init_dist
@@ -204,6 +212,10 @@ def evaluate_policy(
             crashed = False
             crash_reason = ""
             steps_taken = 0
+            completed = False
+            min_bottom_clearance = float(sd0["domain_context"]["altitude_above_seabed_m"])
+            dvl_frames = 0
+            energy_wh = 0.0
 
             for _ in range(max_steps):
                 norm_obs = normalize_obs_with_stats(obs, obs_rms)
@@ -228,6 +240,10 @@ def evaluate_policy(
                 )
                 ep_return += float(rew)
                 steps_taken += 1
+                if is_marine:
+                    min_bottom_clearance = min(min_bottom_clearance, state_dict["domain_context"]["altitude_above_seabed_m"])
+                    dvl_frames += int(bool(state_dict["sensors"].get("dvl_bottom_lock")))
+                    energy_wh += float(state_dict["power_w"]) * FIXED_CONTROL_DT / 3600
                 prev_dist = float(state_dict.get("dist_goal_m", 0.0))
                 min_lidar = min(min_lidar, float(state_dict.get("min_lidar_m", 25.0)))
                 for ev in state_dict.get("events", []):
@@ -239,9 +255,14 @@ def evaluate_policy(
                     crashed = True
                     crash_reason = str(state_dict.get("crash_reason", ""))
                     break
+                if is_marine and state_dict.get("task_completed", False):
+                    completed = True
+                    break
 
             if crashed:
                 success = False
+            elif is_marine:
+                success = completed
             elif task_l in ("flight_control", "incident_recovery"):
                 success = steps_taken >= max_steps
             else:
@@ -261,6 +282,14 @@ def evaluate_policy(
                     "success": bool(success),
                 }
             )
+            if is_marine:
+                episodes[-1].update(
+                    task_completed=completed,
+                    min_bottom_clearance_m=round(min_bottom_clearance, 3),
+                    dvl_lock_fraction=round(dvl_frames / max(1, steps_taken), 4),
+                    energy_wh=round(energy_wh, 5),
+                    marine_conditions=dict(engine.marine_randomization),
+                )
     finally:
         policy.train(was_training)
 
@@ -411,7 +440,8 @@ class HeadlessRLTrainer:
         num_envs = max(1, int(self.config.num_envs))
         max_ep_steps = max(16, int(self.config.max_episode_steps))
         task = str(self.config.task or "obstacle_avoidance")
-        reward_cfg = _resolve_reward_config(self.config)
+        is_marine = self.robot.category == "auv_underwater"
+        reward_cfg = marine_reward_default(self.config.reward) if is_marine else _resolve_reward_config(self.config)
         dr_cfg = (
             self.config.domain_randomization.model_copy(deep=True)
             if self.config.domain_randomization is not None
@@ -545,7 +575,7 @@ class HeadlessRLTrainer:
                 if adapter_params:
                     user_adapter_opt = torch.optim.Adam(adapter_params, lr=lr, eps=1e-5)
 
-            eval_max_steps = min(max_ep_steps, 240)
+            eval_max_steps = min(max_ep_steps, 1500 if is_marine else 240)
             if progress_cb:
                 progress_cb(5.0, "Evaluating untrained baseline policy...")
 
@@ -561,6 +591,7 @@ class HeadlessRLTrainer:
                 max_episode_steps=eval_max_steps,
                 deterministic=True,
                 compute_workload=workload,
+                domain_randomization=dr_cfg,
             )
 
             # Collect rollouts & run vectorized PPO
@@ -789,6 +820,7 @@ class HeadlessRLTrainer:
                 max_episode_steps=eval_max_steps,
                 deterministic=True,
                 compute_workload=workload,
+                domain_randomization=dr_cfg,
             )
 
             ts = int(time.time())

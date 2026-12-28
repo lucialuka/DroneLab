@@ -241,6 +241,12 @@ def list_realworld_scenes(base_dir: Optional[Path] = None) -> List[Dict[str, Any
     return out
 
 
+def realworld_default_waypoints(size_m: List[float]) -> List[List[float]]:
+    wp_dx = round(min(80.0, float(size_m[0]) * 0.22), 1)
+    wp_dy = round(min(80.0, float(size_m[1]) * 0.22), 1)
+    return [[0.0, 0.0, 30.0], [wp_dx, wp_dy, 40.0], [-wp_dx, wp_dy, 40.0]]
+
+
 def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
     """Convert a persisted RealWorldScene into an EnvironmentSpec ready for PhysicsEngine."""
     bbox = scene["bbox"]
@@ -278,8 +284,6 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
 
     # Spawn default at origin, 30 m above terrain (contract)
     spawn_z = 30.0
-    wp_dx = min(80.0, w_m * 0.22)
-    wp_dy = min(80.0, h_m * 0.22)
 
     return EnvironmentSpec(
         id=str(scene["id"]),
@@ -319,11 +323,7 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
         buildings=[],
         trees=[],
         water_zones=[],
-        waypoints=[
-            [0.0, 0.0, spawn_z],
-            [round(wp_dx, 1), round(wp_dy, 1), spawn_z + 10.0],
-            [round(-wp_dx, 1), round(wp_dy, 1), spawn_z + 10.0],
-        ],
+        waypoints=realworld_default_waypoints(size_m),
         spawn_position=[0.0, 0.0, spawn_z],
         incidents=[
             IncidentSpec(

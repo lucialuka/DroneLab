@@ -227,6 +227,11 @@ def _parse_transitions(
         ep_id = row.get("episode", row.get("episode_id", row.get("ep", 0)))
         done = bool(row.get("done", row.get("crashed", False)))
         wind = _pick_vec(row.get("state") if isinstance(row.get("state"), dict) else row, ("wind_mps", "wind"), 3)
+        state = row["state"] if isinstance(row.get("state"), dict) else row
+        domain = state.get("domain_context") or {}
+        current = _pick_vec(domain, ("water_current_mps", "current_mps"), 3) if isinstance(domain, dict) else None
+        if current is None:
+            current = _pick_vec(state, ("water_current_mps", "current_mps"), 3)
         parsed_rows.append(
             {
                 "idx": idx,
@@ -243,6 +248,7 @@ def _parse_transitions(
                 "next_vel": next_vel,
                 "next_pos": next_pos,
                 "wind": wind,
+                "current": current,
             }
         )
 
@@ -307,6 +313,8 @@ def _parse_transitions(
                 "omega": r["omega"],
                 "rpms": r["rpms"],
                 "wind": r["wind"],
+                "current": r["current"],
+                "timestamp_s": r["t"],
                 "dt": dt_i,
                 "actions": all_actions,
                 "action_times": action_times,
@@ -357,6 +365,15 @@ def _patch_robot(
 ) -> RobotSpec:
     patched = robot.model_copy(deep=True)
     patched.drag_coeffs = [max(0.0, float(c) * drag_scale) for c in robot.drag_coeffs[:3]]
+    if robot.category == "auv_underwater":
+        profile = dict(robot.structure_profile or {})
+        for key, fallback in (
+            ("water_linear_drag_n_per_mps", [3.0, 5.0, 7.0]),
+            ("water_angular_drag_nm_per_radps", [0.7, 1.1, 1.0]),
+            ("water_angular_quadratic_drag", [0.4, 0.6, 0.5]),
+        ):
+            profile[key] = [float(value) * drag_scale for value in profile.get(key, fallback)]
+        patched.structure_profile = profile
     if robot.linear_drag_n_per_mps is not None:
         patched.linear_drag_n_per_mps = tuple(c * drag_scale for c in robot.linear_drag_n_per_mps)
     patched.derived_metrics = None
@@ -397,6 +414,7 @@ def _evaluate_params(
     for tr in transitions:
         dt_i = float(tr["dt"])
         eng.pos = tr["pos"].copy()
+        eng.t = float(tr.get("timestamp_s") or 0.0)
         eng.vel = tr["vel"].copy()
         eng.quat = tr["quat"].copy()
         eng.omega = tr["omega"].copy()
@@ -405,6 +423,13 @@ def _evaluate_params(
         eng.failed_motors = []
         eng.crashed = False
         eng.mixer.reset()
+        if cand_robot.category == "auv_underwater":
+            eng.marine_randomization = {}
+            if tr.get("current") is not None:
+                from backend.physics.control_mixer import _quat_to_rotmat
+
+                estimated = eng._marine_water(eng.pos, _quat_to_rotmat(eng.quat)).current
+                eng.marine_randomization["current_delta_mps"] = (tr["current"] - estimated).tolist()
         th = eng.terrain_height(float(eng.pos[0]), float(eng.pos[1]))
         eng.grounded = (cand_robot.category in ("ugv_rover", "quadruped", "humanoid")) and (
             float(eng.pos[2]) <= th + eng.body_half_height + 0.1
@@ -468,6 +493,14 @@ def fit_sysid_from_transitions(
     eng_ref = PhysicsEngine(robot, env)
     action_dim = eng_ref.action_dim
     all_transitions, mean_dt = _parse_transitions(rows, action_dim=action_dim, default_spawn=env.spawn_position)
+    if robot.category == "auv_underwater":
+        submerged = []
+        for transition in all_transitions:
+            x, y, z = transition["pos"]
+            wet, level, _ = eng_ref.water_level_at(x, y)
+            if wet and z < level - eng_ref.body_half_height and z > eng_ref.terrain_height(x, y) + eng_ref.body_half_height + 0.25:
+                submerged.append(transition)
+        all_transitions = submerged
     dt_ms = mean_dt * 1000.0
     delay_step_ms = max(12.0, dt_ms)
     baseline_delay = max(0.0, float(env.physics.action_delay_ms))
@@ -616,6 +649,7 @@ def fit_sysid_from_transitions(
     recommended_robot_patch = {
         "drag_coeffs": patched_robot.drag_coeffs,
         "linear_drag_n_per_mps": patched_robot.linear_drag_n_per_mps,
+        "structure_profile": patched_robot.structure_profile,
         "thrust_coeff_kt_scale": round(best_thrust, 4),
         "motor_tau_scale": round(best_tau, 4),
         "action_delay_ms": best_delay,

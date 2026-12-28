@@ -58,7 +58,7 @@ export type SimMode = 'training' | 'preview' | 'stopped' | 'paused'
 
 export type StageId = 'device' | 'world' | 'train' | 'dataset'
 export type ShaderMode = 'pbr' | 'wireframe' | 'contour' | 'thermal'
-export type CameraMode = 'orbit' | 'chase' | 'fpv' | 'topdown' | 'freefly'
+export type CameraMode = 'orbit' | 'chase' | 'fpv' | 'topdown' | 'freefly' | 'seafloor'
 export type DatasetFormat = 'jsonl' | 'csv' | 'parquet' | 'npz' | 'lerobot_zip'
 
 export interface ActuatorSpec {
@@ -549,6 +549,7 @@ export interface RewardConfig {
 
 export interface DomainRandomizationConfig {
   enabled: boolean
+  marine_enabled?: boolean
   seed: number
   wind_range_mps: [number, number]
   turbulence_range: [number, number]
@@ -716,11 +717,16 @@ export interface ActiveIncidentRuntime {
 export interface SimSensorData {
   accel_mps2?: [number, number, number]
   gyro_rads?: [number, number, number]
-  baro_alt_m?: number
-  gps_pos_m?: [number, number, number]
+  baro_alt_m?: number | null
+  gps_pos_m?: [number, number, number] | []
   gps_valid?: boolean
   optical_flow_mps?: [number, number]
   min_lidar_m?: number
+  pressure_depth_m?: number | null
+  pressure_kpa?: number | null
+  dvl_bottom_lock?: boolean
+  dvl_altitude_m?: number | null
+  sonar_ranges_m?: number[]
   [key: string]: unknown
 }
 

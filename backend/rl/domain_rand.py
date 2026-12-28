@@ -258,6 +258,9 @@ class DomainRandomizer:
         mass_scale = float(rng.uniform(m_lo, m_hi))
         robot.mass_kg = round(max(MIN_ROBOT_MASS_KG, float(base_robot.mass_kg) * mass_scale), 5)
         robot.payload_kg = round(max(0.0, float(base_robot.payload_kg) * mass_scale), 5)
+        if robot.category == "auv_underwater":
+            # Keep ballast close to the reference trim as vehicle size/mass varies.
+            robot.buoyancy_volume_m3 = base_robot.buoyancy_volume_m3 * mass_scale
 
         i_lo, i_hi = _norm_range(active_cfg.inertia_scale_range, 1.0, 1.0)
         i_lo = max(0.25, i_lo)

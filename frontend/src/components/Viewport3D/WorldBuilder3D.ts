@@ -42,6 +42,7 @@ export interface WorldRig {
   waypointGroup: THREE.Group
   collisionOverlayGroup: THREE.Group
   setCollisionOverlay: (show: boolean) => void
+  setMissionWaypoints: (route?: number[][]) => void
   update: (
     dt: number,
     elapsed: number,
@@ -1049,45 +1050,57 @@ export function buildWorldRig(
   const waypointGroup = new THREE.Group()
   waypointGroup.name = 'Waypoints'
   const wpRings: THREE.Mesh[] = []
-  const wpPoints: THREE.Vector3[] = []
-  ;(env.waypoints ?? []).forEach((wp, idx) => {
-    const pos = enuToThree(wp)
-    wpPoints.push(pos.clone())
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.45, 0.11, 10, 36),
-      new THREE.MeshBasicMaterial({
-        color: idx === 0 ? 0x10b981 : 0x3291ff,
-        transparent: true,
-        opacity: 0.85,
-      }),
-    )
-    ring.position.copy(pos)
-    waypointGroup.add(ring)
-    wpRings.push(ring)
+  let routeKey: string | undefined
+  const setMissionWaypoints = (route: number[][] = env.waypoints ?? []) => {
+    const key = JSON.stringify(route)
+    if (key === routeKey) return
+    routeKey = key
+    for (const child of [...waypointGroup.children]) {
+      disposeObject3D(child)
+      child.removeFromParent()
+    }
+    wpRings.length = 0
+    const wpPoints: THREE.Vector3[] = []
+    route.forEach((wp, idx) => {
+      const pos = enuToThree(wp)
+      wpPoints.push(pos.clone())
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.45, 0.11, 10, 36),
+        new THREE.MeshBasicMaterial({
+          color: idx === 0 ? 0x10b981 : 0x3291ff,
+          transparent: true,
+          opacity: 0.85,
+        }),
+      )
+      ring.position.copy(pos)
+      waypointGroup.add(ring)
+      wpRings.push(ring)
 
-    const label = makeWaypointLabel(idx)
-    label.position.set(pos.x, pos.y + 2.35, pos.z)
-    waypointGroup.add(label)
+      const label = makeWaypointLabel(idx)
+      label.position.set(pos.x, pos.y + 2.35, pos.z)
+      waypointGroup.add(label)
 
-    // Subtle ground beacon drop line
-    const dropGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(pos.x, Math.max(env.terrain?.min_height_m ?? 0, pos.y - 12), pos.z),
-      pos,
-    ])
-    waypointGroup.add(
-      new THREE.Line(
-        dropGeo,
-        new THREE.LineBasicMaterial({ color: 0x3291ff, transparent: true, opacity: 0.22 }),
-      ),
-    )
-  })
-  if (wpPoints.length >= 2) {
-    const routeLine = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(wpPoints),
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 }),
-    )
-    waypointGroup.add(routeLine)
+      // Subtle ground beacon drop line
+      const dropGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(pos.x, Math.max(env.terrain?.min_height_m ?? 0, pos.y - 12), pos.z),
+        pos,
+      ])
+      waypointGroup.add(
+        new THREE.Line(
+          dropGeo,
+          new THREE.LineBasicMaterial({ color: 0x3291ff, transparent: true, opacity: 0.22 }),
+        ),
+      )
+    })
+    if (wpPoints.length >= 2) {
+      const routeLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(wpPoints),
+        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 }),
+      )
+      waypointGroup.add(routeLine)
+    }
   }
+  setMissionWaypoints()
   root.add(waypointGroup)
 
   // 7. Wind Streamline Particles
@@ -1462,6 +1475,7 @@ export function buildWorldRig(
     waypointGroup,
     collisionOverlayGroup,
     setCollisionOverlay,
+    setMissionWaypoints,
     update,
     applyShaderMode,
     dispose,

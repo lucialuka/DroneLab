@@ -1542,6 +1542,7 @@ async def fit_sysid_route(req: SysIDFitRequest, request: Request) -> Dict[str, A
         "actuators": acts,
         "drag_coeffs": patch["drag_coeffs"],
         "linear_drag_n_per_mps": patch["linear_drag_n_per_mps"],
+        "structure_profile": patch.get("structure_profile", robot.structure_profile),
     })
     updated_env = env.model_copy(update={
         "physics": env.physics.model_copy(update={"action_delay_ms": patch["action_delay_ms"]}),

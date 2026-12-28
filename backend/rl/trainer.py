@@ -54,6 +54,7 @@ from backend.rl.hardware_selector import (
 )
 from backend.rl.headless_trainer import RunningMeanStd, normalize_obs_with_stats
 from backend.rl.history import SimulationHistoryStore
+from backend.rl.marine_training import marine_episode_conditions, marine_reward_default
 from backend.rl.policies import (
     BaseActorCritic,
     TwinQCritic,
@@ -331,6 +332,19 @@ class OnlineRLManager:
     def attach_engine(self, engine: PhysicsEngine) -> None:
         self.bind_engine(engine)
 
+    def _reset_engine_episode(self, *, training: bool) -> None:
+        assert self.engine is not None
+        seed = None
+        if self.engine.robot.category == "auv_underwater":
+            dr_cfg = self.config.domain_randomization
+            seed = (int(self.config.seed) + self.episode * 10007) % (2 ** 64)
+            self.engine.marine_randomization = (
+                marine_episode_conditions(dr_cfg, int(dr_cfg.seed) ^ self.config.seed, 0, self.episode)
+                if training else {}
+            )
+        self._last_obs = self.engine.reset(seed=seed)
+        self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+
     def _reset_training_state(self, *, reset_engine: bool = True, clear_human_bc: bool = True) -> None:
         self._clear_ppo_rollout()
         self.replay = ReplayBuffer(20000)
@@ -352,8 +366,7 @@ class OnlineRLManager:
         self._best_reward = None
         self._td3_step_counter = 0
         if reset_engine and self.engine is not None:
-            self._last_obs = self.engine.reset()
-            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+            self._reset_engine_episode(training=self.mode == "training")
 
     def on_robot_changed(self, robot: RobotSpec) -> None:
         if self.engine is None:
@@ -616,8 +629,7 @@ class OnlineRLManager:
         if self.engine is None:
             return
         with self._lock:
-            self._last_obs = self.engine.reset()
-            self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+            self._reset_engine_episode(training=self.mode == "training")
             self.episode_step = 0
             self.episode_reward = 0.0
 
@@ -939,8 +951,7 @@ class OnlineRLManager:
         assert self.engine is not None, "PhysicsEngine not bound"
         with self._lock:
             if self._last_obs is None:
-                self._last_obs = self.engine.reset()
-                self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+                self._reset_engine_episode(training=train_enabled)
 
             obs = self._last_obs
             policy_obs = normalize_obs_with_stats(obs, self._obs_rms) if self._obs_rms is not None else obs
@@ -1016,8 +1027,9 @@ class OnlineRLManager:
                 )
             if cb_telemetry is not None:
                 state_dict["compute_budget"] = cb_telemetry
+            is_marine = self.engine.robot.category == "auv_underwater"
             reward, reward_components = compute_reward(
-                self.config.reward,
+                marine_reward_default(self.config.reward) if is_marine else self.config.reward,
                 prev_dist_goal=self._prev_dist_goal,
                 state_dict=state_dict,
                 bounds_m=self.engine.env.bounds_m,
@@ -1028,7 +1040,7 @@ class OnlineRLManager:
             task_completed = bool(state_dict.get("task_completed", False))
             timeout = bool(
                 train_enabled
-                and bool(self.config.reset_on_timeout)
+                and (is_marine or bool(self.config.reset_on_timeout))
                 and (self.episode_step + 1 >= int(self.config.max_episode_steps))
             )
             done = crashed or task_completed or timeout
@@ -1101,6 +1113,7 @@ class OnlineRLManager:
                     "acceleration": state_dict.get("acceleration", [0.0, 0.0, 0.0]),
                     "quaternion": state_dict["quaternion"],
                     "angular_velocity": state_dict["angular_velocity"],
+                    "motor_rpms": state_dict["motor_rpms"],
                     "lidar_ranges": state_dict["lidar_ranges"],
                     "min_lidar_m": state_dict["min_lidar_m"],
                     "dist_goal_m": state_dict["dist_goal_m"],
@@ -1113,6 +1126,10 @@ class OnlineRLManager:
                     "total_waypoints": int(state_dict.get("total_waypoints", 0) or 0),
                     "dt_s": float(dt),
                     "domain_context": dict(state_dict.get("domain_context") or {}),
+                    **({
+                        "sensors": state_dict["sensors"],
+                        "marine_conditions": dict(self.engine.marine_randomization),
+                    } if is_marine else {}),
                 })
                 if self.step_count % 5 == 0 or done or len(self._metrics_curve) < 20:
                     self._metrics_curve.append({
@@ -1177,8 +1194,7 @@ class OnlineRLManager:
                 self.episode += 1
                 self.episode_step = 0
                 self.episode_reward = 0.0
-                self._last_obs = self.engine.reset()
-                self._prev_dist_goal = float(self.engine.get_state_dict().get("dist_goal_m", 10.0))
+                self._reset_engine_episode(training=train_enabled)
 
             return frame
 
@@ -1642,7 +1658,7 @@ class OnlineRLManager:
             data["selected_model_id"] = str(data.get("policy_type") or "edge_mlp").strip() or "edge_mlp"
 
         # Auto-synthesize 3 waypoints relative to spawn if the active environment has none
-        if self.engine is not None and not self.engine.env.waypoints:
+        if self.engine is not None and self.engine.robot.category != "auv_underwater" and not self.engine.env.waypoints:
             sp = list(self.engine.env.spawn_position or [0.0, 0.0, 5.0])
             sx, sy = float(sp[0]), float(sp[1])
             sz = float(sp[2]) if len(sp) >= 3 else 5.0
@@ -1656,10 +1672,7 @@ class OnlineRLManager:
                 wx = float(np.clip(sx + ox, -hx, hx))
                 wy = float(np.clip(sy + oy, -hy, hy))
                 th = self.engine.terrain_height(wx, wy)
-                if self.engine.robot.category == "auv_underwater":
-                    over_w, w_lvl, _ = self.engine.water_level_at(wx, wy)
-                    wz = float(np.clip(sz, th + 1.5, w_lvl - 1.2)) if over_w else sz
-                elif self.engine.robot.category in ("ugv_rover", "quadruped", "humanoid"):
+                if self.engine.robot.category in ("ugv_rover", "quadruped", "humanoid"):
                     wz = float(self.engine._surface_height_at(wx, wy, sz) + self.engine.body_half_height)
                 else:
                     wz = float(np.clip(max(sz, th + 3.0), th + 1.5, z_cap))
@@ -1777,6 +1790,9 @@ class OnlineRLManager:
                     self._reset_training_state(reset_engine=True, clear_human_bc=True)
 
         self.refresh_compute_budget(apply_quotas=True)
+        if was_stopped and not resume_flag and self.engine is not None and self.engine.robot.category == "auv_underwater":
+            with self._lock:
+                self._reset_engine_episode(training=True)
         self.mode = "training"
         self._ensure_loop()
         if self.policy is not None and not self._checkpoint_file_exists():
@@ -1792,6 +1808,9 @@ class OnlineRLManager:
         if self.is_remote_ssh_active():
             return self.get_status()
         self._stop_event.clear()
+        if self.engine is not None and self.engine.marine_randomization:
+            with self._lock:
+                self._reset_engine_episode(training=False)
         self.mode = "preview"
         self._ensure_loop()
         return self.get_status()

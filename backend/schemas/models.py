@@ -425,6 +425,7 @@ class DomainRandomizationConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = False
+    marine_enabled: bool = True
     seed: int = 42
     wind_range_mps: List[float] = Field(default_factory=lambda: [-4.0, 4.0])
     turbulence_range: List[float] = Field(default_factory=lambda: [0.05, 0.45])

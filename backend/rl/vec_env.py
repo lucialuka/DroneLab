@@ -40,6 +40,7 @@ from backend.physics.control_mixer import _quat_to_euler
 from backend.physics.engine import PhysicsEngine
 from backend.rl.domain_rand import DomainRandomizer
 from backend.rl.reward import compute_reward
+from backend.rl.marine_training import marine_episode_conditions, marine_reward_default
 from backend.schemas.models import (
     DomainRandomizationConfig,
     EnvironmentSpec,
@@ -192,16 +193,19 @@ class _EnvSlot:
             self.engine.env = e_inst
             self.engine._rebuild_robot_cache()
             self.engine._rebuild_env_cache()
-            obs = self.engine.reset(seed=use_seed)
             self.dr_params = dr_params
         else:
-            obs = self.engine.reset(seed=use_seed)
             self.dr_params = {
                 "enabled": False,
                 "seed": int(self.dr_cfg.seed),
                 "env_id": self.env_id,
                 "episode_idx": self.episode_idx,
             }
+        if self.base_robot.category == "auv_underwater":
+            conditions = marine_episode_conditions(self.dr_cfg, int(self.dr_cfg.seed) ^ self.base_seed, self.env_id, self.episode_idx)
+            self.engine.marine_randomization = conditions
+            self.dr_params["marine"] = dict(conditions)
+        obs = self.engine.reset(seed=use_seed % (2 ** 64))
 
         if self.compute_workload is not None:
             self.engine.set_compute_thermal_input(
@@ -238,7 +242,7 @@ class _EnvSlot:
             frame_rgb = _render_synthetic_camera(self.engine)
             self.engine.sensors.camera_frame = frame_rgb
             self.engine.sensors._last_dict["camera_frame_shape"] = list(frame_rgb.shape)
-            state_dict["sensors"] = self.engine.sensors.to_dict()
+            state_dict["sensors"] = self.engine.get_sensor_dict()
 
         rew, breakdown = compute_reward(
             self.reward_cfg,
@@ -439,7 +443,10 @@ class VectorizedDroneEnv:
         self.num_envs = max(1, int(num_envs))
         self.max_episode_steps = max(1, int(max_episode_steps))
         self.task = str(task or "obstacle_avoidance")
-        self.reward_cfg = reward_cfg.model_copy(deep=True) if reward_cfg is not None else _default_reward_for_task(self.task)
+        if robot.category == "auv_underwater":
+            self.reward_cfg = marine_reward_default(reward_cfg)
+        else:
+            self.reward_cfg = reward_cfg.model_copy(deep=True) if reward_cfg is not None else _default_reward_for_task(self.task)
         self.domain_rand = domain_rand.model_copy(deep=True) if domain_rand is not None else DomainRandomizationConfig()
         self.base_seed = int(base_seed)
         self.render_vision = bool(render_vision)

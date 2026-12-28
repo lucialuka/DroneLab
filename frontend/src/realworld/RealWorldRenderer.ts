@@ -74,6 +74,8 @@ export class RealWorldRenderer {
   private activeFogDensity = 0.00035
   private underwaterBlend = 0
   private hasMarine = false
+  private surveyView = false
+  private cameraForward = new THREE.Vector3()
   private seaLevelZ = 0
   private currentVelThree = new THREE.Vector3(0.18, 0.0, -0.06)
 
@@ -138,7 +140,12 @@ export class RealWorldRenderer {
     this.roadsRig.setLabelsVisible(opts.showLabels)
     this.reconstructedGroup.add(this.roadsRig.group)
 
-    this.waterRig = buildRealWorldWater(opts.sceneData.water, this.seaLevelZ, this.hasMarine)
+    this.waterRig = buildRealWorldWater(opts.sceneData.water, this.seaLevelZ, this.hasMarine, this.hasMarine ? {
+      heights: opts.heights,
+      cols: opts.sceneData.terrain.cols,
+      rows: opts.sceneData.terrain.rows,
+      size: opts.sceneData.size_m,
+    } : undefined)
     this.reconstructedGroup.add(this.waterRig.group)
 
     if (this.hasMarine) {
@@ -191,7 +198,7 @@ export class RealWorldRenderer {
   }
 
   public getRaycastTargets(): THREE.Object3D[] {
-    if (this.renderMode === 'photorealistic' && this.tilesRig) {
+    if (this.tilesRig?.group.visible) {
       return [this.tilesRig.group, this.terrainRig.mesh]
     }
     return [this.terrainRig.mesh, ...this.buildingsRig.raycastMeshes]
@@ -199,6 +206,17 @@ export class RealWorldRenderer {
 
   public getFogState(): { color: THREE.Color; density: number } {
     return { color: this.activeFogColor, density: this.activeFogDensity }
+  }
+
+  public getMarineBackdrop(): THREE.Color | null {
+    return this.underwaterBlend > 0.01 ? this.activeFogColor : null
+  }
+
+  public setSurveyView(enabled: boolean): void {
+    if (this.surveyView === enabled) return
+    this.surveyView = enabled
+    this.waterRig.group.visible = !enabled
+    this.setRenderMode(this.renderMode)
   }
 
   public applySolarLighting(localHour: number): void {
@@ -252,7 +270,7 @@ export class RealWorldRenderer {
 
   public setRenderMode(mode: RealWorldRenderMode): void {
     this.renderMode = mode
-    const isPhoto = mode === 'photorealistic'
+    const isPhoto = mode === 'photorealistic' && !this.hasMarine
 
     if (isPhoto) {
       if (!this.tilesRig) {
@@ -277,7 +295,7 @@ export class RealWorldRenderer {
 
   public setCollisionOverlay(enabled: boolean): void {
     this.collisionOverlay = enabled
-    const show = enabled && this.renderMode === 'photorealistic'
+    const show = enabled && Boolean(this.tilesRig?.group.visible)
     this.terrainRig.wireframeOverlay.visible = show
     // If reconstructedGroup is hidden in photorealistic mode, reparent wireframe overlay to root
     if (show && this.terrainRig.wireframeOverlay.parent !== this.root) {
@@ -323,7 +341,10 @@ export class RealWorldRenderer {
     this.vegRig.update(dt, elapsed, this.nightFactor)
 
     // Smooth underwater transition (deep teal-navy fog + lightweight marine snow particles)
-    const underwaterTarget = this.hasMarine && camPos.y < this.seaLevelZ ? 1.0 : 0.0
+    const [width, height] = this.sceneData.size_m
+    const underwaterTarget = this.hasMarine && !this.surveyView &&
+      Math.abs(camPos.x) <= width * 0.5 && Math.abs(camPos.z) <= height * 0.5 &&
+      camPos.y < this.seaLevelZ && this.sampleTerrainZ(camPos.x, -camPos.z) < this.seaLevelZ - 0.05 ? 1.0 : 0.0
     const blendStep = 1.0 - Math.exp(-Math.max(0.001, dt) * 7.5)
     this.underwaterBlend = THREE.MathUtils.lerp(this.underwaterBlend, underwaterTarget, blendStep)
     this.activeFogColor.copy(this.fogColor).lerp(this.underwaterFogColor, this.underwaterBlend)
@@ -333,6 +354,7 @@ export class RealWorldRenderer {
       this.underwaterBlend,
     )
     this.terrainRig.setFog(this.activeFogColor, this.activeFogDensity)
+    this.terrainRig.setMarineView(this.surveyView, this.camera.getWorldDirection(this.cameraForward))
     this.buildingsRig.setFog(this.activeFogColor, this.activeFogDensity)
 
     if (this.marineSnow && this.marineSnowPositions) {
@@ -369,7 +391,7 @@ export class RealWorldRenderer {
       }
     }
 
-    if (this.renderMode === 'photorealistic' && this.tilesRig) {
+    if (this.tilesRig?.group.visible) {
       this.tilesRig.update()
     }
   }

@@ -19,12 +19,18 @@ export function buildRealWorldWater(
   waterList: RealWorldWater[],
   seaLevelZ?: number,
   hasMarine?: boolean,
+  seabed?: { heights: Float32Array; cols: number; rows: number; size: [number, number] },
 ): RealWorldWaterRig {
   const group = new THREE.Group()
   group.name = 'RealWorldWater'
 
   const positions: number[] = []
   const uvs: number[] = []
+  const oceanMask: number[] = []
+  const depthGrid = seabed
+    ? new THREE.DataTexture(seabed.heights, seabed.cols, seabed.rows, THREE.RedFormat, THREE.FloatType)
+    : null
+  if (depthGrid) depthGrid.needsUpdate = true
 
   for (const w of waterList) {
     const z = w.level_z ?? 0
@@ -41,6 +47,8 @@ export function buildRealWorldWater(
           // Reverse winding for +Y normal in Three.js [x, z, -y]
           positions.push(a[0], z, -a[1], c[0], z, -c[1], b[0], z, -b[1])
           uvs.push(a[0] * 0.05, a[1] * 0.05, c[0] * 0.05, c[1] * 0.05, b[0] * 0.05, b[1] * 0.05)
+          const mask = depthGrid && (w.id === 'global_ocean_surface' || w.kind === 'sea') ? 1 : 0
+          oceanMask.push(mask, mask, mask)
         }
       }
     }
@@ -78,6 +86,7 @@ export function buildRealWorldWater(
         const r1 = rightPts[i + 1]
         positions.push(...l0, ...r0, ...r1, ...l0, ...r1, ...l1)
         uvs.push(0, vDist[i], 1, vDist[i], 1, vDist[i + 1], 0, vDist[i], 1, vDist[i + 1], 0, vDist[i + 1])
+        oceanMask.push(0, 0, 0, 0, 0, 0)
       }
     }
   }
@@ -89,6 +98,9 @@ export function buildRealWorldWater(
     uNightFactor: { value: 0.0 },
     uSeaLevelZ: { value: seaLevelZ ?? 0.0 },
     uHasMarine: { value: hasMarine ? 1.0 : 0.0 },
+    uDepthGrid: { value: depthGrid },
+    uGridSize: { value: new THREE.Vector2(seabed?.cols ?? 1, seabed?.rows ?? 1) },
+    uSceneSize: { value: new THREE.Vector2(...(seabed?.size ?? [1, 1])) },
   }
 
   const waterMat = new THREE.ShaderMaterial({
@@ -101,10 +113,13 @@ export function buildRealWorldWater(
     polygonOffsetUnits: -1,
     uniforms,
     vertexShader: /* glsl */ `
+      attribute float oceanMask;
       varying vec3 vWorldPos;
       varying vec2 vUv;
+      varying float vOceanMask;
       void main() {
         vUv = uv;
+        vOceanMask = oceanMask;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -117,10 +132,25 @@ export function buildRealWorldWater(
       uniform float uNightFactor;
       uniform float uSeaLevelZ;
       uniform float uHasMarine;
+      uniform sampler2D uDepthGrid;
+      uniform vec2 uGridSize;
+      uniform vec2 uSceneSize;
       varying vec3 vWorldPos;
       varying vec2 vUv;
+      varying float vOceanMask;
+
+      float heightAt(vec2 enu) {
+        vec2 grid = clamp(enu / uSceneSize + 0.5, 0.0, 1.0) * (uGridSize - 1.0);
+        vec2 base = (floor(grid) + 0.5) / uGridSize;
+        vec2 pixel = 1.0 / uGridSize;
+        vec2 subcell = fract(grid);
+        float south = mix(texture2D(uDepthGrid, base).r, texture2D(uDepthGrid, base + pixel * vec2(1, 0)).r, subcell.x);
+        float north = mix(texture2D(uDepthGrid, base + pixel * vec2(0, 1)).r, texture2D(uDepthGrid, base + pixel).r, subcell.x);
+        return mix(south, north, subcell.y);
+      }
 
       void main() {
+        if (vOceanMask > 0.5 && heightAt(vec2(vWorldPos.x, -vWorldPos.z)) >= uSeaLevelZ - 0.05) discard;
         vec2 p = vWorldPos.xz;
         float nx = cos(p.x * 0.25 + uTime * 1.4) * 0.09 + cos(p.y * 0.48 - uTime * 1.9) * 0.05 + cos((p.x + p.y) * 0.85 + uTime * 2.6) * 0.025;
         float nz = sin(p.y * 0.31 - uTime * 1.3) * 0.09 + sin(p.x * 0.55 + uTime * 2.1) * 0.05 + sin((p.x - p.y) * 0.78 - uTime * 2.4) * 0.025;
@@ -200,6 +230,7 @@ export function buildRealWorldWater(
     geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+    geo.setAttribute('oceanMask', new THREE.Float32BufferAttribute(oceanMask, 1))
     geo.computeVertexNormals()
     const mesh = new THREE.Mesh(geo, waterMat)
     mesh.name = 'RealWorldWaterMesh'
@@ -220,6 +251,7 @@ export function buildRealWorldWater(
     },
     dispose: () => {
       geo?.dispose()
+      depthGrid?.dispose()
       waterMat.dispose()
     },
   }

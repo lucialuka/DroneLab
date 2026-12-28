@@ -24,6 +24,7 @@ const CAMERA_MODES: { id: CameraMode; label: string }[] = [
   { id: 'fpv', label: 'FPV' },
   { id: 'topdown', label: 'Top' },
   { id: 'freefly', label: 'Free-Fly' },
+  { id: 'seafloor', label: 'Seafloor' },
 ]
 
 const SHADER_MODES: { id: ShaderMode; label: string }[] = [
@@ -498,7 +499,14 @@ export function HudOverlay({
     [simFrame, robot, env, sshPollSnapshot, storeSshStatus],
   )
   const { battery: bms, thermal, compute } = hudTelemetry
-  const minLidarM = state?.min_lidar_m ?? state?.sensors?.min_lidar_m
+  const isAuv = robot.category === 'auv_underwater'
+  const marineWorld = Boolean(realWorldScene?.bathymetry?.has_marine) || env.source_metadata?.domain === 'marine'
+  const sonar = state?.sensors?.sonar_ranges_m
+  const sonarRange = robot.sensors?.lidar_max_range_m ?? 20
+  const nearestEcho = sonar?.length ? Math.min(...sonar) : sonarRange
+  const minLidarM = isAuv
+    ? nearestEcho < sonarRange ? nearestEcho : undefined
+    : state?.min_lidar_m ?? state?.sensors?.min_lidar_m
   const contactCount = state?.contact_count ?? 0
   const contactImpulse = state?.contact_impulse_n_s ?? 0
   const sensors = state?.sensors
@@ -510,9 +518,12 @@ export function HudOverlay({
 
   const domainCtx = asRec(state?.domain_context)
   const robotDomain = firstStr(domainCtx?.robot_domain) ?? ''
-  const marineDepthM = firstFiniteNum(domainCtx?.depth_m) ?? 0
-  const hydrostaticBar = firstFiniteNum(domainCtx?.hydrostatic_pressure_bar) ?? 1.013
+  const marineDepthM = sensors?.pressure_depth_m ?? firstFiniteNum(domainCtx?.depth_m) ?? 0
+  const hydrostaticBar = typeof sensors?.pressure_kpa === 'number'
+    ? sensors.pressure_kpa / 100
+    : firstFiniteNum(domainCtx?.hydrostatic_pressure_bar) ?? 1.013
   const showMarineBadge = marineDepthM > 0
+  const dvlClearance = sensors?.dvl_altitude_m
   const onRoad = domainCtx?.on_road === true
   const onSidewalk = domainCtx?.on_sidewalk === true
   const onBridge = domainCtx?.on_bridge === true
@@ -689,7 +700,7 @@ export function HudOverlay({
   const attributionLine = useMemo(() => {
     if (!realWorldScene) return ''
     const parts = [...(realWorldScene.attribution ?? [])]
-    if (realWorldRenderMode === 'photorealistic') {
+    if (realWorldRenderMode === 'photorealistic' && !realWorldScene.bathymetry?.has_marine) {
       if (googleAttributions.length > 0) {
         parts.unshift(...googleAttributions)
       } else {
@@ -709,6 +720,7 @@ export function HudOverlay({
             <div className="studio-hud-glass flex items-center gap-0.5 rounded-full border border-white/12 p-0.5">
               {CAMERA_MODES.filter(({ id }) =>
                 activeStage === 'device' ? id === 'orbit' :
+                id === 'seafloor' ? marineWorld :
                 activeStage !== 'world' || id === 'orbit' || id === 'topdown' || id === 'freefly',
               ).map((cm) => (
                 <button
@@ -847,7 +859,7 @@ export function HudOverlay({
                     : 'text-white/55 hover:text-white/90'
                 }`}
               >
-                {g.label}
+                  {isAuv && g.key === 'lidar' ? 'Sonar' : g.label}
               </button>
             ))}
             <button
@@ -1200,21 +1212,23 @@ export function HudOverlay({
             {/* Row 1: Flight Kinematics */}
             <div className="grid grid-cols-4 gap-x-4 gap-y-1 font-mono text-[11px] whitespace-nowrap">
               <div>
-                <div className="text-[9px] text-white/45 uppercase">Alt</div>
-                <div className="font-semibold text-white">{alt.toFixed(2)}m</div>
+                <div className="text-[9px] text-white/45 uppercase">{isAuv ? 'Clearance' : 'Alt'}</div>
+                <div className="font-semibold text-white">
+                  {isAuv ? (typeof dvlClearance === 'number' ? `${dvlClearance.toFixed(2)}m` : '—') : `${alt.toFixed(2)}m`}
+                </div>
               </div>
               <div>
                 <div className="text-[9px] text-white/45 uppercase">Spd</div>
                 <div className="font-semibold text-cyan-300">{speed.toFixed(2)}m/s</div>
               </div>
               <div>
-                <div className="text-[9px] text-white/45 uppercase">TWR / Nᵤ</div>
+                <div className="text-[9px] text-white/45 uppercase">{isAuv ? 'Wrench DOF' : 'TWR / Nᵤ'}</div>
                 <div className="font-semibold text-white">
-                  {twr.toFixed(2)} / {numInputs}
+                  {isAuv ? (robot.derived_metrics?.allocation_rank ?? numInputs) : `${twr.toFixed(2)} / ${numInputs}`}
                 </div>
               </div>
               <div>
-                <div className="text-[9px] text-white/45 uppercase">LiDAR</div>
+                <div className="text-[9px] text-white/45 uppercase">{isAuv ? 'Sonar' : 'LiDAR'}</div>
                 <div
                   className={`font-semibold ${
                     typeof minLidarM === 'number' && minLidarM < 1.5
@@ -1390,8 +1404,10 @@ export function HudOverlay({
                 </strong>
               </span>
               <span>
-                <strong className={gpsValid ? 'text-cyan-300' : 'text-amber-300'}>
-                  {hasImu ? 'IMU' : 'imu'}·{hasBaro ? 'BARO' : 'baro'}·{gpsValid ? 'GPS' : 'JAM'}
+                <strong className={(isAuv ? sensors?.dvl_bottom_lock : gpsValid) ? 'text-cyan-300' : 'text-amber-300'}>
+                  {isAuv
+                    ? `IMU · ${showMarineBadge ? 'DEPTH' : 'SURFACE'} · ${sensors?.dvl_bottom_lock ? 'DVL LOCK' : 'DVL SEARCH'}`
+                    : `${hasImu ? 'IMU' : 'imu'}·${hasBaro ? 'BARO' : 'baro'}·${gpsValid ? 'GPS' : 'JAM'}`}
                 </strong>
               </span>
               <span>
@@ -1428,8 +1444,8 @@ export function HudOverlay({
         >
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-panel/80 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm">
             {[
-              [cameraMode === 'freefly' && !manual.sticky ? 'WASD+Drag' : 'WASD', cameraMode === 'freefly' && !manual.sticky ? 'Free-Fly' : 'Pitch/Roll'],
-              ['Space/Shift', cameraMode === 'freefly' && !manual.sticky ? 'Up/Down' : 'Thr'],
+              [cameraMode === 'freefly' && !manual.sticky ? 'WASD+Drag' : 'WASD', cameraMode === 'freefly' && !manual.sticky ? 'Free-Fly' : isAuv ? 'Surge/Sway' : 'Pitch/Roll'],
+              ['Space/Shift', cameraMode === 'freefly' && !manual.sticky ? 'Up/Down' : isAuv ? 'Heave' : 'Thr'],
               ['Q/E', 'Yaw'],
               ['H', 'Hover'],
               ['M', 'Manual'],

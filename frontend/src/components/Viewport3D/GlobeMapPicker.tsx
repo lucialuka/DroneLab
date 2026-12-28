@@ -737,6 +737,7 @@ export function GlobeMapPicker({
       enableBathymetry?: boolean,
     ) => {
       setPlaceName(name)
+      setPreferMarine(enableBathymetry === true)
       setDrawTool('select')
       setCenterLat(lat)
       setCenterLon(lon)
@@ -1081,8 +1082,7 @@ export function GlobeMapPicker({
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => {
-                        setPreferMarine(p.region === 'Marine')
+                      onClick={() =>
                         openAreaOnMap(
                           p.lat,
                           p.lon,
@@ -1091,7 +1091,7 @@ export function GlobeMapPicker({
                           undefined,
                           p.region === 'Marine' ? true : undefined,
                         )
-                      }}
+                      }
                       className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
                         active
                           ? 'border-cyan-400/65 bg-cyan-500/15'

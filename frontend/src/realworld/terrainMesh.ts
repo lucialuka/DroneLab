@@ -16,6 +16,7 @@ export interface RealWorldTerrainRig {
   setCameraPos: (pos: THREE.Vector3) => void
   setFog: (color: THREE.Color, density: number) => void
   setTime: (elapsed: number) => void
+  setMarineView: (survey: boolean, cameraForward: THREE.Vector3) => void
   dispose: () => void
 }
 
@@ -161,6 +162,9 @@ export function buildRealWorldTerrain(
     uFogDensity: { value: 0.00035 },
     uSeaLevelZ: { value: effectiveBathy?.sea_level_z ?? 0.0 },
     uHasMarine: { value: effectiveBathy?.has_marine ? 1.0 : 0.0 },
+    uSurvey: { value: 0.0 },
+    uCameraForward: { value: new THREE.Vector3(1, 0, 0) },
+    uTurbidity: { value: effectiveBathy?.domain === 'coastal' ? 1.45 : 1.0 },
     uTime: { value: 0.0 },
   }
 
@@ -214,6 +218,9 @@ export function buildRealWorldTerrain(
       uniform float uFogDensity;
       uniform float uSeaLevelZ;
       uniform float uHasMarine;
+      uniform float uSurvey;
+      uniform vec3 uCameraForward;
+      uniform float uTurbidity;
       uniform float uTime;
 
       varying vec2 vUv;
@@ -401,12 +408,20 @@ export function buildRealWorldTerrain(
         }
 
         // Underwater spectral blue-teal absorption when camera is submerged, else atmospheric sky fog
-        if (uHasMarine > 0.5 && uCamPos.y < uSeaLevelZ) {
+        if (uHasMarine > 0.5 && uSurvey < 0.5 && uCamPos.y < uSeaLevelZ && h < uSeaLevelZ) {
           float camDepth = max(0.0, uSeaLevelZ - uCamPos.y);
           float depthTint = clamp(camDepth / 180.0, 0.0, 1.0);
-          vec3 uwFog = mix(vec3(0.024, 0.145, 0.220), vec3(0.010, 0.055, 0.115), depthTint);
-          vec3 transmittance = exp(-dist * vec3(0.042, 0.013, 0.0078));
-          col = mix(uwFog, col * clamp(transmittance, 0.12, 1.0), clamp(exp(-dist * 0.0085), 0.04, 1.0));
+          vec3 uwFog = mix(vec3(0.036, 0.22, 0.29), vec3(0.015, 0.076, 0.12), depthTint);
+          float beam = smoothstep(0.70, 0.96, dot(normalize(vWorldPos - uCamPos), uCameraForward));
+          float headlamp = beam * max(0.0, dot(N, normalize(uCamPos - vWorldPos))) * exp(-dist / 25.0);
+          col = col * mix(0.92, 0.68, depthTint) + headlamp * col * vec3(1.9, 2.1, 2.0);
+          vec3 transmittance = exp(-dist * uTurbidity * vec3(0.071, 0.028, 0.019));
+          col = col * transmittance + uwFog * (1.0 - exp(-dist * uTurbidity * 0.022));
+        } else if (uSurvey > 0.5 && uHasMarine > 0.5) {
+          float relief = 0.35 + 0.65 * max(0.0, dot(N, normalize(vec3(-0.56, 0.74, 0.38))));
+          float depthBand = clamp((uSeaLevelZ - h) / max(uSeaLevelZ - uMinZ, 1.0), 0.0, 1.0);
+          vec3 ramp = mix(vec3(0.52, 0.78, 0.68), vec3(0.13, 0.25, 0.52), sqrt(depthBand));
+          if (h < uSeaLevelZ && uMode < 2) col = mix(col, ramp * relief, 0.78);
         } else {
           float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
           col = mix(col, uFogColor, clamp(fogAmt, 0.0, 0.92));
@@ -461,6 +476,10 @@ export function buildRealWorldTerrain(
     },
     setTime: (elapsed: number) => {
       uniforms.uTime.value = elapsed
+    },
+    setMarineView: (survey, cameraForward) => {
+      uniforms.uSurvey.value = survey ? 1 : 0
+      uniforms.uCameraForward.value.copy(cameraForward)
     },
     dispose: () => {
       geo.dispose()

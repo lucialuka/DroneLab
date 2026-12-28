@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 from backend.catalog import get_default_robot
-from backend.schemas.models import RewardConfig, RobotSpec
+from backend.schemas.models import DomainRandomizationConfig, RewardConfig, RobotSpec
 from backend.config import RUNS_DIR
 from backend.control.dynamic_controller import ControlEngineeringConfig
 from backend.gis import get_default_environment, get_preset_by_id
@@ -21,6 +21,7 @@ from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.engine import PhysicsEngine
 from backend.rl.dataset import DatasetPipeline
 from backend.rl.headless_trainer import normalize_obs_with_stats
+from backend.rl.marine_training import marine_episode_conditions, marine_reward_default
 from backend.rl.local_llm_experiment import (
     DEFAULT_LOCAL_1B_MODEL_ID,
     HFLocalLLMRunner,
@@ -143,7 +144,11 @@ def _eval_neural_or_decision_model(
     class_name = type(getattr(policy, "backbone", policy)).__name__
 
     reward_cfg = reward_config or _default_reward_for_task(task)
-    obs = engine.reset(seed=int(seed))
+    is_marine = engine.robot.category == "auv_underwater"
+    if is_marine:
+        reward_cfg = marine_reward_default(reward_config)
+        engine.marine_randomization = marine_episode_conditions(DomainRandomizationConfig(), seed, 0, 0, evaluation=True)
+    obs = engine.reset(seed=int(seed) % (2 ** 64))
     sd0 = engine.get_state_dict()
     init_dist_goal = float(sd0.get("dist_goal_m", 10.0))
     prev_dist_goal = init_dist_goal
@@ -156,6 +161,7 @@ def _eval_neural_or_decision_model(
     collisions = 0
     waypoints_reached = 0
     sim_steps = 0
+    completed = False
 
     mps_alloc_mb, _ = get_mps_memory_mb()
     rss_peak = max(rss_peak, get_process_rss_mb())
@@ -200,6 +206,9 @@ def _eval_neural_or_decision_model(
         if next_sd.get("crashed", False):
             collisions += 1
             break
+        if is_marine and next_sd.get("task_completed", False):
+            completed = True
+            break
 
     rss_peak = max(rss_peak, get_process_rss_mb())
     cur_mps, _ = get_mps_memory_mb()
@@ -211,6 +220,8 @@ def _eval_neural_or_decision_model(
     task_l = str(task or "obstacle_avoidance").lower()
     if collisions > 0:
         success_rate = 0.0
+    elif is_marine:
+        success_rate = float(completed)
     elif task_l in ("flight_control", "incident_recovery"):
         success_rate = 1.0 if sim_steps >= max(1, int(max_steps)) else 0.0
     else:

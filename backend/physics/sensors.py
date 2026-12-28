@@ -78,6 +78,7 @@ class SensorSuite:
         latency_ms: float = 0.0,
         temp_c: Optional[float] = None,
         compute_latency_ms: float = 0.0,
+        submerged: bool = False,
     ) -> Dict[str, Any]:
         R = _quat_to_rotmat(quat)
         R_T = R.T
@@ -147,7 +148,10 @@ class SensorSuite:
 
         # 3. GPS (with jamming hold + bounded random-walk drift)
         pos_arr = np.asarray(pos, dtype=np.float64)
-        if not gps_jammed:
+        if submerged:
+            gps_valid = False
+            gps_pos_m = self._last_gps_fix if self._last_gps_fix is not None else np.array([])
+        elif not gps_jammed:
             gps_valid = True
             gps_pos_m = pos_arr + self._rng.normal(0.0, max(0.0, float(self.spec.gps_noise_m)) * n_scale, size=3)
             self._last_gps_fix = gps_pos_m.copy()
@@ -164,7 +168,7 @@ class SensorSuite:
             gps_pos_m = self._last_gps_fix + self._gps_jam_drift
 
         # 4. Optical flow (body XY velocity normalized by AGL when < 15 m)
-        flow_active = bool(self.spec.optical_flow and agl < 15.0)
+        flow_active = bool(self.spec.optical_flow and agl < 15.0 and not submerged)
         if flow_active:
             v_body = R_T @ np.asarray(vel, dtype=np.float64)
             optical_flow_mps = v_body[:2] / max(0.3, float(agl))
@@ -174,7 +178,7 @@ class SensorSuite:
         # 5. Noisy LiDAR ranges
         max_r = max(2.0, float(max_lidar_range))
         ranges_arr = np.asarray(lidar_ranges, dtype=np.float64)
-        if self.spec.lidar_enabled and ranges_arr.size > 0:
+        if self.spec.lidar_enabled and ranges_arr.size > 0 and not submerged:
             noisy_lidar = np.clip(
                 ranges_arr + self._rng.normal(0.0, 0.015 * n_scale, size=ranges_arr.shape),
                 0.05,
@@ -193,7 +197,7 @@ class SensorSuite:
         self._last_dict = {
             "accel_mps2": [round(float(x), 4) for x in accel_mps2],
             "gyro_rads": [round(float(x), 4) for x in gyro_rads],
-            "baro_alt_m": round(float(baro_alt_m), 4),
+            "baro_alt_m": None if submerged else round(float(baro_alt_m), 4),
             "gps_pos_m": [round(float(x), 4) for x in gps_pos_m],
             "gps_valid": gps_valid,
             "optical_flow_mps": [round(float(x), 4) for x in optical_flow_mps],
