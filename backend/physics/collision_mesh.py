@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
+
+from backend.physics.collision_bounds import CONTACT_EPS_M, SweepHit, sweep_sphere
 import trimesh
 
 from backend.config import ENV_ASSETS_DIR
@@ -318,6 +320,36 @@ class MeshCollider:
                 if node.right is not None and self._sphere_aabb_overlap(pos, rad_sq, node.right.bmin, node.right.bmax):
                     stack.append(node.right)
         return leaves
+
+    def sweep_sphere_contact(self, start: np.ndarray, end: np.ndarray, rad: float) -> Optional[SweepHit]:
+        """Find a first contact along a segment, including with open, thin meshes."""
+        delta = end - start
+        ranges = self._collect_sphere_candidates(0.5 * (start + end), rad + 0.5 * float(np.linalg.norm(delta)))
+        if not ranges:
+            return None
+        idx = np.concatenate([np.arange(lo, hi, dtype=np.int64) for lo, hi in ranges])
+        closest = _closest_points_on_triangles(start, self.v0[idx], self.v1[idx], self.v2[idx])
+        offset = start - closest
+        distance = np.linalg.norm(offset, axis=1)
+        # Each triangle is convex. A triangle we are already touching and moving
+        # away from cannot block the sweep, but another triangle farther along can.
+        leaving = (distance <= rad + CONTACT_EPS_M) & ((offset @ delta) >= 0.0) & (distance > CONTACT_EPS_M)
+        idx = idx[~leaving]
+        if not idx.size:
+            return None
+        v0, v1, v2 = self.v0[idx], self.v1[idx], self.v2[idx]
+
+        def closest_triangle(point: np.ndarray) -> Tuple[float, np.ndarray]:
+            offsets = point - _closest_points_on_triangles(point, v0, v1, v2)
+            distances_sq = np.einsum("ij,ij->i", offsets, offsets)
+            nearest = int(np.argmin(distances_sq))
+            distance = float(np.sqrt(distances_sq[nearest]))
+            if distance > CONTACT_EPS_M:
+                return distance, offsets[nearest] / distance
+            normal = self.tri_normals[idx[nearest]]
+            return distance, -normal if float(normal @ delta) > 0.0 else normal
+
+        return sweep_sphere(start, end, rad, closest_triangle)
 
     def resolve_sphere_contact(
         self,

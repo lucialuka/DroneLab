@@ -282,7 +282,7 @@ def test_crazyflie_trim_uses_only_pre_handoff_poses(decay_s: float | None, tilt_
                     pose_t, np.zeros((len(pose_t), 3)), Rotation.identity(len(pose_t)))
     handoff = 0.228
     modified_yaw = np.where(pose_t > handoff, 0.8, 0.0)
-    modified = replace(flight, rotation=Rotation.from_euler("z", modified_yaw))
+    modified = replace(flight, rotation=Rotation.from_euler("z", modified_yaw[:, None]))
     speeds = np.full((len(t), 4), 2000.0)
     before = trim_per_thrust(flight, robot, Rotation.identity(), speeds, 0.05, handoff, decay_s=decay_s, tilt_only=tilt_only)
     after = trim_per_thrust(modified, robot, Rotation.identity(), speeds, 0.05, handoff, decay_s=decay_s, tilt_only=tilt_only)

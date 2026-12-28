@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from backend.physics.collision_bounds import CONTACT_EPS_M, OrientedBox, sweep_sphere
 from backend.physics.collision_mesh import MeshCollider
 from backend.physics.constants import (
     DRYDEN_TAU_S,
@@ -164,7 +165,7 @@ class PhysicsEngine:
         self._sensor_noise_scale: float = 1.0
         self._action_queue: Deque[Tuple[float, np.ndarray]] = deque()
         self._applied_action = np.zeros(self.action_dim, dtype=np.float64)
-        self._obs_queue: Deque[np.ndarray] = deque()
+        self._obs_queue: Deque[Tuple[float, np.ndarray]] = deque()
         self._latest_obs: np.ndarray = np.zeros(self.obs_dim, dtype=np.float32)
         self._delayed_obs: np.ndarray = np.zeros(self.obs_dim, dtype=np.float32)
         self.last_action_delay_ms: float = 0.0
@@ -262,6 +263,11 @@ class PhysicsEngine:
         return float(max(0.08, 0.5 * self.robot.dimensions_m[2]))
 
     @property
+    def obstacle_radius_m(self) -> float:
+        """Conservative radius around the center of mass for civilian obstacle contacts."""
+        return self._obstacle_radius_m
+
+    @property
     def action_dim(self) -> int:
         return self.mixer.action_dim()
 
@@ -283,6 +289,17 @@ class PhysicsEngine:
             self.robot.dimensions_m,
         )
         self._I_inv = np.linalg.inv(self._I)
+        self._obstacle_radius_m = self.body_radius
+        self._max_rotor_diameter_m = max((act.prop_diameter_m for act in self.robot.actuators if act.type == "rotor"), default=0.0)
+        if self._is_aerial_robot():
+            com = np.array(self.robot.com_offset_m[:3])
+            body_extent = 0.5 * np.abs(self.robot.dimensions_m[:3]) + np.abs(com)
+            self._obstacle_radius_m = max(0.015, float(np.linalg.norm(body_extent)))
+            for rotor in self.robot.actuators:
+                if rotor.type == "rotor":
+                    hub = np.array(rotor.position[:3]) - com
+                    rim = float(np.linalg.norm(hub)) + 0.5 * max(0.0, rotor.prop_diameter_m)
+                    self._obstacle_radius_m = max(self._obstacle_radius_m, rim)
         self.mixer = ControlMixer(self.robot)
         self.sensors = SensorSuite(self.robot.sensors, seed=42)
         n_act = max(1, len(self.robot.actuators))
@@ -303,6 +320,9 @@ class PhysicsEngine:
         self._delayed_obs = np.zeros(self.obs_dim, dtype=np.float32)
 
     def _rebuild_env_cache(self) -> None:
+        self._building_boxes = [OrientedBox.from_building(building) for building in self.env.buildings]
+        self._building_lower = np.array([box.lower for box in self._building_boxes]).reshape(-1, 3)
+        self._building_upper = np.array([box.upper for box in self._building_boxes]).reshape(-1, 3)
         if self.env.real_world_scene_id:
             from backend.gis.realworld.builder import load_realworld_sampler_and_collision
 
@@ -893,6 +913,14 @@ class PhysicsEngine:
 
         th = self.terrain_height(float(pos[0]), float(pos[1]))
         agl = max(0.05, float(pos[2]) - th)
+        nearby_roofs = ()
+        if p.ground_effect_enabled and self._building_boxes and self._max_rotor_diameter_m > 0.0:
+            radius = self.obstacle_radius_m
+            close_xy = np.all((self._building_lower[:, :2] <= pos[:2] + radius)
+                              & (self._building_upper[:, :2] >= pos[:2] - radius), axis=1)
+            roofs = self._building_upper[:, 2]
+            nearby_roofs = np.flatnonzero(close_xy & (roofs <= pos[2] + radius)
+                                           & (roofs >= pos[2] - radius - 4.0 * self._max_rotor_diameter_m))
         v_air_world = vel - wind_world
         v_air_body = R_T @ v_air_world
         moment_coeffs = self.robot.rotor_flapping_moment_s
@@ -924,12 +952,25 @@ class PhysicsEngine:
                     coax_eff = float(np.clip(getattr(act, "coaxial_efficiency", 1.0), 0.3, 1.2))
                     thrust *= coax_eff
 
-                # Ground effect (Cheeseman-Bennett) for downward-blowing rotors near terrain
-                if act.type == "rotor" and p.ground_effect_enabled and axis[2] > 0.4 and agl < 4.0 * max(0.1, act.prop_diameter_m):
-                    rad = max(0.05, 0.5 * act.prop_diameter_m)
-                    denom = 1.0 - (rad / max(rad * 1.15, 4.0 * agl)) ** 2
-                    ge_factor = float(np.clip(1.0 / max(0.65, denom), 1.0, 1.45))
-                    thrust *= ge_factor
+                # Approximate the partial ground effect under each rotor disk separately.
+                if (act.type == "rotor" and thrust > 0.0 and p.ground_effect_enabled and act.prop_diameter_m > 0.0
+                        and (agl < 4.0 * act.prop_diameter_m + self.obstacle_radius_m or len(nearby_roofs))):
+                    up = float(R[2] @ axis)
+                    if up > 0.4:
+                        hub = pos + R @ r_arm
+                        surface_z = self.terrain_height(float(hub[0]), float(hub[1]))
+                        for j in nearby_roofs:
+                            box = self._building_boxes[j]
+                            local = box.rotation.T @ (hub - box.center)
+                            roof_z = box.upper[2]
+                            if abs(local[0]) <= box.half_extent[0] and abs(local[1]) <= box.half_extent[1] and hub[2] > roof_z:
+                                surface_z = max(surface_z, roof_z)
+                        height = float(hub[2]) - surface_z
+                        if 0.0 < height < 4.0 * act.prop_diameter_m:
+                            radius = 0.5 * act.prop_diameter_m
+                            ratio = radius / max(1.15 * radius, 4.0 * height)
+                            gain = min(1.45, 1.0 / max(0.65, 1.0 - ratio * ratio)) - 1.0
+                            thrust *= 1.0 + gain * up * up
 
                 # Vortex ring state (VRS) damping when descending steeply into own wake
                 if act.type == "rotor" and p.vortex_ring_enabled and vel[2] < -1.5 and abs(vel[0]) < 3.0 and abs(vel[1]) < 3.0:
@@ -1189,7 +1230,10 @@ class PhysicsEngine:
 
     def _rk4_substep(self, dt: float, wind_world: np.ndarray, motor_cmds: np.ndarray) -> float:
         """Advance rigid body + motor lag by one RK4 substep."""
-        # Update motors with asymmetric first-order lag and battery/thermal speed limits.
+        # Evaluate the exact first-order motor response at the RK4 stage times.
+        # Using the end speed for all four forces applies thrust too early on spin-up.
+        start_speeds = self.motor_omegas.copy()
+        mid_speeds = start_speeds.copy()
         voltage_v = self.battery_voltage_v
         nominal_voltage_v = self.bms.nominal_voltage_v
         full_voltage_v = self.bms.max_voltage_v
@@ -1215,45 +1259,54 @@ class PhysicsEngine:
                 )
             else:
                 tau_m = tau_up
-            alpha = 1.0 - math.exp(-dt / tau_m)
-            self.motor_omegas[i] += alpha * (target_w - self.motor_omegas[i])
+            half_alpha = -math.expm1(-0.5 * dt / tau_m)
+            mid_speeds[i] += half_alpha * (target_w - start_speeds[i])
+            self.motor_omegas[i] = mid_speeds[i] + half_alpha * (target_w - mid_speeds[i])
 
-        return self._integrate_rigid_body(dt, wind_world)
+        return self._integrate_rigid_body(dt, wind_world, start_speeds, mid_speeds)
 
-    def _integrate_rigid_body(self, dt: float, wind_world: np.ndarray) -> float:
-        """Advance the rigid body with the current rotor speeds."""
+    def _integrate_rigid_body(
+        self, dt: float, wind_world: np.ndarray,
+        start_speeds: Optional[np.ndarray] = None, mid_speeds: Optional[np.ndarray] = None,
+    ) -> float:
+        """Advance the rigid body with either staged or externally supplied rotor speeds."""
         mass = self.total_mass
         I = self._I
         I_inv = self._I_inv
 
-        def deriv(pos: np.ndarray, vel: np.ndarray, quat: np.ndarray, omega: np.ndarray):
-            F_w, tau_b, pwr = self._compute_forces_and_torques(pos, vel, quat, omega, self.motor_omegas, wind_world)
+        def deriv(pos: np.ndarray, vel: np.ndarray, quat: np.ndarray, omega: np.ndarray, speeds: np.ndarray):
+            F_w, tau_b, pwr = self._compute_forces_and_torques(pos, vel, quat, omega, speeds, wind_world)
             acc_w = F_w / mass
             # Euler rigid body equation: I * w_dot + w x (I * w) = tau
             gyro = np.cross(omega, I @ omega)
             alpha_b = I_inv @ (tau_b - gyro)
             dq = _quat_derivative(quat, omega)
-            return vel, acc_w, dq, alpha_b, pwr
+            return vel, acc_w, dq, alpha_b, pwr, self._last_propulsion_power_w
 
         p0, v0, q0, w0 = self.pos, self.vel, self.quat, self.omega
-        k1p, k1v, k1q, k1w, pwr = deriv(p0, v0, q0, w0)
-        k2p, k2v, k2q, k2w, _ = deriv(
+        start = self.motor_omegas if start_speeds is None else start_speeds
+        mid = self.motor_omegas if mid_speeds is None else mid_speeds
+        k1p, k1v, k1q, k1w, power1, prop1 = deriv(p0, v0, q0, w0, start)
+        k2p, k2v, k2q, k2w, power2, prop2 = deriv(
             p0 + 0.5 * dt * k1p,
             v0 + 0.5 * dt * k1v,
             _quat_normalize(q0 + 0.5 * dt * k1q),
             w0 + 0.5 * dt * k1w,
+            mid,
         )
-        k3p, k3v, k3q, k3w, _ = deriv(
+        k3p, k3v, k3q, k3w, power3, prop3 = deriv(
             p0 + 0.5 * dt * k2p,
             v0 + 0.5 * dt * k2v,
             _quat_normalize(q0 + 0.5 * dt * k2q),
             w0 + 0.5 * dt * k2w,
+            mid,
         )
-        k4p, k4v, k4q, k4w, _ = deriv(
+        k4p, k4v, k4q, k4w, power4, prop4 = deriv(
             p0 + dt * k3p,
             v0 + dt * k3v,
             _quat_normalize(q0 + dt * k3q),
             w0 + dt * k3w,
+            self.motor_omegas,
         )
 
         self.pos = p0 + (dt / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p)
@@ -1280,9 +1333,10 @@ class PhysicsEngine:
             self.motor_omegas[:] = 0.0
             self.crashed = True
             self.crash_reason = "numerical_instability"
-        return pwr
+        self._last_propulsion_power_w = (prop1 + 2.0 * prop2 + 2.0 * prop3 + prop4) / 6.0
+        return (power1 + 2.0 * power2 + 2.0 * power3 + power4) / 6.0
 
-    def _resolve_contacts(self, dt: float) -> None:
+    def _resolve_contacts(self, dt: float, prev_pos: Optional[np.ndarray] = None) -> None:
         p = self.env.physics
         events = self._last_events
 
@@ -1382,7 +1436,65 @@ class PhysicsEngine:
                 events.append({"kind": "crash", "reason": self.crash_reason})
 
         # 3 & 4. Additive evaluation: Real-world GIS collision + synthetic buildings/trees + custom 3D mesh
-        rad = self.body_radius
+        rad = self.obstacle_radius_m
+        start = self.pos.copy() if prev_pos is None else prev_pos
+        end = self.pos.copy()
+        if self._building_boxes:
+            lo = np.minimum(start, end) - rad
+            hi = np.maximum(start, end) + rad
+            candidates = np.flatnonzero(np.all((self._building_lower <= hi) & (self._building_upper >= lo), axis=1))
+        else:
+            candidates = ()
+
+        def building_response(box: OrientedBox, normal: np.ndarray) -> None:
+            vn = float(self.vel @ normal)
+            was_crashed = self.crashed
+            if not was_crashed and (vn < (-1.0 if is_aerial else -2.2) or (is_aerial and np.linalg.norm(self.vel) >= 1.5)):
+                self.crashed = True
+                self.crash_reason = f"building_collision ({box.id})"
+                events.append({"kind": "crash", "reason": self.crash_reason})
+            _apply_sphere_impulse(normal, vn, 0.0 if was_crashed else 0.25)
+            if was_crashed and is_aerial:
+                self.vel *= 0.2
+                self.omega *= 0.2
+
+        has_gis_sweep = hasattr(self._rw_collision, "sweep_flat_buildings")
+        if prev_pos is not None and (len(candidates) or self._mesh_collider is not None or has_gis_sweep):
+            first_hit = None
+            first_box = None
+            first_reason = ""
+            for i in candidates:
+                box = self._building_boxes[i]
+                hit = sweep_sphere(start, end, rad, box.closest)
+                if hit is not None and (first_hit is None or hit.fraction < first_hit.fraction):
+                    first_hit, first_box = hit, box
+            if self._mesh_collider is not None:
+                hit = self._mesh_collider.sweep_sphere_contact(start, end, rad)
+                if hit is not None and (first_hit is None or hit.fraction < first_hit.fraction):
+                    first_hit, first_box = hit, None
+                    first_reason = f"mesh_collision ({self._mesh_collider.name})"
+            if has_gis_sweep:
+                gis_contact = self._rw_collision.sweep_flat_buildings(start, end, rad)
+                if gis_contact is not None:
+                    hit, bid = gis_contact
+                    if first_hit is None or hit.fraction < first_hit.fraction:
+                        first_hit, first_box = hit, None
+                        first_reason = f"building_collision ({bid})"
+            if first_hit is not None:
+                n = first_hit.normal
+                self.pos = start + first_hit.fraction * (end - start)
+                if first_box is not None:
+                    self.pos += CONTACT_EPS_M * n
+                    building_response(first_box, n)
+                else:
+                    vn = float(self.vel @ n)
+                    if not self.crashed and (vn < (-1.0 if is_aerial else -2.2) or (is_aerial and np.linalg.norm(self.vel) >= 1.5)):
+                        self.crashed = True
+                        self.crash_reason = first_reason
+                        events.append({"kind": "crash", "reason": self.crash_reason})
+                    _apply_sphere_impulse(n, vn, 0.0 if self.crashed else 0.25)
+                    self.pos += CONTACT_EPS_M * n
+
         if self._rw_collision is not None:
             prev_vel = self.vel.copy()
             was_crashed_rw = self.crashed
@@ -1409,74 +1521,13 @@ class PhysicsEngine:
                 self.crash_reason = rw_crash
                 events.append({"kind": "crash", "reason": self.crash_reason})
 
-        # Synthetic OBB buildings (aligned 1:1 with WorldBuilder3D.ts rotation_y around Three.js +Y / ENU +Z)
-        for b in self.env.buildings:
-            bx = float(b.position[0])
-            by = float(b.position[1])
-            bz = float(b.position[2])
-            hx = max(0.5, float(b.size[0])) * 0.5
-            hy = max(0.5, float(b.size[1])) * 0.5
-            hz = max(0.5, float(b.size[2]))
-            theta = float(getattr(b, "rotation_y", 0.0) or 0.0)
-            c_th = math.cos(theta)
-            s_th = math.sin(theta)
-
-            dx = float(self.pos[0]) - bx
-            dy = float(self.pos[1]) - by
-            x_l = dx * c_th + dy * s_th
-            y_l = -dx * s_th + dy * c_th
-            z_w = float(self.pos[2])
-
-            cx_l = float(np.clip(x_l, -hx, hx))
-            cy_l = float(np.clip(y_l, -hy, hy))
-            cz_w = float(np.clip(z_w, bz, bz + hz))
-
-            dl_x = x_l - cx_l
-            dl_y = y_l - cy_l
-            dl_z = z_w - cz_w
-            d = math.sqrt(dl_x * dl_x + dl_y * dl_y + dl_z * dl_z)
-            if d < rad:
-                if d > 1e-6:
-                    nx_l, ny_l, nz_l = dl_x / d, dl_y / d, dl_z / d
-                else:
-                    pen_x = hx - abs(x_l)
-                    pen_y = hy - abs(y_l)
-                    pen_top = (bz + hz) - z_w
-                    pen_bot = z_w - bz
-                    min_pen = min(pen_x, pen_y, pen_top, pen_bot)
-                    if min_pen == pen_top:
-                        nx_l, ny_l, nz_l = 0.0, 0.0, 1.0
-                        cz_w = bz + hz
-                    elif min_pen == pen_bot:
-                        nx_l, ny_l, nz_l = 0.0, 0.0, -1.0
-                        cz_w = bz
-                    elif min_pen == pen_x:
-                        sx_sign = 1.0 if x_l >= 0.0 else -1.0
-                        nx_l, ny_l, nz_l = sx_sign, 0.0, 0.0
-                        cx_l = sx_sign * hx
-                    else:
-                        sy_sign = 1.0 if y_l >= 0.0 else -1.0
-                        nx_l, ny_l, nz_l = 0.0, sy_sign, 0.0
-                        cy_l = sy_sign * hy
-
-                cx_w = bx + cx_l * c_th - cy_l * s_th
-                cy_w = by + cx_l * s_th + cy_l * c_th
-                nx_w = nx_l * c_th - ny_l * s_th
-                ny_w = nx_l * s_th + ny_l * c_th
-                n = np.array([nx_w, ny_w, nz_l], dtype=np.float64)
-
-                self.pos = np.array([cx_w, cy_w, cz_w], dtype=np.float64) + n * rad
-                vn = float(np.dot(self.vel, n))
-                speed = float(np.linalg.norm(self.vel))
-                was_crashed_b = self.crashed
-                if (vn < (-1.0 if is_aerial else -2.2) or (is_aerial and speed >= 1.5)) and not self.crashed:
-                    self.crashed = True
-                    self.crash_reason = f"building_collision ({b.id})"
-                    events.append({"kind": "crash", "reason": self.crash_reason})
-                _apply_sphere_impulse(n, vn, 0.0 if was_crashed_b else 0.25)
-                if was_crashed_b and is_aerial:
-                    self.vel *= 0.2
-                    self.omega *= 0.2
+        # Resolve stationary overlaps and spawns inside synthetic boxes.
+        for i in candidates:
+            box = self._building_boxes[i]
+            signed_distance, normal = box.closest(self.pos)
+            if signed_distance < rad:
+                self.pos += (rad - signed_distance) * normal
+                building_response(box, normal)
 
         # Synthetic trees (exact match to WorldBuilder3D.ts clamped dimensions & pine cone / deciduous ellipsoid)
         for tr in self.env.trees:
@@ -2067,9 +2118,10 @@ class PhysicsEngine:
                 if 0 <= idx < len(cmds):
                     cmds[idx] = 0.0
             self.actuator_outputs = cmds
+            prev_substep_pos = self.pos
             self._rk4_substep(sub_dt, self.current_wind, cmds)
             total_prop_power += self._last_propulsion_power_w
-            self._resolve_contacts(sub_dt)
+            self._resolve_contacts(sub_dt, prev_substep_pos)
 
         # Inverted low-altitude crash & hard arena OOB safety check for aerial robots
         if self._is_aerial_robot() and not self.crashed:
@@ -2097,9 +2149,11 @@ class PhysicsEngine:
             drone_pos=self.pos,
             drone_vel=self.vel,
             drone_radius=self.body_radius,
+            obstacle_radius=self.obstacle_radius_m,
             drone_mass=self.total_mass,
             terrain_height_fn=self.terrain_height,
             air_density=self._effective_rho,
+            gravity_mps2=float(self.env.physics.gravity_mps2),
         )
         self._last_events.extend(haz_events)
         self.min_incident_dist = min_inc_d
@@ -2218,19 +2272,17 @@ class PhysicsEngine:
         self._update_lidar()
         self._update_sensors(render_vision=render_vision)
 
-        # Observation transport latency ring buffer (noisy obs when sim2real/use_noisy_obs enabled)
+        # Deliver timestamped samples in order, even when the control step length changes.
         obs_delay_ms = self._effective_obs_delay_ms()
         self.last_obs_delay_ms = obs_delay_ms
-        use_obs_delay = bool(getattr(self.env.physics, "sim2real_enabled", False) or obs_delay_ms > 0.0)
-        obs_delay_steps = int(round(obs_delay_ms / max(1e-3, step_dt * 1000.0))) if use_obs_delay else 0
         self._latest_obs = self._build_obs_now(use_noisy=self._use_noisy_obs())
-        if obs_delay_steps > 0:
-            while len(self._obs_queue) < obs_delay_steps:
-                self._obs_queue.append(self._delayed_obs.copy())
-            self._obs_queue.append(self._latest_obs.copy())
-            while len(self._obs_queue) > obs_delay_steps + 1:
-                self._obs_queue.popleft()
-            self._delayed_obs = self._obs_queue.popleft()
+        if obs_delay_ms > 0.0:
+            arrives_at = self.t + obs_delay_ms * 0.001
+            if self._obs_queue:
+                arrives_at = max(arrives_at, self._obs_queue[-1][0])
+            self._obs_queue.append((arrives_at, self._latest_obs))
+            while self._obs_queue and self._obs_queue[0][0] <= self.t + 1e-10:
+                _, self._delayed_obs = self._obs_queue.popleft()
         else:
             if self._obs_queue:
                 self._obs_queue.clear()

@@ -10,6 +10,7 @@ import numpy as np
 
 from backend.gis.realworld.terrain import TerrainSampler
 from backend.gis.realworld.vector import point_in_ring
+from backend.physics.collision_bounds import SweepHit, sweep_sphere
 
 
 @dataclass
@@ -96,8 +97,8 @@ def _point_in_ring_np_single(x: float, y: float, ring: np.ndarray) -> bool:
     return bool(np.count_nonzero(x < x_int) & 1)
 
 
-def _closest_point_on_ring(x: float, y: float, ring: np.ndarray) -> Tuple[float, float, float]:
-    """Return (closest_x, closest_y, dist_sq) from (x, y) to the edges of a closed polygon ring."""
+def _closest_point_on_ring(x: float, y: float, ring: np.ndarray) -> Tuple[float, float, float, np.ndarray]:
+    """Return the nearest point, squared distance and direction of the polygon edge."""
     p0 = ring
     p1 = np.roll(ring, -1, axis=0)
     d = p1 - p0
@@ -111,8 +112,39 @@ def _closest_point_on_ring(x: float, y: float, ring: np.ndarray) -> Tuple[float,
     dx = x - cx
     dy = y - cy
     dist2 = dx * dx + dy * dy
-    idx = int(np.argmin(dist2))
-    return float(cx[idx]), float(cy[idx]), float(dist2[idx])
+    idx = int(np.argmin(np.where(len2 > 1e-12, dist2, np.inf)))
+    return float(cx[idx]), float(cy[idx]), float(dist2[idx]), d[idx]
+
+
+def _prism_distance(point: np.ndarray, prism: BuildingPrism, roof_z: float) -> Tuple[float, np.ndarray]:
+    x, y, z = map(float, point)
+    rings = [prism.outer, *prism.holes]
+    cx, cy, distance_sq, edge = min((_closest_point_on_ring(x, y, ring) for ring in rings), key=lambda hit: hit[2])
+
+    def inside_footprint(px: float, py: float) -> bool:
+        return _point_in_ring_np_single(px, py, prism.outer) and not any(
+            _point_in_ring_np_single(px, py, hole) for hole in prism.holes
+        )
+
+    distance = math.sqrt(distance_sq)
+    side = -distance if inside_footprint(x, y) else distance
+    cap = max(prism.z_min - z, z - roof_z)
+    nz = -1.0 if prism.z_min - z > z - roof_z else 1.0
+    if distance > 1e-10:
+        normal = np.array([(x - cx) / side, (y - cy) / side, 0.0])
+    else:
+        # At an exact wall point, find which side of the nearest edge is free.
+        length = float(np.linalg.norm(edge))
+        nx, ny = (-edge[1] / length, edge[0] / length) if length > 1e-10 else (1.0, 0.0)
+        if inside_footprint(x + nx * 1e-5, y + ny * 1e-5):
+            nx, ny = -nx, -ny
+        normal = np.array([nx, ny, 0.0])
+    if side > 0.0 and cap > 0.0:
+        separation = math.hypot(side, cap)
+        return separation, (side * normal + np.array([0.0, 0.0, nz * cap])) / separation
+    if cap >= side:
+        return cap, np.array([0.0, 0.0, nz])
+    return side, normal
 
 
 class RealWorldCollisionWorld:
@@ -514,6 +546,21 @@ class RealWorldCollisionWorld:
             "current_mps": current_mps,
         }
 
+    def sweep_flat_buildings(self, start: np.ndarray, end: np.ndarray, rad: float) -> Optional[Tuple[SweepHit, str]]:
+        """Sweep against flat-roofed prisms, including their courtyard walls and underside."""
+        lo = np.minimum(start, end) - rad
+        hi = np.maximum(start, end) + rad
+        best = None
+        for idx in self._query_grid(self._bldg_grid, lo[0], lo[1], hi[0], hi[1]):
+            p = self.prisms[idx]
+            if (p.is_pitched or hi[0] < p.min_x or lo[0] > p.max_x or hi[1] < p.min_y or lo[1] > p.max_y
+                    or hi[2] < p.z_min or lo[2] > p.z_top):
+                continue
+            hit = sweep_sphere(start, end, rad, lambda point: _prism_distance(point, p, p.z_top))
+            if hit is not None and (best is None or hit.fraction < best[0].fraction):
+                best = hit, p.bid
+        return best
+
     def resolve_sphere_contacts(
         self,
         pos: np.ndarray,
@@ -545,58 +592,19 @@ class RealWorldCollisionWorld:
             if pz + rad < p.z_min or pz - rad > p.z_top:
                 continue
 
-            inside_xy = _point_in_ring_np_single(px, py, p.outer) and not any(
-                _point_in_ring_np_single(px, py, h) for h in p.holes
-            )
-            roof_z = self.prism_roof_z(p, px, py)
-
-            if inside_xy:
-                if pz - rad < roof_z and pz + rad > p.z_min:
-                    # Push out along shortest escape (top cap or nearest wall)
-                    cx, cy, d2 = _closest_point_on_ring(px, py, p.outer)
-                    wall_dist = math.sqrt(d2)
-                    top_pen = roof_z - (pz - rad)
-                    if top_pen <= wall_dist + rad:
-                        n = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-                        pos[2] = roof_z + rad
-                    else:
-                        dx, dy = cx - px, cy - py
-                        dn = math.hypot(dx, dy)
-                        n = np.array([dx / dn, dy / dn, 0.0], dtype=np.float64) if dn > 1e-6 else np.array([1.0, 0.0, 0.0], dtype=np.float64)
-                        pos[0] = cx + n[0] * rad
-                        pos[1] = cy + n[1] * rad
-                    vn = float(np.dot(vel, n))
-                    speed = float(np.linalg.norm(vel))
-                    if (vn < bldg_vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
-                        crash_reason = f"building_collision ({p.bid})"
-                        crashed_state = True
-                    if vn < 0.0:
-                        scale = 1.0 if crashed_state else bounce_scale
-                        vel = vel - scale * vn * n
-                        if already_crashed:
-                            vel = vel * 0.2
-                    px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
-            else:
-                # Outside footprint: check horizontal distance to outer ring walls
-                if pz <= roof_z + rad and pz >= p.z_min - rad:
-                    cx, cy, d2 = _closest_point_on_ring(px, py, p.outer)
-                    cz = max(p.z_min, min(roof_z, pz))
-                    diff = np.array([px - cx, py - cy, pz - cz], dtype=np.float64)
-                    d = float(np.linalg.norm(diff))
-                    if d < rad:
-                        n = diff / max(1e-6, d)
-                        pos = np.array([cx, cy, cz], dtype=np.float64) + n * rad
-                        vn = float(np.dot(vel, n))
-                        speed = float(np.linalg.norm(vel))
-                        if (vn < bldg_vn_thresh or (is_aerial and speed >= 1.5)) and crash_reason is None:
-                            crash_reason = f"building_collision ({p.bid})"
-                            crashed_state = True
-                        if vn < 0.0:
-                            scale = 1.0 if crashed_state else bounce_scale
-                            vel = vel - scale * vn * n
-                            if already_crashed:
-                                vel = vel * 0.2
-                        px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+            distance, n = _prism_distance(pos, p, self.prism_roof_z(p, px, py))
+            if distance >= rad:
+                continue
+            pos += (rad - distance) * n
+            vn = float(vel @ n)
+            if (vn < bldg_vn_thresh or (is_aerial and np.linalg.norm(vel) >= 1.5)) and crash_reason is None:
+                crash_reason = f"building_collision ({p.bid})"
+                crashed_state = True
+            if vn < 0.0:
+                vel -= (1.0 if crashed_state else bounce_scale) * vn * n
+                if already_crashed:
+                    vel *= 0.2
+            px, py, pz = map(float, pos)
 
         # 2. Trees (trunk cylinder + crown sphere)
         t_cands = self._query_grid(self._tree_grid, px - rad, py - rad, px + rad, py + rad)

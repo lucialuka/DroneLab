@@ -253,8 +253,10 @@ def _replay_motor_speeds(
 def evaluate(
     segments: list[FlightSegment], engine: PhysicsEngine | None,
     motor_order: tuple[int, ...] = CATALOG_TO_LOG_ORDER, log_delay_s: float = 0.0,
-    *, motor_log_calibration: MotorLogCalibration | None = None,
+    *, motor_log_calibration: MotorLogCalibration | None = None, stage_motor_speeds: bool = False,
 ) -> dict:
+    if stage_motor_speeds and (engine is None or motor_log_calibration is not None):
+        raise ValueError("Stage timing requires an actuator profile and unreconstructed PWM replay")
     moments = None
     if motor_log_calibration is not None:
         if engine is None:
@@ -276,6 +278,13 @@ def evaluate(
             speeds = _replay_motor_speeds(segment, engine.robot, motor_order, log_delay_s)
             if moments is not None:
                 speeds = moments.reconstruct(speeds, DT / SUBSTEPS, motor_log_calibration)
+            if stage_motor_speeds:
+                starts_at = np.vstack([speeds[0], speeds[:-1]])
+                up = np.array([act.motor_time_constant_s for act in engine.robot.actuators])
+                down = np.array([act.motor_tau_down_s or 1.45 * act.motor_time_constant_s for act in engine.robot.actuators])
+                tau = np.where(speeds >= starts_at, up, down)
+                half_decay = np.exp(-0.5 * (DT / SUBSTEPS) / tau)
+                midpoint = starts_at + (speeds - starts_at) / (1.0 + half_decay)
         errors = np.zeros((len(starts), len(HORIZONS), 4))
         for row, start in enumerate(starts):
             pos, vel = segment.pos[start], segment.vel[start]
@@ -294,7 +303,10 @@ def evaluate(
                 else:
                     for k in range((start + previous) * SUBSTEPS, stop * SUBSTEPS):
                         engine.motor_omegas[:] = speeds[k]
-                        engine._integrate_rigid_body(DT / SUBSTEPS, WIND)
+                        if stage_motor_speeds:
+                            engine._integrate_rigid_body(DT / SUBSTEPS, WIND, starts_at[k], midpoint[k])
+                        else:
+                            engine._integrate_rigid_body(DT / SUBSTEPS, WIND)
                     if engine.crashed:
                         raise ValueError(f"{engine.robot.id} became numerically unstable in {segment.name}")
                     p, v, attitude, w = engine.pos, engine.vel, engine.quat, engine.omega

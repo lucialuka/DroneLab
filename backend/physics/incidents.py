@@ -381,6 +381,8 @@ class IncidentManager:
         drone_mass: float,
         terrain_height_fn: Callable[[float, float], float],
         air_density: float = 1.225,
+        obstacle_radius: Optional[float] = None,
+        gravity_mps2: float = G0,
     ) -> Tuple[np.ndarray, np.ndarray, List[Dict[str, Any]], float]:
         """Advance physical hazards and resolve swept relative-motion collision boundaries."""
         events: List[Dict[str, Any]] = []
@@ -412,13 +414,14 @@ class IncidentManager:
             if s.type == "dropped_object":
                 # Gravity + quadratic drag
                 speed = float(np.linalg.norm(inst.velocity))
-                area = math.pi * (max(0.05, s.radius_m) ** 2)
+                radius = max(0.005, float(s.radius_m))
+                area = math.pi * radius ** 2
                 drag_a = -0.5 * air_density * 0.7 * area * speed * inst.velocity / max(0.05, s.mass_kg)
-                inst.velocity += (np.array([0.0, 0.0, -G0]) + drag_a) * dt
+                inst.velocity += (np.array([0.0, 0.0, -gravity_mps2]) + drag_a) * dt
                 inst.position += inst.velocity * dt
                 th = terrain_height_fn(float(inst.position[0]), float(inst.position[1]))
-                if inst.position[2] < th + s.radius_m:
-                    inst.position[2] = th + s.radius_m
+                if inst.position[2] < th + radius:
+                    inst.position[2] = th + radius
                     inst.velocity[2] = abs(inst.velocity[2]) * 0.35
                     inst.velocity[0:2] *= 0.65
 
@@ -457,14 +460,16 @@ class IncidentManager:
             if len(inst.trail) > 16:
                 inst.trail = inst.trail[-16:]
 
-            r_haz = max(0.15, float(s.radius_m))
+            civilian_contact = s.type in ("bird_strike", "dropped_object", "moving_obstacle")
+            r_drone = obstacle_radius if civilian_contact and obstacle_radius is not None else drone_radius
+            r_haz = max(0.005 if civilian_contact else 0.15, float(s.radius_m))
             if s.type == "bird_strike":
-                r_outer = drone_radius + max(0.25, r_haz) * 1.15
-                r_core = min(r_outer, drone_radius + 0.90 * r_haz)
+                r_outer = r_drone + r_haz
+                r_core = r_drone + 0.75 * r_haz
                 r_near_miss = r_outer + 1.0
             else:
-                r_core = drone_radius + 0.75 * r_haz
-                r_outer = drone_radius + r_haz
+                r_core = r_drone + 0.75 * r_haz
+                r_outer = r_drone + r_haz
                 r_near_miss = r_outer + 0.85
 
             d_min, p_inc_star, p_drone_star, _t_star = self._swept_relative_closest_approach(
@@ -480,6 +485,18 @@ class IncidentManager:
                 rel_v = inst.velocity - drone_vel
                 rel_speed = float(np.linalg.norm(rel_v))
                 c_vec = p_inc_star - p_drone_star
+                if civilian_contact and _t_star > 0.0:
+                    relative_start = inst.prev_position - prev_drone_pos
+                    if relative_start @ relative_start > r_outer * r_outer:
+                        # Find the entering root using the already-computed closest point.
+                        # The line can still be approaching at the end of this control step.
+                        relative_delta = (inst.position - drone_pos) - relative_start
+                        travel_sq = float(relative_delta @ relative_delta)
+                        if travel_sq > 1e-12:
+                            projection = -float(relative_start @ relative_delta) / travel_sq
+                            closest = relative_start + projection * relative_delta
+                            entry = projection - math.sqrt(max(0.0, r_outer * r_outer - float(closest @ closest)) / travel_sq)
+                            c_vec = relative_start + float(np.clip(entry, 0.0, _t_star)) * relative_delta
                 c_norm = float(np.linalg.norm(c_vec))
                 if c_norm > 1e-6:
                     n_c = c_vec / c_norm
@@ -509,7 +526,7 @@ class IncidentManager:
                 impulse_dv += np.clip(dv, -18.0, 18.0)
 
                 # Deterministic contact-geometry torque arm (no random tumbling)
-                arm_len = min(max(0.08, drone_radius), max(0.05, d_min * 0.5))
+                arm_len = min(max(0.08, r_drone), max(0.05, d_min * 0.5))
                 torque_arm = n_c * arm_len
                 impulse_dw += np.clip(np.cross(torque_arm, dv) * 4.5, -14.0, 14.0)
 
