@@ -21,9 +21,6 @@
     "dist:mac:universal": "npm run build && node scripts/build-engine.mjs --arch arm64 && node scripts/build-engine.mjs --arch x64 --skip-ui && node scripts/package-mac.mjs --universal-dmg",
     "dist:mac:all": "npm run build && node scripts/build-engine.mjs --arch arm64 && node scripts/build-engine.mjs --arch x64 --skip-ui && node scripts/package-mac.mjs --arm64 --x64"
   },
-  "dependencies": {
-    "electron-updater": "^6.3.9"
-  },
   "devDependencies": {
     "electron": "^35.1.5",
     "electron-builder": "^26.0.12",

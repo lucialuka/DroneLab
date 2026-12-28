@@ -10,6 +10,7 @@ const RESTART_WINDOW_MS = 10 * 60_000;
 
 export interface EngineOptions {
   layout: () => EngineLayout | null;
+  preferredPort?: () => number | undefined;
   workDir: string;
   log: (entry: RuntimeLogEntry) => void;
   /** Runs before status turns ready, so the UI cookie is in place before it loads. */
@@ -57,7 +58,7 @@ export class Engine {
    */
   async request<T = Record<string, unknown>>(
     endpoint: string,
-    opts?: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }
+    opts?: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; timeoutMs?: number; signal?: AbortSignal }
   ): Promise<T> {
     if (this.status.state !== 'ready' || !this.status.url || !this.token) {
       throw new Error('The DroneLab engine is not ready.');
@@ -72,11 +73,12 @@ export class Engine {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(opts.body);
     }
+    const timeout = AbortSignal.timeout(opts?.timeoutMs ?? 5000);
     const res = await fetch(`${this.status.url}${endpoint}`, {
       method,
       headers,
       body,
-      signal: AbortSignal.timeout(opts?.timeoutMs ?? 5000),
+      signal: opts?.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -107,9 +109,13 @@ export class Engine {
     fs.mkdirSync(this.opts.workDir, { recursive: true });
     const token = crypto.randomBytes(32).toString('hex');
     this.token = token;
+    const preferredPort = this.opts.preferredPort?.();
     const child = spawn(
       layout.python,
-      ['-s', '-B', '-P', '-m', 'backend.desktop_server', '--ui-dir', layout.uiDir, '--watch-stdin'],
+      [
+        '-s', '-B', '-P', '-m', 'backend.desktop_server', '--ui-dir', layout.uiDir, '--watch-stdin',
+        ...(preferredPort ? ['--port', String(preferredPort)] : []),
+      ],
       {
         cwd: this.opts.workDir,
         env: buildEngineEnv(process.env, layout.appDir, token),

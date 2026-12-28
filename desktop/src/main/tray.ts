@@ -9,7 +9,7 @@ import {
 import fs from 'fs';
 import path from 'path';
 import { EngineStatus, SimStatusSnapshot, StageId, ThemeName, UpdateState } from '../shared/types';
-import { RELEASES_BASE_URL } from './services/updater';
+import { RELEASES_BASE_URL } from './services/update-release';
 
 export interface TrayViewState {
   version: string;
@@ -17,7 +17,7 @@ export interface TrayViewState {
   theme: ThemeName;
   engine: EngineStatus;
   sim: SimStatusSnapshot | null;
-  update: Pick<UpdateState, 'status' | 'availableVersion'>;
+  update: Pick<UpdateState, 'status' | 'availableVersion' | 'progressPercent'>;
   windowVisible: boolean;
   windowFocused: boolean;
 }
@@ -38,6 +38,7 @@ export interface TrayActions {
   onOpenData: () => void;
   onOpenLogs: () => void;
   onCheckUpdates: () => void;
+  onInstallUpdate: () => void;
   onQuit: () => void;
 }
 
@@ -101,26 +102,33 @@ export function trayMenuSignature(state: TrayViewState): string {
     se: state.sim?.episode ?? null,
     us: state.update.status,
     uv: state.update.availableVersion ?? null,
+    up: state.update.progressPercent ?? null,
     wv: state.windowVisible,
     wf: state.windowFocused,
   });
 }
 
-function updateMenuItem(state: TrayViewState, onCheckUpdates: () => void): MenuItemConstructorOptions {
-  const { status, availableVersion } = state.update;
+function updateMenuItem(state: TrayViewState, actions: TrayActions): MenuItemConstructorOptions {
+  const { status, availableVersion, progressPercent } = state.update;
   if (status === 'checking') {
     return { label: 'Checking for Updates…', enabled: false };
   }
   if (status === 'downloading') {
-    return { label: 'Downloading Update…', enabled: false };
+    return { label: `Downloading Update (${progressPercent ?? 0}%)…`, enabled: false };
   }
-  if (status === 'downloaded' && availableVersion) {
-    return { label: `Restart to Install v${availableVersion}…`, click: onCheckUpdates };
+  if (status === 'verifying') {
+    return { label: 'Verifying Update…', enabled: false };
+  }
+  if (status === 'waiting') {
+    return { label: 'Waiting to Save Training Progress…', enabled: false };
+  }
+  if (status === 'installing') {
+    return { label: 'Installing Update…', enabled: false };
   }
   if (status === 'available' && availableVersion) {
-    return { label: `Update Available (v${availableVersion})…`, click: onCheckUpdates };
+    return { label: `Update to v${availableVersion}`, click: actions.onInstallUpdate };
   }
-  return { label: 'Check for Updates…', click: onCheckUpdates };
+  return { label: 'Check for Updates…', click: actions.onCheckUpdates };
 }
 
 export function buildTrayMenuTemplate(
@@ -203,7 +211,7 @@ export function buildTrayMenuTemplate(
     { label: 'Open Data Folder', click: actions.onOpenData },
     { label: 'Open Logs Folder', click: actions.onOpenLogs },
     { type: 'separator' },
-    updateMenuItem(state, actions.onCheckUpdates),
+    updateMenuItem(state, actions),
     {
       label: 'Download Page',
       click: () => void shell.openExternal(RELEASES_BASE_URL),

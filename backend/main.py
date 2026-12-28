@@ -1005,6 +1005,8 @@ async def ws_sim(websocket: WebSocket) -> None:
             mtype = msg.get("type")
             mgr = app.state.rl_manager
 
+            if mtype != "ping" and getattr(app.state, "desktop_update_preparing", False):
+                continue
             if mtype == "ping":
                 await websocket.send_text(json.dumps({"type": "pong"}))
             elif mtype == "manual_control":

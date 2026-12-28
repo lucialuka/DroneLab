@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -487,23 +488,27 @@ class DatasetPipeline:
             if len(self._pending_disk) >= 32:
                 self._flush_unlocked()
 
-    def _flush_unlocked(self) -> None:
+    def _flush_unlocked(self, *, strict: bool = False) -> None:
         if not self._pending_disk:
             return
         try:
             with self.jsonl_path.open("a", encoding="utf-8") as f:
                 f.write("\n".join(self._pending_disk) + "\n")
+                if strict:
+                    f.flush()
+                    os.fsync(f.fileno())
             self._pending_disk.clear()
         except OSError:
-            pass
+            if strict:
+                raise
 
     def record(self, transition: Dict[str, Any]) -> None:
         with self._lock:
             self._index_row(transition, append_disk=True)
 
-    def flush(self) -> None:
+    def flush(self, *, strict: bool = False) -> None:
         with self._lock:
-            self._flush_unlocked()
+            self._flush_unlocked(strict=strict)
 
     def clear(self) -> Dict[str, Any]:
         with self._lock:

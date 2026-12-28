@@ -19,6 +19,8 @@ export function sanitizeSettings(raw: unknown): DesktopSettings {
     theme: value.theme === 'light' ? 'light' : 'dark',
     updateChannel: value.updateChannel === 'beta' ? 'beta' : 'stable',
     lastCheckedAt: typeof value.lastCheckedAt === 'string' ? value.lastCheckedAt : null,
+    enginePort: typeof value.enginePort === 'number' && Number.isInteger(value.enginePort) &&
+      value.enginePort >= 1024 && value.enginePort <= 65535 ? value.enginePort : undefined,
     windowBounds: {
       width: size(bounds.width, 960, DEFAULT_SETTINGS.windowBounds.width),
       height: size(bounds.height, 620, DEFAULT_SETTINGS.windowBounds.height),

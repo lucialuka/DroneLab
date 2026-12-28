@@ -10,7 +10,10 @@ Mounted at root (NO prefix!) so all routes match locked contract:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
+import logging
+import os
 import threading
 import uuid
 from pathlib import Path
@@ -25,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from backend.catalog import get_default_robot, get_robot_by_id
 from backend.config import MODELS_DIR, RUNS_DIR, is_public_mode
 from backend.gis import get_default_environment, get_preset_by_id
+from backend.local_security import DESKTOP_UPDATE_PATH, TOKEN_HEADER
 from backend.rl.collector import HeadlessDataCollector
 from backend.rl.compute_budget import (
     UnrealisticHardwareConfigError,
@@ -81,6 +85,7 @@ from backend.schemas.models import (
 )
 
 rl_router = APIRouter(tags=["rl"])
+logger = logging.getLogger(__name__)
 
 _JOBS_LOCK = threading.RLock()
 _JOBS: Dict[str, Dict[str, Any]] = {}
@@ -160,10 +165,10 @@ def _launch_job(
         _update_job(job_id, status="running", progress_pct=pct, message=msg)
 
     def _runner() -> None:
-        if ev.is_set():
-            return
-        _update_job(job_id, status="running", progress_pct=2.0, message=initial_message)
         try:
+            if ev.is_set():
+                return
+            _update_job(job_id, status="running", progress_pct=2.0, message=initial_message)
             res = worker_fn(_progress)
             if ev.is_set() or (isinstance(res, dict) and res.get("cancelled")):
                 _update_job(job_id, status="failed", message=f"{kind} stopped by user", result=res, error="cancelled")
@@ -473,6 +478,43 @@ async def preview_sim() -> Dict[str, Any]:
 @rl_router.get("/api/rl/status")
 async def get_rl_status() -> Dict[str, Any]:
     return get_rl_manager().get_status()
+
+
+@rl_router.api_route(DESKTOP_UPDATE_PATH, methods=["POST", "DELETE"], include_in_schema=False)
+async def prepare_desktop_update(request: Request) -> Dict[str, Any]:
+    token = os.getenv("DRONELAB_APP_TOKEN")
+    supplied = request.headers.get(TOKEN_HEADER.decode(), "")
+    if is_public_mode() or not token or not hmac.compare_digest(supplied.encode(), token.encode()):
+        raise HTTPException(status_code=404, detail="Desktop update unavailable")
+    state = request.app.state
+    if request.method == "DELETE":
+        if getattr(state, "desktop_update_prepared", False):
+            get_rl_manager().resume_after_desktop_update(state.desktop_update_previous_mode)
+            state.desktop_update_prepared = False
+            state.desktop_update_preparing = False
+        return {"ready": False}
+    if getattr(state, "desktop_update_prepared", False):
+        return {"ready": True}
+    if getattr(state, "desktop_update_preparing", False):
+        return {"ready": False}
+
+    manager = get_rl_manager()
+    with _JOBS_LOCK:
+        jobs_active = bool(_JOB_STOP_EVENTS)
+    if jobs_active or manager.is_remote_ssh_active() or getattr(state, "desktop_active_mutations", 0):
+        return {"ready": False}
+
+    state.desktop_update_preparing = True
+    try:
+        state.desktop_update_previous_mode = await manager.prepare_desktop_update()
+        state.desktop_update_prepared = True
+        return {"ready": True}
+    except Exception:
+        logger.exception("Could not save training progress for a desktop update")
+        raise HTTPException(status_code=500, detail="Could not save training progress. See the engine log for details.")
+    finally:
+        if not getattr(state, "desktop_update_prepared", False):
+            state.desktop_update_preparing = False
 
 
 @rl_router.get("/api/rl/jobs/{job_id}", response_model=JobStatusResponse)

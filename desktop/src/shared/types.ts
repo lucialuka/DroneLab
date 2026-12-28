@@ -21,6 +21,7 @@ export interface DesktopSettings {
   theme: ThemeName;
   updateChannel: UpdateChannel;
   lastCheckedAt: string | null;
+  enginePort?: number;
   windowBounds: { width: number; height: number; x?: number; y?: number };
 }
 
@@ -42,12 +43,9 @@ export interface RuntimeLogEntry {
 export interface UpdateState {
   shellVersion: string;
   channel: UpdateChannel;
-  status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'downloading' | 'downloaded' | 'error';
+  status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'downloading' | 'verifying' | 'waiting' | 'installing' | 'error';
   availableVersion?: string;
   progressPercent?: number;
-  canAutoInstall: boolean;
-  releaseUrl: string;
-  lastCheckedAt: string | null;
   errorMessage?: string;
 }
 

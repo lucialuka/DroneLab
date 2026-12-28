@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, MenuItemConstructorOptions, shell } from 'electron';
-import { RELEASES_BASE_URL } from './services/updater';
+import { RELEASES_BASE_URL } from './services/update-release';
 
 export interface MenuCallbacks {
   onReload: () => void;

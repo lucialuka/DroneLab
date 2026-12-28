@@ -34,6 +34,7 @@ function makeActions(): TrayActions {
     onOpenData: noop,
     onOpenLogs: noop,
     onCheckUpdates: noop,
+    onInstallUpdate: noop,
     onQuit: noop,
   };
 }
@@ -173,7 +174,7 @@ test('tray menu: switches window toggle, simulation actions, and theme radio sta
   assert.ok(findItem(trainingMenu, 'Pause Training'));
   assert.equal(findItem(trainingMenu, 'Stop Training')?.enabled, true);
   assert.equal(findItem(trainingMenu, 'Physics Preview')?.enabled, false);
-  assert.ok(findItem(trainingMenu, 'Update Available (v1.2.1)…'));
+  assert.ok(findItem(trainingMenu, 'Update to v1.2.1'));
 
   const appearance = findItem(trainingMenu, 'Appearance')?.submenu as MenuItemConstructorOptions[];
   assert.equal(findItem(appearance, 'Dark')?.checked, false);
@@ -187,13 +188,13 @@ test('tray menu: switches window toggle, simulation actions, and theme radio sta
     makeState({
       engine: { state: 'failed', url: null, message: 'err' },
       sim: null,
-      update: { status: 'downloaded', availableVersion: '1.2.1' },
+      update: { status: 'waiting', availableVersion: '1.2.1' },
     }),
     actions
   );
   assert.ok(findItem(failedMenu, 'Retry Engine'));
   assert.equal(findItem(failedMenu, 'Start Online RL'), undefined);
-  assert.ok(findItem(failedMenu, 'Restart to Install v1.2.1…'));
+  assert.equal(findItem(failedMenu, 'Waiting to Save Training Progress…')?.enabled, false);
 });
 
 test('tray signature: changes only when visible menu state changes', () => {

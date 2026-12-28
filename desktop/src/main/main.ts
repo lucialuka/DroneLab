@@ -10,6 +10,7 @@ import {
 } from 'electron';
 import os from 'os';
 import path from 'path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'url';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
 import { DesktopInfo, SimStatusSnapshot, StageId, ThemeName } from '../shared/types';
@@ -26,6 +27,7 @@ const SPLASH_FILE = path.join(__dirname, '..', 'renderer', 'splash.html');
 const SPLASH_URL = pathToFileURL(SPLASH_FILE).toString();
 const TRAY_ASSETS_DIR = path.join(__dirname, '..', 'assets', 'tray');
 const BACKGROUND: Record<ThemeName, string> = { dark: '#000000', light: '#f3eee3' };
+const PREPARE_UPDATE = '/api/rl/prepare-desktop-update';
 
 let mainWindow: BrowserWindow | null = null;
 let engine: Engine;
@@ -35,6 +37,7 @@ let updater: DesktopUpdater;
 let tray: DroneLabTray | null = null;
 let pendingStage: StageId | null = null;
 let quitting = false;
+let updatePromptOpen = false;
 const smokeTest = process.env.DRONELAB_SMOKE_TEST === '1';
 
 function log(level: 'info' | 'warn' | 'error', message: string, source: 'app' | 'updater' = 'app'): void {
@@ -42,7 +45,10 @@ function log(level: 'info' | 'warn' | 'error', message: string, source: 'app' | 
 }
 
 function dataDir(): string {
-  return process.env.DRONELAB_HOME || path.join(os.homedir(), 'DroneLab_Workspace');
+  const home = process.env.DRONELAB_HOME;
+  if (!home) return path.join(os.homedir(), 'DroneLab_Workspace');
+  if (home === '~' || home.startsWith('~/')) return path.resolve(os.homedir(), home.slice(2));
+  return path.resolve(app.getPath('userData'), 'engine', home);
 }
 
 function applyTheme(theme: ThemeName): void {
@@ -239,32 +245,68 @@ function registerIpc(): void {
   handle(IPC_CHANNELS.APP_SET_THEME, (theme: ThemeName) => applyTheme(theme === 'light' ? 'light' : 'dark'));
   handle(IPC_CHANNELS.APP_OPEN_LOGS, () => shell.openPath(logger.getLogsDir()).then(() => undefined));
   handle(IPC_CHANNELS.ENGINE_STATUS, () => engine.getStatus());
-  handle(IPC_CHANNELS.ENGINE_RETRY, () => {
-    void engine.restart();
-  });
+  handle(IPC_CHANNELS.ENGINE_RETRY, restartEngine);
+}
+
+function restartEngine(): void {
+  const { status } = updater.getState();
+  if (!quitting && status !== 'waiting' && status !== 'installing') void engine.restart();
 }
 
 async function checkForUpdates(interactive: boolean): Promise<void> {
+  if (quitting || updatePromptOpen) return;
   const state = await updater.checkForUpdates();
-  if (state.status === 'available' || state.status === 'downloaded') {
-    const choice = await dialog.showMessageBox({
-      type: 'info',
-      message: `DroneLab ${state.availableVersion ?? ''} is available`,
-      detail: `You have ${state.shellVersion}.`,
-      buttons: [state.status === 'downloaded' ? 'Restart and Install' : 'Download', 'Later'],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (choice.response !== 0) return;
-    if (state.status === 'downloaded') {
-      updater.installDownloadedUpdate(mainWindow);
-    } else {
-      await updater.downloadShellUpdate();
-      if (updater.getState().status === 'downloaded') await checkForUpdates(true);
+  if (quitting) return;
+  if (state.status === 'available') {
+    updatePromptOpen = true;
+    try {
+      const { response } = await dialog.showMessageBox({
+        type: 'info',
+        message: `DroneLab ${state.availableVersion} is available`,
+        detail: 'DroneLab will download the update, save your training progress, and restart.',
+        buttons: ['Update and Restart', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 0) await installUpdate();
+    } finally {
+      updatePromptOpen = false;
     }
-  } else if (interactive) {
+  } else if (interactive && state.status === 'up-to-date') {
     await dialog.showMessageBox({ type: 'info', message: 'DroneLab is up to date', detail: `Version ${state.shellVersion}` });
+  } else if (interactive && state.status === 'error') {
+    await dialog.showMessageBox({ type: 'warning', message: 'Could not check for updates', detail: state.errorMessage });
   }
+}
+
+async function installUpdate(): Promise<void> {
+  if (quitting || updater.getState().status !== 'available') return;
+  let prepared = false;
+  await updater.installUpdate(dataDir(), path.join(logger.getLogsDir(), 'dronelab-update.log'), async signal => {
+    await session.defaultSession.cookies.flushStore();
+    for (;;) {
+      signal.throwIfAborted();
+      const { state } = engine.getStatus();
+      if (state === 'stopped' || state === 'failed') break;
+      if (state === 'ready') {
+        const { ready } = await engine.request<{ ready: boolean }>(PREPARE_UPDATE, {
+          method: 'POST', timeoutMs: 120_000, signal,
+        });
+        if (ready) {
+          prepared = true;
+          break;
+        }
+      }
+      await delay(3000, undefined, { signal });
+    }
+    session.defaultSession.flushStorageData();
+  });
+  const state = updater.getState();
+  if (quitting || state.status !== 'error') return;
+  if (prepared) {
+    await engine.request(PREPARE_UPDATE, { method: 'DELETE' }).catch((err: Error) => log('warn', err.message, 'updater'));
+  }
+  await dialog.showMessageBox({ type: 'warning', message: 'Could not install the update', detail: state.errorMessage });
 }
 
 function setupSessionSecurity(): void {
@@ -285,6 +327,7 @@ async function bootstrap(): Promise<void> {
         envEngineDir: process.env.DRONELAB_ENGINE_DIR,
       }),
     workDir: path.join(app.getPath('userData'), 'engine'),
+    preferredPort: () => settings.get().enginePort,
     log: (entry) => logger.write(entry),
     onToken: async (url, token) => {
       await session.defaultSession.cookies.set({
@@ -297,22 +340,30 @@ async function bootstrap(): Promise<void> {
     },
   });
   engine.onStatus((status) => {
+    if (status.state === 'ready' && status.url) {
+      const enginePort = Number(new URL(status.url).port);
+      if (enginePort !== settings.get().enginePort) settings.update({ enginePort });
+    }
     log(status.state === 'failed' ? 'error' : 'info', `Engine ${status.state}${status.url ? ` at ${status.url}` : ''}`);
     mainWindow?.webContents.send(IPC_CHANNELS.ENGINE_STATUS_EVENT, status);
     tray?.refresh();
     void showContent();
   });
 
-  updater = new DesktopUpdater(settings.get().updateChannel, settings.get().lastCheckedAt);
-  updater.setOnCheckRecorded((iso) => settings.update({ lastCheckedAt: iso }));
-  updater.subscribe(() => tray?.refresh());
+  updater = new DesktopUpdater(settings.get().updateChannel);
+  updater.subscribe(state => {
+    if (state.status === 'checking') settings.update({ lastCheckedAt: new Date().toISOString() });
+    if (state.status === 'error') log('warn', state.errorMessage ?? 'Update failed', 'updater');
+    mainWindow?.setProgressBar(state.status === 'downloading' ? (state.progressPercent ?? 0) / 100 : -1);
+    tray?.refresh();
+  });
 
   setupSessionSecurity();
   registerIpc();
   Menu.setApplicationMenu(
     buildApplicationMenu({
       onReload: () => mainWindow?.webContents.reload(),
-      onRestartEngine: () => void engine.restart(),
+      onRestartEngine: restartEngine,
       onCheckUpdates: () => void checkForUpdates(true),
       onOpenLogs: () => void shell.openPath(logger.getLogsDir()),
       onOpenData: () => void shell.openPath(dataDir()),
@@ -330,6 +381,7 @@ async function bootstrap(): Promise<void> {
       update: {
         status: updater.getState().status,
         availableVersion: updater.getState().availableVersion,
+        progressPercent: updater.getState().progressPercent,
       },
       windowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()),
       windowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
@@ -385,10 +437,11 @@ async function bootstrap(): Promise<void> {
           engine.request('/api/environments/incidents/trigger', { method: 'POST', body: {} })
         ),
       onSetTheme: applyTheme,
-      onRestartEngine: () => void engine.restart(),
+      onRestartEngine: restartEngine,
       onOpenData: () => void shell.openPath(dataDir()),
       onOpenLogs: () => void shell.openPath(logger.getLogsDir()),
       onCheckUpdates: () => void checkForUpdates(true),
+      onInstallUpdate: () => void installUpdate(),
       onQuit: () => app.quit(),
     },
   });
@@ -397,6 +450,13 @@ async function bootstrap(): Promise<void> {
   log('info', `DroneLab ${app.getVersion()} (${process.platform}/${process.arch}) starting`);
   if (smokeTest) void runSmokeTest();
   void engine.start();
+  if (process.argv.includes('--dronelab-update-failed')) {
+    void dialog.showMessageBox({
+      type: 'warning',
+      message: 'Could not install the update',
+      detail: 'The previous version is running. See dronelab-update.log in the logs folder for details.',
+    });
+  }
   if (app.isPackaged && !smokeTest) {
     setTimeout(() => void checkForUpdates(false), 15_000);
   }
@@ -423,7 +483,10 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true;
     tray?.destroy();
     tray = null;
-    void engine.stop().finally(() => app.quit());
+    void (async () => {
+      await updater?.cancelPendingInstall();
+      await engine.stop();
+    })().finally(() => app.quit());
   });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, () => app.quit());

@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Dict, Set
 
 TOKEN_COOKIE = "dronelab_token"
 TOKEN_HEADER = b"x-dronelab-token"
+DESKTOP_UPDATE_PATH = "/api/rl/prepare-desktop-update"
 _PROTECTED_PREFIXES = ("/api", "/ws", "/docs", "/openapi.json", "/redoc")
 
 Scope = Dict[str, Any]
@@ -41,7 +42,20 @@ class LocalAppGuard:
         if path.startswith(_PROTECTED_PREFIXES) and not self._authorized(headers):
             await self._reject(scope, send, 401)
             return
-        await self.app(scope, receive, send)
+        state = getattr(scope.get("app"), "state", None)
+        mutating = (scope["type"] == "http" and path.startswith("/api/") and path != DESKTOP_UPDATE_PATH
+                    and scope.get("method") not in {"GET", "HEAD", "OPTIONS"})
+        if not mutating or state is None:
+            await self.app(scope, receive, send)
+            return
+        if getattr(state, "desktop_update_preparing", False):
+            await self._reject(scope, send, 409)
+            return
+        state.desktop_active_mutations = getattr(state, "desktop_active_mutations", 0) + 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            state.desktop_active_mutations -= 1
 
     def _authorized(self, headers: Dict[bytes, bytes]) -> bool:
         supplied = headers.get(TOKEN_HEADER, b"").decode("latin-1")

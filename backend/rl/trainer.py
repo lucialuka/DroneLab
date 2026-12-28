@@ -16,6 +16,7 @@ import asyncio
 import copy
 import io
 import logging
+import os
 import random
 import threading
 import time
@@ -1808,15 +1809,52 @@ class OnlineRLManager:
             self._ensure_loop()
         return self.get_status()
 
-    def save_checkpoint(self, tag: str = "manual") -> str:
+    def save_checkpoint(self, tag: str = "manual", *, durable: bool = False) -> str:
         if self.policy is None:
             return ""
         ckpt_name = f"checkpoint_{self.config.algorithm}_{tag}_{int(time.time())}.pt"
         ckpt_path = MODELS_DIR / ckpt_name
         ckpt_payload = self._build_checkpoint_payload()
-        torch.save(ckpt_payload, str(ckpt_path))
+        if durable:
+            pending = ckpt_path.with_suffix(".pt.tmp")
+            try:
+                with pending.open("xb") as stream:
+                    torch.save(ckpt_payload, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                pending.replace(ckpt_path)
+            finally:
+                pending.unlink(missing_ok=True)
+        else:
+            torch.save(ckpt_payload, str(ckpt_path))
         self.last_checkpoint = str(ckpt_path)
         return self.last_checkpoint
+
+    def resume_after_desktop_update(self, mode: str) -> None:
+        self.mode = mode
+        if mode in {"training", "preview"}:
+            self._ensure_loop()
+
+    async def prepare_desktop_update(self) -> str:
+        """Drain the current step and persist progress without archiving or resetting the run."""
+        previous_mode = self.mode
+        if self.mode in {"training", "preview"}:
+            self.mode = "paused"
+
+        def persist() -> None:
+            with self._lock:
+                self.dataset.flush(strict=True)
+                if self.policy is not None and self.step_count > 0:
+                    self.save_checkpoint(tag=f"update_{uuid.uuid4().hex}", durable=True)
+
+        try:
+            if self._loop_task is not None and not self._loop_task.done():
+                await asyncio.shield(self._loop_task)
+            await asyncio.to_thread(persist)
+        except (Exception, asyncio.CancelledError):
+            self.resume_after_desktop_update(previous_mode)
+            raise
+        return previous_mode
 
     def stop(self, *, reset_simulation: bool = True) -> Dict[str, Any]:
         """Req #5: Immediately cancel local/remote training, halt playback, and reset simulation state."""

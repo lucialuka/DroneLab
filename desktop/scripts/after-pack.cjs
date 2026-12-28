@@ -18,6 +18,12 @@ exports.default = async function afterPack(context) {
     }
   }
   if (!mac) return;
+  // The same unprivileged helper can atomically exchange bundles on either Mac architecture.
+  execFileSync('xcrun', [
+    'clang', '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=12.0',
+    path.join(__dirname, 'swap-app.c'), '-o', path.join(resources, 'dronelab-swap-app'),
+  ], { stdio: 'inherit' });
+  fs.copyFileSync(path.join(__dirname, 'install-update.sh'), path.join(resources, 'install-update.sh'));
   const appPath = path.resolve(resources, '..', '..');
   // iCloud Desktop re-stamps FinderInfo as soon as it is cleared, and codesign
   // refuses that. Sign a copy in the temp folder, which File Provider does not watch.

@@ -409,6 +409,42 @@ def test_history_strict_5_slot_cap_dedup_and_restore(tmp_path: Path) -> None:
     mgr.stop()
 
 
+def test_desktop_update_checkpoints_live_run_without_pruning_history(tmp_path, monkeypatch) -> None:
+    mgr, _, history, dataset = _make_manager(tmp_path)
+    models = tmp_path / "models"
+    models.mkdir()
+    monkeypatch.setattr("backend.rl.trainer.MODELS_DIR", models)
+    for index in range(5):
+        history.save_run(f"saved_{index}", mgr.engine.robot, mgr.engine.env, mgr.config,
+                         checkpoint_bytes_or_path=b"saved weights")
+    saved = history.list_entries()
+    mgr.step_once(dt=FIXED_CONTROL_DT, train_enabled=True)
+    mgr.mode = "training"
+    assert not dataset.jsonl_path.exists()
+
+    assert asyncio.run(mgr.prepare_desktop_update()) == "training"
+    assert mgr.mode == "paused"
+    assert dataset.jsonl_path.read_text()
+    assert history.list_entries() == saved
+    update_checkpoints = list(models.glob("checkpoint_*_update_*.pt"))
+    assert len(update_checkpoints) == 1
+    payload = torch.load(update_checkpoints[0], map_location="cpu")
+    assert payload["step"] == mgr.step_count
+    for name, weight in mgr.policy.state_dict().items():
+        torch.testing.assert_close(payload["policy_state_dict"][name], weight.cpu())
+
+    def fail_to_flush(*, strict=False):
+        assert strict
+        raise OSError("disk full")
+
+    mgr.resume_after_desktop_update("training")
+    monkeypatch.setattr(dataset, "flush", fail_to_flush)
+    with pytest.raises(OSError, match="disk full"):
+        asyncio.run(mgr.prepare_desktop_update())
+    assert mgr.mode == "training"
+    assert list(models.glob("*.pt")) == update_checkpoints
+
+
 def test_o1_dataset_analytics_chart_points_and_tail_query(tmp_path: Path) -> None:
     ds = DatasetPipeline(jsonl_path=tmp_path / "big.jsonl", exports_dir=tmp_path / "exp", max_memory=15000)
     for i in range(10000):

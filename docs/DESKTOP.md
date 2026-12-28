@@ -28,7 +28,13 @@ The Electron app launches a bundled Python engine and opens the Studio from that
 
 Closing the window leaves the macOS app running. Quit the app to stop its engine. The default workspace is `~/DroneLab_Workspace`; set `DRONELAB_HOME` before launch to choose another location. Use **Help → Open Logs Folder** when troubleshooting.
 
-The app checks GitHub Releases for updates. A Developer ID-signed packaged app can offer an in-place update; unsigned or ad-hoc signed builds fall back to the release page. An update check requires a network connection, and availability depends on the published release.
+## In-app updates
+
+Choose **Check for Updates** from the DroneLab menu. When an update is available, select **Update and Restart**. DroneLab downloads and verifies the full macOS release for your installed architecture, then replaces the app, Studio, and bundled engine together.
+
+Your workspace and app profile stay in place, including datasets, saved run history, trained models, and preferences. DroneLab waits for active training jobs to finish and checkpoints any live online training before restarting. You can monitor progress from the menu bar.
+
+Run DroneLab from a writable Applications folder. The first release that includes this updater requires a one-time install from its DMG. Following releases can be installed from within DroneLab.
 
 ## Appearance and menu bar
 

@@ -1,121 +1,22 @@
-import { execFileSync } from 'child_process';
-import { app, BrowserWindow, shell } from 'electron';
-import { autoUpdater } from 'electron-updater';
+import { app } from 'electron';
 import { UpdateChannel, UpdateState } from '../../shared/types';
-import { compareSemver } from '../semver';
-
-const GITHUB_OWNER = 'lucialuka';
-const GITHUB_REPO = 'DroneLab';
-const DESKTOP_TAG_PREFIX = 'desktop-v';
-
-export const RELEASES_BASE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
-
-interface GitHubRelease {
-  tag_name?: string;
-  html_url?: string;
-  prerelease?: boolean;
-  draft?: boolean;
-}
-
-/**
- * Checks whether the running macOS app bundle has a Developer ID signature
- * required by Squirrel.Mac / electron-updater for automatic in-place updates.
- * Unsigned or ad-hoc signed builds gracefully degrade to opening the GitHub Release page.
- */
-function detectMacCodeSigned(): boolean {
-  if (process.platform !== 'darwin' || !app.isPackaged) {
-    return false;
-  }
-  try {
-    const appPath = app.getPath('exe').replace(/\/Contents\/MacOS\/.+$/, '');
-    const out = execFileSync('/usr/bin/codesign', ['-dv', '--verbose=2', appPath], {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 2500,
-    });
-    return /Authority=Developer ID Application:/i.test(out);
-  } catch (err) {
-    const stderr = (err as { stderr?: string })?.stderr || '';
-    return /Authority=Developer ID Application:/i.test(stderr);
-  }
-}
+import { macUpdateTarget, stageMacUpdate, StagedUpdate } from './mac-update';
+import { GITHUB_HEADERS, RELEASES_API_URL, ReleaseUpdate, selectMacUpdate } from './update-release';
 
 export class DesktopUpdater {
   private state: UpdateState;
+  private release?: ReleaseUpdate;
   private onChange?: (next: UpdateState) => void;
-  private onCheckRecorded?: (isoTimestamp: string) => void;
+  private controller?: AbortController;
+  private installation?: Promise<void>;
+  private installerLaunched = false;
 
-  constructor(channel: UpdateChannel, lastCheckedAt: string | null = null) {
-    const canAutoInstall = detectMacCodeSigned();
-    this.state = {
-      shellVersion: app.getVersion(),
-      channel,
-      status: 'idle',
-      canAutoInstall,
-      releaseUrl: RELEASES_BASE_URL,
-      lastCheckedAt,
-    };
-
-    autoUpdater.autoDownload = false;
-    autoUpdater.allowPrerelease = channel === 'beta';
-
-    autoUpdater.on('checking-for-update', () => {
-      this.setState({ status: 'checking', errorMessage: undefined });
-    });
-
-    autoUpdater.on('update-available', (info) => {
-      this.setState({
-        status: 'available',
-        availableVersion: info.version,
-        releaseUrl: `${RELEASES_BASE_URL}/tag/${DESKTOP_TAG_PREFIX}${info.version}`,
-      });
-    });
-
-    autoUpdater.on('update-not-available', () => {
-      this.setState({ status: 'up-to-date', errorMessage: undefined });
-    });
-
-    autoUpdater.on('download-progress', (progress) => {
-      this.setState({
-        status: 'downloading',
-        progressPercent: Math.round(progress.percent),
-      });
-    });
-
-    autoUpdater.on('update-downloaded', (info) => {
-      this.setState({
-        status: 'downloaded',
-        availableVersion: info.version,
-        progressPercent: 100,
-      });
-    });
-
-    autoUpdater.on('error', (err) => {
-      if (!this.state.canAutoInstall && /code signature|could not get code signature/i.test(err.message)) {
-        this.setState({
-          status: this.state.availableVersion ? 'available' : 'up-to-date',
-          errorMessage: undefined,
-        });
-        return;
-      }
-      this.setState({
-        status: 'error',
-        errorMessage: err.message,
-      });
-    });
-  }
-
-  setChannel(channel: UpdateChannel): void {
-    autoUpdater.allowPrerelease = channel === 'beta';
-    this.setState({ channel });
+  constructor(channel: UpdateChannel) {
+    this.state = { shellVersion: app.getVersion(), channel, status: 'idle' };
   }
 
   subscribe(cb: (next: UpdateState) => void): void {
     this.onChange = cb;
-  }
-
-  setOnCheckRecorded(cb: (isoTimestamp: string) => void): void {
-    this.onCheckRecorded = cb;
   }
 
   getState(): UpdateState {
@@ -128,96 +29,76 @@ export class DesktopUpdater {
   }
 
   async checkForUpdates(): Promise<UpdateState> {
-    this.setState({ status: 'checking', errorMessage: undefined });
-    const checkedAt = new Date().toISOString();
-    this.onCheckRecorded?.(checkedAt);
-
-    if (app.isPackaged && this.state.canAutoInstall) {
-      try {
-        await autoUpdater.checkForUpdates();
-        this.setState({ lastCheckedAt: checkedAt });
-        return this.getState();
-      } catch {
-        // Fall through to GitHub Releases API graceful fallback
-      }
+    if (this.installation || this.state.status === 'checking') return this.getState();
+    this.release = undefined;
+    this.setState({ status: 'checking', errorMessage: undefined, availableVersion: undefined });
+    try {
+      const target = process.platform === 'darwin' && app.isPackaged ?
+        macUpdateTarget(process.resourcesPath, process.arch) : undefined;
+      if (!target) throw new Error('In-app updates are available in packaged macOS builds.');
+      const response = await fetch(RELEASES_API_URL, {
+        headers: GITHUB_HEADERS,
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) throw new Error(`GitHub could not check for updates (HTTP ${response.status}).`);
+      this.release = selectMacUpdate(await response.json(), this.state.shellVersion, this.state.channel, target);
+      this.setState({
+        status: this.release ? 'available' : 'up-to-date',
+        availableVersion: this.release?.version,
+      });
+    } catch (err) {
+      this.setState({ status: 'error', errorMessage: (err as Error).message });
     }
-
-    await this.checkGitHubReleasesFallback(checkedAt);
     return this.getState();
   }
 
-  private async checkGitHubReleasesFallback(checkedAt: string): Promise<void> {
+  async installUpdate(
+    workspace: string, logFile: string, prepareToRestart: (signal: AbortSignal) => Promise<void>
+  ): Promise<void> {
+    if (this.installation || !this.release) return;
+    const target = macUpdateTarget(process.resourcesPath, process.arch);
+    if (!target) return;
+    const controller = this.controller = new AbortController();
+    const release = this.release;
+    const apply = async () => {
+      let staged: StagedUpdate | undefined;
+      try {
+        this.setState({ status: 'downloading', progressPercent: 0, errorMessage: undefined });
+        staged = await stageMacUpdate({
+          executable: app.getPath('exe'),
+          resources: process.resourcesPath,
+          workspace,
+          userData: app.getPath('userData'),
+          logFile,
+        }, release, target, progressPercent => {
+          this.setState({ status: progressPercent === 100 ? 'verifying' : 'downloading', progressPercent });
+        }, AbortSignal.any([controller.signal, AbortSignal.timeout(45 * 60_000)]));
+        this.setState({ status: 'waiting' });
+        await prepareToRestart(controller.signal);
+        controller.signal.throwIfAborted();
+        this.setState({ status: 'installing' });
+        await staged.launchInstaller();
+        this.installerLaunched = true;
+        app.quit();
+      } catch (error) {
+        this.setState({ status: 'error', errorMessage: (error as Error).message });
+      } finally {
+        if (!this.installerLaunched) await staged?.discard().catch(() => undefined);
+      }
+    };
+    this.installation = apply();
     try {
-      const apiBase = ['https:/', 'api.github.com', 'repos', GITHUB_OWNER, GITHUB_REPO].join('/');
-      const res = await fetch(`${apiBase}/releases?per_page=15`, {
-        headers: { 'User-Agent': `DroneLab-Desktop/${app.getVersion()}` },
-      });
-      if (!res.ok) {
-        this.setState({ status: 'up-to-date', lastCheckedAt: checkedAt });
-        return;
-      }
-      const releases = (await res.json()) as GitHubRelease[];
-      const allowPre = this.state.channel === 'beta';
-
-      const matching = releases.find((r) => {
-        if (r.draft || !r.tag_name) return false;
-        if (!allowPre && r.prerelease) return false;
-        return r.tag_name.startsWith(DESKTOP_TAG_PREFIX) || r.tag_name.startsWith('v');
-      });
-
-      if (!matching || !matching.tag_name) {
-        this.setState({ status: 'up-to-date', lastCheckedAt: checkedAt });
-        return;
-      }
-
-      const remoteVersion = matching.tag_name
-        .replace(/^desktop-v/i, '')
-        .replace(/^v/i, '');
-
-      if (compareSemver(remoteVersion, this.state.shellVersion) > 0) {
-        this.setState({
-          status: 'available',
-          availableVersion: remoteVersion,
-          releaseUrl: matching.html_url || RELEASES_BASE_URL,
-          lastCheckedAt: checkedAt,
-        });
-      } else {
-        this.setState({
-          status: 'up-to-date',
-          availableVersion: undefined,
-          releaseUrl: matching.html_url || RELEASES_BASE_URL,
-          lastCheckedAt: checkedAt,
-        });
-      }
-    } catch {
-      this.setState({ status: 'up-to-date', lastCheckedAt: checkedAt });
+      await this.installation;
+    } finally {
+      this.installation = undefined;
+      this.controller = undefined;
     }
   }
 
-  async downloadShellUpdate(): Promise<void> {
-    if (!app.isPackaged || !this.state.canAutoInstall) {
-      await shell.openExternal(this.state.releaseUrl || RELEASES_BASE_URL);
-      return;
-    }
-    try {
-      await autoUpdater.downloadUpdate();
-    } catch {
-      await shell.openExternal(this.state.releaseUrl || RELEASES_BASE_URL);
-    }
-  }
-
-  installDownloadedUpdate(mainWindow: BrowserWindow | null): void {
-    if (this.state.status !== 'downloaded' || !this.state.canAutoInstall) {
-      void shell.openExternal(this.state.releaseUrl || RELEASES_BASE_URL);
-      return;
-    }
-    mainWindow?.destroy();
-    autoUpdater.quitAndInstall();
-  }
-
-  async openReleasesPage(url?: string): Promise<boolean> {
-    const target = url && url.startsWith('https://') ? url : this.state.releaseUrl || RELEASES_BASE_URL;
-    await shell.openExternal(target);
-    return true;
+  async cancelPendingInstall(): Promise<void> {
+    if (this.installerLaunched) return;
+    this.controller?.abort();
+    await this.installation;
   }
 }
