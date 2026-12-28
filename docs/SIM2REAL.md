@@ -10,10 +10,14 @@ Simulation can make a controller look convincing before it has faced a real vehi
 | How position **and** orientation evolve together | [Predicting brushless attitude](#predicting-brushless-attitude) | Initial state and recorded rotor speeds; the replay predicts the subsequent rigid-body state. |
 | How a brushed vehicle responds to commands and firmware | [NanoBench experiments](sim2real/NanoBench.md) | The answer varies by experiment: recorded PWM and voltage for replay, or firmware-generated commands for closed-loop simulation. |
 | How motor response and recording rate affect estimates | [High-rate experiments](sim2real/CrazyflieHighRate.md) | Recorded high-rate motor and sensor signals; see each experiment for its calibration and held-out split. |
+| What changes when thrust is sampled throughout an integration step | [Rotor timing](#rotor-timing-under-recorded-inputs) | Recorded PWM and voltage with the same prefit vehicle model evaluated twice. |
+| Whether a local supervisor can route around an obstacle | [Waypoint supervisor experiments](ONBOARD.md#closed-loop-simulator-experiment) | Simulator-supplied pose and map, wind and command delay, and the same flight controller in both arms. |
 
 Each study has its own airframe, inputs, fit, test split, and metric. Read a result alongside its baseline and conditions; numbers from different rows or experiments are not automatically a ranking. In particular, “closed loop” here describes a simulated plant driven by a controller, not a physical aircraft flight.
 
 ## Results at a glance
+
+The v1.3.0 motor integration experiment used 457 held-out half-second windows across six NanoBench recordings. Sampling motor speed at the RK4 stages reduced 500 ms position RMSE from 10.10 to 10.08 cm with the same prefit profile and recorded inputs. [Rotor timing experiment](#rotor-timing-under-recorded-inputs)
 
 DroneLab’s Crazyflie Brushless lab profile reduced 500 ms position RMSE from **9.02 cm to 8.39 cm** and velocity RMSE from **0.221 to 0.216 m/s** across three held-out flights. The benchmark replays translation with logged attitude and rotor speed. Full-state prediction and closed-loop hardware transfer require separate measurements.
 
@@ -94,6 +98,27 @@ The airflow fit lowered 500 ms attitude error and increased position error on al
 backend/.venv/bin/python -m backend.scripts.benchmark_nanodrone_attitude \
   /path/to/data.zip --output /tmp/nanodrone-attitude.json
 ```
+
+## Rotor timing under recorded inputs
+
+The physics engine integrates the first-order actuator model at the start, midpoint, and end of each substep. Earlier code used the end speed during the whole substep. That leads the actuator during a rising command. The battery model now receives the average stage power over the substep.
+
+We froze the existing NanoBench RobotSpec, PWM alignment, voltage inputs, initial motion-capture pose and rates, and 5 ms physics step. We replayed the same 457 non-overlapping airborne windows from six held-out flights with end-speed and stage-speed integration. The comparison changes rotor timing only, with no parameter refit. [NanoBench data and recording details](https://github.com/syediu/nanobench/tree/934a1ab92c458cad99c9278a5cb63bf68af6e56c)
+
+| Horizon | Position RMSE, end speed | Position RMSE, stage speed | Attitude RMSE, end speed | Attitude RMSE, stage speed |
+| --- | --- | --- | --- | --- |
+| 100 ms | 2.041 mm | 2.040 mm | 2.974° | 2.964° |
+| 250 ms | 15.227 mm | 15.202 mm | 7.458° | 7.448° |
+| 500 ms | 100.954 mm | 100.840 mm | 14.156° | 14.151° |
+
+The aggregate effect on these recordings is small. Bench tests verify the analytic thrust integral and observation delivery with varying loop periods. Contact tests check thin walls, an open mesh, a courtyard, and a small obstacle. The per-rotor ground-effect change is supported by a simulated restoring-moment regression and published experiments on partial ground effect. Geometric collision boundaries and controller transfer still require physical measurements. [Partial ground-effect study](https://doi.org/10.1155/2017/1823056)
+
+```bash
+python -m backend.scripts.benchmark_motor_stage_timing path/to/NanoBench/datasets/dataset \
+  --output /tmp/dronelab-motor-stage-report.json
+```
+
+[Raw results by flight and horizon](sim2real/motor-stage-timing.report.json)
 
 ## Changes to the simulator
 
