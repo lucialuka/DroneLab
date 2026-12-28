@@ -35,7 +35,7 @@ Use simulation or supervised hardware-in-the-loop testing to validate braking, g
 
 ## Closed-loop simulator experiment
 
-The benchmark flew the same attitude controller through a 3.4 m wall course, with and without the supervisor. Both arms used the 6-DoF engine, a 25 Hz control loop, 100 Hz physics, wind and turbulence, and 30–36 ms action delay. The supervisor received simulator-supplied occupancy and free space. Two seeds were tested per case.
+The benchmark flew the same attitude controller through a 3.4 m wall course, with and without the supervisor. Both arms used the 6-DoF engine, a 25 Hz control loop, 100 Hz physics, wind and turbulence, and 36 ms action delay. The supervisor received simulator-supplied occupancy and free space. Two seeds were tested per case.
 
 | Case | With supervisor | Direct waypoint baseline |
 | --- | --- | --- |
