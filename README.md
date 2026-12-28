@@ -22,16 +22,16 @@
 <p>
   <a href="https://lucaf.me/DroneLab/"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
   <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
-  <a href="docs/dronelab_demo.mp4"><strong>🎬 Watch Full HD Demo</strong></a>
+  <a href="docs/assets/dronelab-showcase.gif"><strong>🎬 Watch the Studio Demo</strong></a>
 </p>
 
 <br />
 
-<a href="docs/dronelab_demo.mp4">
+<a href="docs/assets/dronelab-showcase.gif">
   <img src="docs/assets/dronelab-showcase.gif" alt="DroneLab 3D Studio Showcase" width="100%" />
 </a>
 
-<sub><i>Pick a robot, spin the 3D Earth to any real-world location, fly live, and train autonomous policies — click the preview to watch the full HD showcase (<a href="docs/dronelab_demo.mp4"><code>docs/dronelab_demo.mp4</code></a>).</i></sub>
+<sub><i>Pick a robot, spin the 3D Earth to a real-world location, fly live, and train autonomous policies. Click the preview to open the showcase.</i></sub>
 
 </div>
 
@@ -41,13 +41,15 @@
 
 - **92 Drone/Robot Classes** — Start with the **Holybro X500 V2** or browse the stock designs in **Device → Warehouse**. The full catalog includes 36 sourced 3D meshes. And if you have your own design or customized from those **92** classes, you can bring your own design or adjust those existing drones/robots right in the app!
 <br>
-- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas or use the interactive 3D Earth picker to load real terrain and local atmospheric conditions.
+- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas or load real terrain and local atmospheric conditions. The engine models rotor response throughout each integration step and checks swept contact with thin obstacles.
 <br>
 - **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
 <br>
 - **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
 <br>
 - **Local and SSH Training & Export** — Train autonomous flight policies on your Mac or an SSH host. Tune eight reward profiles, take over mid-flight, and export datasets or ONNX models.
+<br>
+- **Onboard Waypoint Missions** — Run a lightweight Python supervisor on a companion computer. It tracks progress, remembers recent failed legs, and offers verified routes around or above obstacles to a local model.
 
 ---
 
@@ -90,6 +92,8 @@ flowchart LR
   World --> Goals["Choose goals and weights in Model"]
   Goals --> Run["Start Online RL"]
   Run --> Data["Inspect and export in Dataset"]
+  World --> Replay["Benchmark waypoint missions in simulation"]
+  Replay --> Onboard["Run the onboard supervisor with an adapter"]
 ```
 
 
@@ -107,20 +111,21 @@ Head straight to **[lucaf.me/DroneLab/](https://lucaf.me/DroneLab/)** and start 
 
 Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
 
-Source version **v1.2.4** · [Release notes](docs/releases/v1.2.4.md)
+Source version **v1.3.0** · [Release notes](docs/releases/v1.3.0.md)
 
 [Download the latest macOS installer](https://lucaf.me/DroneLab/download/) for Apple silicon and Intel.
 
 | Mac Architecture | Latest Published Installer |
 | :--- | :--- |
 | **Apple Silicon** (`M1 / M2 / M3 / M4`) | [Download arm64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| **Universal** | [Download universal](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg) |
 | **Intel** (`x64`) | [Download x64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
 
 
 <details>
 <summary><strong>macOS first launch</strong></summary>
 
-The installers use ad hoc signatures. If macOS asks you to approve the first launch, review the release and checksum before confirming in Privacy & Security.
+The release notes describe the installer signatures. If macOS asks you to approve the first launch, review the release and checksum before confirming in Privacy & Security.
 
 See [`docs/DESKTOP.md`](docs/DESKTOP.md) for full Mac app details and release checksums.
 </details>
@@ -164,6 +169,7 @@ Want to run DroneLab from source, run the test suite, or contribute features and
 - **Mac Desktop Guide:** [`docs/DESKTOP.md`](docs/DESKTOP.md)
 - **Deployment Guide:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 - **Sim-to-Real Benchmarks:** [`docs/SIM2REAL.md`](docs/SIM2REAL.md)
+- **Onboard Supervisor:** [Install and integrate](docs/ONBOARD.md)
 - **MCP Setup:** [`docs/MCP.md`](docs/MCP.md)
 - **Architecture Overview:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 

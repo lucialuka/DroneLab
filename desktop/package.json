@@ -1,7 +1,7 @@
 {
   "name": "dronelab-desktop",
   "productName": "DroneLab",
-  "version": "1.2.4",
+  "version": "1.3.0",
   "description": "DroneLab for macOS (Apple Silicon and Intel): a self-contained desktop app.",
   "author": "lucialuka",
   "license": "MIT",
@@ -18,6 +18,7 @@
     "engine": "node scripts/build-engine.mjs",
     "dist:mac:arm64": "npm run build && node scripts/build-engine.mjs --arch arm64 && node scripts/package-mac.mjs --arm64",
     "dist:mac:x64": "npm run build && node scripts/build-engine.mjs --arch x64 && node scripts/package-mac.mjs --x64",
+    "dist:mac:universal": "npm run build && node scripts/build-engine.mjs --arch arm64 && node scripts/build-engine.mjs --arch x64 --skip-ui && node scripts/package-mac.mjs --universal-dmg",
     "dist:mac:all": "npm run build && node scripts/build-engine.mjs --arch arm64 && node scripts/build-engine.mjs --arch x64 --skip-ui && node scripts/package-mac.mjs --arm64 --x64"
   },
   "dependencies": {

@@ -1,6 +1,6 @@
 # DroneLab Desktop for macOS
 
-DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.2.4**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
+DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.3.0**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
 
 - [Download for this device](https://lucaf.me/DroneLab/download/)
 - [Download for Apple Silicon](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg)
@@ -54,19 +54,19 @@ The desktop package requires Node.js 20 or newer. On macOS, build an installer f
 
 ```bash
 cd desktop
-./scripts/build-dmg.sh arm64   # or x64 or all
+./scripts/build-dmg.sh arm64   # or x64, universal, or all
 ```
 
 The script installs desktop dependencies if needed, stages the Python engine and built UI, and writes DMG, ZIP, and checksum files under `desktop/release/`. Building Intel binaries on Apple Silicon requires Rosetta. The local engine builder is `desktop/scripts/build-engine.mjs`; its staged `python`, `app`, and `ui` directories become bundled resources.
 
-For a release, the repository helper requires a clean working tree, runs the desktop typecheck and tests, updates the package version, and creates a local commit and annotated tag:
+For a release, the repository helper requires a clean working tree, runs the desktop typecheck and tests, synchronizes the runtime and package versions, then creates a local commit and annotated tag. Update the README editions and release notes before publishing the tag.
 
 ```bash
 bash desktop/scripts/release.sh patch  # alternatively minor, major, or an explicit version
 git push --follow-tags
 ```
 
-The push triggers `.github/workflows/release-desktop.yml`, which builds both architectures and publishes installers, ZIP archives, checksums, and stable download aliases. The workflow uses matching notes in `docs/releases/` when available. See [v1.2.4 release notes](releases/v1.2.4.md), [v1.2.2 notes](releases/v1.2.2.md), and the historical [v1.2.1 notes](releases/v1.2.1.md).
+The push triggers `.github/workflows/release-desktop.yml`. The workflow publishes Apple Silicon, Intel, and universal DMGs, auto-update ZIP archives, stable aliases, and checksums. The release also includes the separately built and checked companion wheel and source archive. [v1.3.0 release notes](releases/v1.3.0.md) · [v1.2.4 release notes](releases/v1.2.4.md) · [Onboard package guide](ONBOARD.md)
 
 ### Signing and notarization
 

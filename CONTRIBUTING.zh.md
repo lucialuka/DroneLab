@@ -18,13 +18,12 @@
 
 请均在仓库根目录执行以下命令。
 
-`./start.sh` 会使用 `backend/.venv/bin/python` 启动后端，并用 `npm` 启动前端。后端依赖 PyTorch、FastAPI、NumPy、SciPy 和 Hugging Face Hub（`backend/requirements-prod.txt` 包含 FastAPI 侧依赖，PyTorch 需单独安装）。
+`./start.sh` 会使用 `backend/.venv/bin/python` 启动后端，并用 `npm` 启动前端。后端依赖包括 PyTorch、FastAPI、NumPy、SciPy 和 Hugging Face Hub。PyTorch 的版本上限保留了 TorchScript 策略的导出和加载功能。[PyTorch 移除 TorchScript 的说明](https://docs.pytorch.org/tutorials/intermediate/torch_compile_tutorial.html)
 
 ```bash
 # 1. 创建并配置 Python 虚拟环境
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install --upgrade pip
-backend/.venv/bin/pip install torch
 backend/.venv/bin/pip install -r backend/requirements-prod.txt
 backend/.venv/bin/pip install -r backend/requirements.txt
 
@@ -34,6 +33,8 @@ cd frontend && npm ci && cd ..
 # 3. 创建本地环境变量文件（首次本地试飞时 API Key 为可选项）
 cp .env.example .env
 ```
+
+如需运行本地 Hugging Face 模型实验和测试，请执行 `backend/.venv/bin/pip install transformers` 安装可选适配器。
 
 **运行环境版本参考：**
 - 容器镜像：Python 3.10

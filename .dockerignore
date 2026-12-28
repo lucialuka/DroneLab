@@ -11,6 +11,7 @@ frontend/dist
 frontend/tests
 **/__pycache__
 **/*.py[cod]
+**/*.egg-info
 .pytest_cache
 backend/.pytest_cache
 backend/tests

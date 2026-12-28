@@ -6,6 +6,7 @@ set -euo pipefail
 #   ./scripts/build-dmg.sh           # builds both arm64 + x64 .dmg and .zip
 #   ./scripts/build-dmg.sh arm64     # builds Apple Silicon only
 #   ./scripts/build-dmg.sh x64       # builds Mac Intel only
+#   ./scripts/build-dmg.sh universal # builds the dual-architecture DMG
 # Building x64 on Apple Silicon needs Rosetta.
 
 TARGET="${1:-all}"
@@ -29,17 +30,20 @@ case "$TARGET" in
   x64)
     npm run dist:mac:x64
     ;;
+  universal)
+    npm run dist:mac:universal
+    ;;
   all)
     npm run dist:mac:all
     ;;
   *)
-    echo "Unknown target '$TARGET'. Use: all | arm64 | x64"
+    echo "Unknown target '$TARGET'. Use: all | arm64 | x64 | universal"
     exit 1
     ;;
 esac
 
-if ls release/*.dmg >/dev/null 2>&1; then
-  (cd release && shasum -a 256 *.dmg *.zip 2>/dev/null > SHA256SUMS.txt)
+if compgen -G 'release/*.dmg' >/dev/null; then
+  (cd release && shopt -s nullglob && shasum -a 256 *.dmg *.zip > SHA256SUMS.txt)
   echo "Wrote release/SHA256SUMS.txt"
 fi
 

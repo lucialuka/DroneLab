@@ -11,6 +11,8 @@ files:
   - package.json
 
 asar: true
+# The Electron app ships JavaScript dependencies. Native libraries live in the bundled Python runtime.
+npmRebuild: false
 
 afterPack: scripts/after-pack.cjs
 

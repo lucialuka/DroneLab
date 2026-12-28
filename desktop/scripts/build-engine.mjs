@@ -154,7 +154,7 @@ function copyTree(src, dst, skip) {
 
 function copyBackend(appDir) {
   copyTree(path.join(repoDir, 'backend'), path.join(appDir, 'backend'), (parts, name) => {
-    if (['.venv', '__pycache__', '.pytest_cache'].includes(name)) return true;
+    if (['.venv', '__pycache__', '.pytest_cache'].includes(name) || name.endsWith('.egg-info')) return true;
     // Tests, developer scripts and any local secrets never ship.
     if (parts[0] === 'tests' || parts[0] === 'scripts') return true;
     return name.startsWith('.env');

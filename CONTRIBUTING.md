@@ -18,13 +18,12 @@ Thanks for your interest in building DroneLab! This guide covers local source se
 
 Run all commands from the repository root.
 
-`./start.sh` launches the backend with `backend/.venv/bin/python` and the frontend with `npm`. The backend requires PyTorch, FastAPI, NumPy, SciPy, and Hugging Face Hub (`backend/requirements-prod.txt` covers the FastAPI stack; PyTorch is installed separately).
+`./start.sh` launches the backend with `backend/.venv/bin/python` and the frontend with `npm`. The backend requirements include PyTorch, FastAPI, NumPy, SciPy, and Hugging Face Hub. The PyTorch upper bound preserves TorchScript policy export and loading. [PyTorch TorchScript removal](https://docs.pytorch.org/tutorials/intermediate/torch_compile_tutorial.html)
 
 ```bash
 # 1. Create and populate the Python virtual environment
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install --upgrade pip
-backend/.venv/bin/pip install torch
 backend/.venv/bin/pip install -r backend/requirements-prod.txt
 backend/.venv/bin/pip install -r backend/requirements.txt
 
@@ -34,6 +33,8 @@ cd frontend && npm ci && cd ..
 # 3. Create your local environment file (API keys are optional for local flights)
 cp .env.example .env
 ```
+
+To run the local Hugging Face model experiments and tests, install the optional adapter with `backend/.venv/bin/pip install transformers`.
 
 **Runtime versions:**
 - Container image: Python 3.10

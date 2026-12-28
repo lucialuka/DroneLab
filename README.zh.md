@@ -22,16 +22,16 @@
 <p>
   <a href="https://lucaf.me/DroneLab/"><strong>🚀 打开在线工作室</strong></a> &nbsp;·&nbsp;
   <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
-  <a href="docs/dronelab_demo.mp4"><strong>🎬 观看高清演示视频</strong></a>
+  <a href="docs/assets/dronelab-showcase.gif"><strong>🎬 观看工作室演示</strong></a>
 </p>
 
 <br />
 
-<a href="docs/dronelab_demo.mp4">
+<a href="docs/assets/dronelab-showcase.gif">
   <img src="docs/assets/dronelab-showcase.gif" alt="DroneLab 3D 工作室演示" width="100%" />
 </a>
 
-<sub><i>挑选机型、旋转 3D 地球降落到任意真实地点、实时试飞并训练自主策略 —— 点击预览图即可观看完整高清演示（<a href="docs/dronelab_demo.mp4"><code>docs/dronelab_demo.mp4</code></a>）。</i></sub>
+<sub><i>挑选机型，旋转 3D 地球前往真实地点，实时试飞并训练自主策略。点击预览图即可打开演示。</i></sub>
 
 </div>
 
@@ -41,13 +41,15 @@
 
 - **92 款可直接仿真的机型** — 从 **Holybro X500 V2** 开始，或在 **Device → Warehouse** 中浏览预设机型。完整目录包含 36 个来自上游项目的 3D 网格模型。如果你有自己的设计，或者在这92个类别的基础上做了定制，都可以直接在这个 App 里导入你的设计，或者直接调整现有的无人机/机器人！
 <br>
-- **真实地球 3D 飞行场** — 在 6 个预设场景中试飞，或通过 3D 地球仪加载真实地形及当地大气条件。
+- **真实地球 3D 飞行场** — 在 6 个预设场景中试飞，或加载真实地形及当地大气条件。引擎在积分子步内计算电机响应，并沿机体移动路径检测与薄障碍物的接触。
 <br>
 - **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
 <br>
 - **拖入你自己的 3D 模型** — 支持直接拖入 URDF、SDF、MJCF、STEP、USD、网格模型或 PX4 配置文件，让你的原创作品立刻在 3D 世界里动起来。
 <br>
 - **本地与 SSH 训练及导出** — 在 Mac 或 SSH 主机上训练自主飞行策略。可调整八套奖励配置，在飞行中手动接管，并导出数据集或 ONNX 模型。
+<br>
+- **机载航点任务** — 在伴随计算机上运行轻量的 Python 航点管理器。它跟踪任务进度，记住近期失败的航段，并向本地模型提供已验证的绕行或越顶路线。
 
 ---
 
@@ -90,6 +92,8 @@ flowchart LR
   World --> Goals["在 Model 设置训练目标和权重"]
   Goals --> Run["启动在线强化学习"]
   Run --> Data["在 Dataset 查看并导出数据"]
+  World --> Replay["在仿真中测试航点任务"]
+  Replay --> Onboard["通过适配器运行机载航点管理器"]
 ```
 
 
@@ -107,19 +111,20 @@ flowchart LR
 
 支持 macOS 12 及以上系统，内置独立仿真引擎。下载后拖入**应用程序**文件夹即可启动。
 
-源码版本 **v1.2.4** · [发布说明](docs/releases/v1.2.4.md)
+源码版本 **v1.3.0** · [发布说明](docs/releases/v1.3.0.md)
 
 [下载最新版 macOS 安装包](https://lucaf.me/DroneLab/download/)，支持 Apple 芯片和 Intel 芯片。
 
 | Mac 芯片架构 | 最新已发布安装包 |
 | :--- | :--- |
 | **Apple Silicon** (`M1 / M2 / M3 / M4`) | [下载 arm64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
+| **通用版** | [下载通用版](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg) |
 | **Intel** (`x64`) | [下载 x64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
 
 <details>
 <summary><strong>macOS 首次启动</strong></summary>
 
-安装包采用临时签名。如果 macOS 要求确认首次启动，请核对发布版本及校验值，然后在「隐私与安全性」中确认。
+发布说明列出了安装包的签名信息。如果 macOS 要求确认首次启动，请核对发布版本及校验值，然后在「隐私与安全性」中确认。
 
 更多桌面端说明与安装包校验信息见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。
 </details>
@@ -163,6 +168,7 @@ Lucia 位于工作室右侧面板。她可以在本地处理常用工作室命�
 - **Mac 桌面端说明：** [`docs/DESKTOP.md`](docs/DESKTOP.md)
 - **在线部署指南：** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 - **仿真到实物基准测试：** [`docs/SIM2REAL.md`](docs/SIM2REAL.md)
+- **机载航点管理器：** [安装与集成](docs/ONBOARD.md)
 - **MCP 设置：** [`docs/MCP.md`](docs/MCP.md)
 - **系统架构说明：** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 

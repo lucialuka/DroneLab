@@ -7,10 +7,11 @@ This page holds the engine, studio, and runtime map that used to sit in the root
 <!-- readme-skill:begin runtime -->
 ## Runtime pieces
 
-- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.2.4`. Minimum macOS version in the packager config: `12.0.0`.
+- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.3.0`. Minimum macOS version in the packager config: `12.0.0`.
 - **`backend/`** — FastAPI service. Local `./start.sh` binds it to `127.0.0.1:8420`. The desktop app uses `backend.desktop_server` on loopback, preferring port `47821`.
 - **`frontend/`** — Vite + React 19 + TypeScript + Three.js studio. Local `./start.sh` serves it at `127.0.0.1:5173` and proxies `/api` and `/ws` to port `8420`.
 - **Hosted studio** — `https://dronelab-web.lucaf.me` serves the UI and API from the same origin. See [`DEPLOYMENT.md`](DEPLOYMENT.md).
+- **`backend/onboard/`** — Standalone Python waypoint supervisor. It consumes fresh local ENU telemetry and observed free space from a companion adapter. Optional local-model advice selects among checked routes. [Onboard integration](ONBOARD.md)
 
 ```mermaid
 flowchart LR
@@ -22,6 +23,8 @@ flowchart LR
     API --> LUCIA[Lucia agent]
     UI --> WS[WebSocket /ws/sim]
     WS --> API
+    Adapter[Companion adapter] --> NAV[Onboard supervisor]
+    NAV --> FC[Flight controller waypoint interface]
 ```
 <!-- readme-skill:end runtime -->
 
@@ -46,7 +49,7 @@ Keyboard flight lives in `frontend/src/hooks/useKeyboardControl.ts`: `WASD` or a
 
 | Area | Role |
 | --- | --- |
-| `backend/physics/` | 6-DoF RK4 engine, mixer, sensors, incidents, ground effect, vortex-ring damping, ISA air density, Dryden wind, buoyancy |
+| `backend/physics/` | 6-DoF RK4 with stage-timed rotor speeds, timestamped observation delivery, swept obstacle contact, mixer, sensors, and per-rotor ground effect |
 | `backend/catalog/` | Robot catalog and Warehouse, CAD/robotics importer, URDF export, PDF/TXT manual extraction |
 | `backend/gis/` | Six curated presets plus real-world terrain, imagery, and OSM features |
 | `backend/rl/` | PPO / SAC / TD3 / BC+DAgger, dataset export, SSH runner |

@@ -29,7 +29,7 @@ WORKDIR /app
 
 # Install CPU-only PyTorch first to keep the container image small and fast
 RUN pip install --upgrade pip && \
-    pip install --index-url https://download.pytorch.org/whl/cpu torch
+    pip install --index-url https://download.pytorch.org/whl/cpu 'torch<2.16'
 
 COPY backend/requirements-prod.txt /app/backend/requirements-prod.txt
 RUN pip install -r /app/backend/requirements-prod.txt
