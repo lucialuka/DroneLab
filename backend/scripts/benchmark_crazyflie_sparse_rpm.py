@@ -52,7 +52,8 @@ class MotorInputs:
             raise ValueError("The replay requires airborne PWM samples")
         motors = [profile.actuators[index] for index in CATALOG_TO_LOG_ORDER]
         states = np.column_stack([
-            motor_state(capture.t, capture.speed_target[:, index], motor.motor_time_constant_s)
+            motor_state(capture.t, capture.speed_target[:, index], motor.motor_time_constant_s,
+                        fall_tau_s=motor.motor_tau_down_s)
             for index, motor in enumerate(motors)
         ])
         rpm = capture.rpm * rpm_scale

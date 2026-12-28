@@ -104,7 +104,10 @@ Real-world mode uses source data and cached data where available. If required da
 }
 ```
 
-### Additive Bathymetry & Open-Ocean Notes
+### Elevation tiles and bathymetry
+
+- The builder repairs isolated elevation peaks and pits in the stitched source tiles. It compares a sample with its neighbors at two scales and bases the cutoff on the source pixel spacing. Bicubic sampling stays within the elevation range of the surrounding source pixels.
+- Roads, bridge approaches, buildings, and vegetation sample the repaired grid. The renderer and collision engine load that same grid from `terrain.f32`.
 - High-resolution AWS Terrarium tiles (`z11`-`z15`) flatten open-ocean pixels to `0.0 m`, so the terrain pipeline fetches global bathymetry from `z10` (fallback `z9`, `z8`) and fuses it smoothly with a ~2-cell shoreline feather via `fuse_topobathymetry()`.
 - In deep ocean basins (e.g., Mariana Trench), `origin.alt_m` is centered on the seabed (`≈ -10800 m`), keeping local `z ≈ 0` for float32 ENU precision while `bathymetry.sea_level_z = round(-origin.alt_m, 3)`.
 - For open-ocean bboxes (`ocean_fraction >= 0.90`), Overpass failures or empty vector payloads do **not** fail the build (`source_status.vector = "ocean_empty_osm"`); the builder synthesizes a `global_ocean_surface` polygon in `scene.water` at `level_z = sea_level_z`.
@@ -123,11 +126,14 @@ Real-world mode uses source data and cached data where available. If required da
 1. `photorealistic` (only when capabilities.google_photorealistic_3d): Google Photorealistic 3D Tiles streamed through our proxy
    with `3d-tiles-renderer` (`TilesRenderer`, `GLTFExtensionsPlugin` with DRACO, `TilesFadePlugin`, `UpdateOnChangePlugin`, `ReorientationPlugin`/manual
    ENU re-centre at `origin`), Google attribution shown in the HUD (required by the Google Maps Platform ToS).
-2. `reconstructed` (always available, keyless): satellite-textured high-res terrain + footprint-accurate extruded buildings with real roofs and
-   façades + textured roads + water + landcover + instanced trees/furniture, sun/sky lighting from the real lat/lon + local time.
+2. `reconstructed` (always available, keyless): satellite-textured terrain, extruded buildings, textured roads, water, land cover, and instanced trees and furniture. Solar lighting uses the scene's latitude, longitude, and local time.
+
+Both modes use a pure black or light beige viewport backdrop according to the Studio theme.
 
 ## Working with the scene artifacts
 
 A successful job returns a `scene_id`; use it to fetch the scene JSON and its terrain and imagery assets. The terrain buffer has `rows × cols` float32 values, so its expected length is `rows × cols × 4` bytes. Its first row is the southern edge; this differs from the north-up imagery. Heights are relative to `origin.alt_m`, so an absolute elevation is `origin.alt_m + local_z`. In marine scenes, the water surface may therefore have a positive local z even though its absolute elevation is near sea level.
+
+To refresh a scene built with an earlier elevation pipeline, build the same geographic bounds again. Updated builds receive a separate scene ID, so the original cache remains available for offline experiments.
 
 The scene's source status and attribution explain where its data came from. Building heights, vegetation, terrain resolution, and coverage depend on the source data and the reconstruction pipeline; visual fidelity is not a survey or a collision-accuracy guarantee. For implementation details and edge cases, see [`builder.py`](../backend/gis/realworld/builder.py), [`geo.py`](../backend/gis/realworld/geo.py), and [`collision.py`](../backend/gis/realworld/collision.py).

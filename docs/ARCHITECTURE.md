@@ -34,7 +34,9 @@ flowchart LR
 - Center: 3D viewport, globe/map picker, or dataset explorer
 - Right: Lucia panel
 
-Default robot: `holybro_x500_v2`. Default environment: `alpine_canyon`. Dark theme is the default; light theme uses a beige background.
+The default robot is `holybro_x500_v2` and the default environment is `alpine_canyon`.
+
+The workspace, viewport, and globe use a pure black canvas (`#000000`) in the default dark theme and a light beige canvas (`#f3eee3`) in light mode. The theme control applies immediately to the 3D backdrop. Solar lighting, weather, and fog still shade the scene geometry. The [desktop guide](DESKTOP.md#appearance-and-menu-bar) describes the macOS menu bar icon.
 
 Keyboard flight lives in `frontend/src/hooks/useKeyboardControl.ts`: `WASD` or arrows, `Q`/`E`, `Space`/`Shift`, plus `M`, `H`, `R`, and `B`.
 <!-- readme-skill:end studio -->
@@ -71,7 +73,7 @@ Health check: `GET /api/health`. Local telemetry socket: `ws://127.0.0.1:8420/ws
 5. Coastal Harbor (Water + Wind)
 6. Mojave Desert Test Range
 
-Real-world builds follow [`REALWORLD_CONTRACT.md`](REALWORLD_CONTRACT.md). The browser never receives `GOOGLE_MAPS_API_KEY`; photorealistic 3D tiles go through the backend proxy when that key is present.
+Real-world builds follow [`REALWORLD_CONTRACT.md`](REALWORLD_CONTRACT.md). The backend repairs locally unsupported peaks and pits in elevation tiles before it resamples the terrain and drapes roads. The renderer and flight physics use the same saved heightfield. The backend proxies photorealistic 3D tiles when `GOOGLE_MAPS_API_KEY` is configured and keeps that key on the server.
 <!-- readme-skill:end worlds -->
 
 <!-- readme-skill:begin training -->

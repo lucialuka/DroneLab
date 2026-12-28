@@ -50,15 +50,19 @@ class Capture:
         return cls(t, duty, rate, force)
 
 
-def motor_state(t: np.ndarray, duty: np.ndarray, tau_s: float) -> np.ndarray:
+def motor_state(t: np.ndarray, duty: np.ndarray, tau_s: float, *, fall_tau_s: float | None = None) -> np.ndarray:
     """Integrate the first-order model on the onboard clock with held PWM."""
     if tau_s == 0.0:
         return duty
     state = np.empty_like(duty)
     state[0] = duty[0]
-    decay = np.exp(-np.diff(t) / tau_s)
-    for index, alpha in enumerate(decay):
+    intervals = np.diff(t)
+    rise = np.exp(-intervals / tau_s)
+    fall = np.exp(-intervals / fall_tau_s) if fall_tau_s and fall_tau_s > 0.0 and fall_tau_s != tau_s else None
+    for index, alpha in enumerate(rise):
         command = duty[index]
+        if fall is not None:
+            alpha = np.where(np.abs(command) < np.abs(state[index]), fall[index], alpha)
         state[index + 1] = command + alpha * (state[index] - command)
     return state
 

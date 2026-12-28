@@ -5,7 +5,6 @@ import {
   ipcMain,
   IpcMainInvokeEvent,
   Menu,
-  nativeTheme,
   session,
   shell,
 } from 'electron';
@@ -48,7 +47,6 @@ function dataDir(): string {
 
 function applyTheme(theme: ThemeName): void {
   settings.update({ theme });
-  nativeTheme.themeSource = theme;
   mainWindow?.setBackgroundColor(BACKGROUND[theme]);
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(IPC_CHANNELS.THEME_CHANGED_EVENT, theme);
@@ -277,7 +275,6 @@ function setupSessionSecurity(): void {
 async function bootstrap(): Promise<void> {
   logger = new RollingFileLogger({ logsDir: path.join(app.getPath('userData'), 'logs') });
   settings = new SettingsStore(path.join(app.getPath('userData'), 'settings.json'));
-  nativeTheme.themeSource = settings.get().theme;
 
   engine = new Engine({
     layout: () =>

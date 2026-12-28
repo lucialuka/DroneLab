@@ -6,9 +6,9 @@
   --font-sans: "Hanken Grotesk Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, monospace;
 
-  --color-canvas: #10100f;
-  --color-panel: #171715;
-  --color-raised: #1f1f1f;
+  --color-canvas: #000000;
+  --color-panel: #000000;
+  --color-raised: #000000;
   --color-ink: #f5f4f0;
   --color-muted: #a3a19c;
   --color-faint: #99958d;
@@ -182,33 +182,28 @@ button:active:not(:disabled) {
 
 @layer components {
   .studio-workspace {
-    background: radial-gradient(ellipse at 38% 0%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 53%), var(--color-canvas);
+    background: var(--color-canvas);
   }
 
   .studio-glass {
-    background: color-mix(in srgb, var(--color-panel) 87%, transparent);
-    -webkit-backdrop-filter: blur(24px) saturate(145%);
-    backdrop-filter: blur(24px) saturate(145%);
+    background: var(--color-panel);
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-white) 9%, transparent);
   }
 
   .studio-hud-glass {
-    background: color-mix(in srgb, var(--color-panel) 94%, transparent);
-    -webkit-backdrop-filter: blur(14px) saturate(130%);
-    backdrop-filter: blur(14px) saturate(130%);
+    background: var(--color-panel);
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-white) 13%, transparent), 0 3px 12px #0003;
   }
 
   .studio-panel {
-    background: color-mix(in srgb, var(--color-panel) 94%, transparent);
-    backdrop-filter: blur(20px) saturate(150%);
+    background: var(--color-panel);
     border: 1px solid var(--border-subtle);
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-white) 5%, transparent);
     transition: border-color 180ms var(--ease-spring), opacity 180ms ease;
   }
 
   .studio-section {
-    background: color-mix(in srgb, var(--color-white) 2.5%, transparent);
+    background: var(--color-panel);
     border: 1px solid color-mix(in srgb, var(--color-white) 7.5%, transparent);
     transition: border-color 150ms var(--ease-spring), background-color 150ms ease;
   }
@@ -270,16 +265,6 @@ button:active:not(:disabled) {
   }
   button:active:not(:disabled) {
     transform: none !important;
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .studio-panel,
-  .studio-glass,
-  .studio-hud-glass {
-    background: var(--color-panel);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 }
 

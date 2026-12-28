@@ -11,12 +11,13 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import httpx
 import numpy as np
 from PIL import Image
-from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, zoom as nd_zoom
+from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, median_filter, rank_filter, zoom as nd_zoom
 
 from backend.gis.realworld.geo import (
     bbox_center,
     bbox_size_m,
     latlon_to_tile_float,
+    meters_per_pixel,
     tile_bounds_for_bbox,
 )
 from backend.gis.realworld.tiles import TileFetchError, fetch_tile
@@ -159,6 +160,26 @@ def _grid_dims(width_m: float, height_m: float, terrain_cell_m: float) -> Tuple[
     return rows, cols
 
 
+def _repair_elevation_outliers(mosaic: np.ndarray, pixel_m: float) -> np.ndarray:
+    """Replace sharp, locally unsupported DEM peaks and pits before resampling."""
+    repaired = mosaic
+    # A wider window catches small groups of bad samples. Its higher cutoff and
+    # neighbor agreement protect well-supported features such as cliff edges.
+    for size, tolerated_neighbors, jump_m in (
+        (3, 1, max(25.0, 4.0 * pixel_m)),
+        (5, 5, max(65.0, 8.0 * pixel_m)),
+    ):
+        neighbors = np.ones((size, size), dtype=bool)
+        neighbors[size // 2, size // 2] = False
+        lower = rank_filter(repaired, tolerated_neighbors, footprint=neighbors, mode="mirror")
+        upper = rank_filter(repaired, -tolerated_neighbors - 1, footprint=neighbors, mode="mirror")
+        outliers = (repaired < lower - jump_m) | (repaired > upper + jump_m)
+        if np.any(outliers):
+            median = median_filter(repaired, size=size, mode="mirror")
+            repaired = np.where(outliers, median, repaired)
+    return repaired
+
+
 def _sample_mosaic_to_bbox(
     mosaic: np.ndarray,
     tx0: int,
@@ -171,7 +192,8 @@ def _sample_mosaic_to_bbox(
     rows: int,
     cols: int,
 ) -> np.ndarray:
-    """Sample a stitched north-up Terrarium mosaic onto exact south-up (rows, cols) bbox grid via bicubic."""
+    """Sample a repaired north-up mosaic on the exact south-up bbox grid."""
+    mosaic = _repair_elevation_outliers(mosaic, meters_per_pixel((south + north) * 0.5, zoom))
     fx0, _ = latlon_to_tile_float(north, west, zoom)
     fx1, _ = latlon_to_tile_float(south, east, zoom)
 
@@ -188,7 +210,20 @@ def _sample_mosaic_to_bbox(
     x_coords = np.clip(x_coords, 0.0, mosaic.shape[1] - 1.0)
     yy, xx = np.meshgrid(y_coords, x_coords, indexing="ij")
 
-    return map_coordinates(mosaic, [yy, xx], order=3, mode="nearest")
+    resampled = map_coordinates(mosaic, [yy, xx], order=3, mode="nearest")
+    # Bound the cubic result by the source pixels around each point. This keeps
+    # the interpolation from adding peaks or pits around real steep features.
+    y0 = np.floor(y_coords).astype(np.intp)
+    x0 = np.floor(x_coords).astype(np.intp)
+    y1 = np.minimum(y0 + 1, mosaic.shape[0] - 1)
+    x1 = np.minimum(x0 + 1, mosaic.shape[1] - 1)
+    lower = mosaic[np.ix_(y0, x0)]
+    upper = lower.copy()
+    for sample_rows, sample_cols in ((y0, x1), (y1, x0), (y1, x1)):
+        corner = mosaic[np.ix_(sample_rows, sample_cols)]
+        np.minimum(lower, corner, out=lower)
+        np.maximum(upper, corner, out=upper)
+    return np.clip(resampled, lower, upper, out=resampled)
 
 
 async def _fetch_bathymetry_mosaic(

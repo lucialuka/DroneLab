@@ -170,7 +170,7 @@ def get_job(job_id: str) -> Optional[BuildJob]:
 
 def _make_scene_id(req: BuildRealWorldRequest) -> str:
     raw = req.model_dump_json(exclude={"name"})
-    h = hashlib.sha256(f"grid-v2:{raw}".encode("utf-8")).hexdigest()[:16]
+    h = hashlib.sha256(f"grid-v3:{raw}".encode("utf-8")).hexdigest()[:16]
     return f"rw_{h}"
 
 

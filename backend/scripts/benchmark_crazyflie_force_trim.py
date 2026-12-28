@@ -9,11 +9,14 @@ import json
 from pathlib import Path
 
 import numpy as np
+from scipy.integrate import cumulative_trapezoid
 from scipy.spatial.transform import Rotation
 
 from backend.schemas.models import RobotSpec
 from backend.scripts.benchmark_crazyflie_aerodynamics import RANDOM_FLIGHTS, combine, covered_windows
-from backend.scripts.benchmark_crazyflie_dynamics import Flight, TRIM_HISTORY_S, apply_trim, trim_per_thrust
+from backend.scripts.benchmark_crazyflie_dynamics import (
+    Flight, TRIM_HISTORY_S, TorqueHistory, apply_trim, torque_history, trim_per_thrust,
+)
 from backend.scripts.benchmark_crazyflie_rpm import DATASET, PREFIX_FIT_S, REPLAY_HORIZONS_MS, TEST
 from backend.scripts.benchmark_crazyflie_sparse_rpm import (
     AERODYNAMICS_PROFILE, ALIGNMENT_REPORT, CALIBRATION_CAPTURE, CATALOG_TO_LOG_ORDER, HORIZONS_S,
@@ -24,6 +27,10 @@ from backend.scripts.benchmark_crazyflie_sparse_rpm import (
 TRIM_DECAY_S = 0.12
 THRUST_HISTORY_S = 0.25
 THRUST_SCALE_BOUNDS = (0.85, 1.15)
+TILT_HISTORY_S = 0.75
+TILT_BLOCK_S = 0.035
+TILT_PRIOR_ARM_M = 0.00085
+TILT_GAIN_BOUNDS = (0.55, 1.45)
 
 
 def recent_thrust_scale(
@@ -42,6 +49,15 @@ def recent_thrust_scale(
     return float(np.clip(np.dot(predicted, measured) / norm, *THRUST_SCALE_BOUNDS))
 
 
+def scale_rotor_loads(profile: RobotSpec, scale: float) -> RobotSpec:
+    model = profile.model_copy(deep=True)
+    for actuator in model.actuators:
+        # Preserve the RPM forecast and torque-to-thrust ratio when scaling the load.
+        actuator.thrust_coeff_kt *= scale
+        actuator.torque_coeff_kq *= scale
+    return model
+
+
 def calibrate_loads(
     flight: Flight, alignment: Rotation, inputs: MotorInputs, profile: RobotSpec, gains: np.ndarray,
     start_s: float, end_s: float, *, use_thrust: bool, use_weighted_trim: bool, tilt_only: bool = False,
@@ -50,13 +66,61 @@ def calibrate_loads(
     model = profile
     if use_thrust:
         scale = recent_thrust_scale(flight, profile, inputs, speed, start_s, end_s)
-        model = profile.model_copy(deep=True)
-        for actuator in model.actuators:
-            # Scale both static rotor loads while preserving the RPM forecast and torque-to-thrust ratio.
-            actuator.thrust_coeff_kt *= scale
-            actuator.torque_coeff_kq *= scale
+        model = scale_rotor_loads(profile, scale)
     trim = trim_per_thrust(flight, model, alignment, speed, start_s, end_s,
                           decay_s=TRIM_DECAY_S if use_weighted_trim else None, tilt_only=tilt_only)
+    return apply_trim(model, trim, gains)
+
+
+def fit_tilt_response(history: TorqueHistory) -> np.ndarray:
+    """Estimate roll and pitch motor moment gains with a prior around the nominal arms."""
+    time = history.time
+    targets = np.arange(time[-1], time[0], -TILT_BLOCK_S)[::-1]
+    samples = np.unique(np.searchsorted(time, targets))
+    if len(samples) < 6:
+        return np.ones(2)
+    signals = np.column_stack((history.rotor_moment[:, :2], history.net_moment[:, :2], history.thrust))
+    integral = cumulative_trapezoid(signals, time, initial=0.0, axis=0)
+    intervals = np.diff(integral[samples], axis=0)
+    thrust_impulse = intervals[:, -1:]
+    valid = thrust_impulse[:, 0] > 0.0
+    if np.count_nonzero(valid) < 5:
+        return np.ones(2)
+    modeled_arm = intervals[valid, :2] / thrust_impulse[valid]
+    rate_change = np.diff(history.rate[samples, :2], axis=0)[valid]
+    moment_residual = rate_change * history.inertia[:2] - intervals[valid, 2:4]
+    residual_arm = moment_residual / thrust_impulse[valid]
+    weights = np.exp((time[samples[1:]][valid] - time[-1]) / (0.55 * TILT_HISTORY_S))
+    # Removing the mean leaves the change in moment per thrust independent of static trim.
+    centered_arm = modeled_arm - np.average(modeled_arm, axis=0, weights=weights)
+    centered_residual = residual_arm - np.average(residual_arm, axis=0, weights=weights)
+    numerator = weights @ (centered_arm * centered_residual)
+    denominator = weights @ centered_arm ** 2 + weights.sum() * TILT_PRIOR_ARM_M ** 2
+    return np.clip(1.0 + numerator / denominator, *TILT_GAIN_BOUNDS)
+
+
+def scale_tilt_arms(profile: RobotSpec, response: np.ndarray) -> RobotSpec:
+    """Represent the fitted tilt moments in the vertical-rotor IMRCLab profile."""
+    center = np.asarray(profile.com_offset_m)
+    axes = np.array([response[1], response[0], 1.0])
+    actuators = [motor.model_copy(update={"position": (center + axes * (motor.position - center)).tolist()})
+                 for motor in profile.actuators]
+    return profile.model_copy(update={"actuators": actuators, "derived_metrics": None})
+
+
+def recent_tilt_response(flight: Flight, alignment: Rotation, profile: RobotSpec, speed: np.ndarray, end_s: float) -> np.ndarray:
+    return fit_tilt_response(torque_history(flight, profile, alignment, speed, end_s - TILT_HISTORY_S, end_s))
+
+
+def calibrate_tilt_response(
+    flight: Flight, alignment: Rotation, inputs: MotorInputs, profile: RobotSpec,
+    gains: np.ndarray, start_s: float, end_s: float,
+) -> RobotSpec:
+    speed = inputs.angular_speed(gains)
+    scale = recent_thrust_scale(flight, profile, inputs, speed, start_s, end_s)
+    model = scale_rotor_loads(profile, scale)
+    model = scale_tilt_arms(model, recent_tilt_response(flight, alignment, model, speed, end_s))
+    trim = trim_per_thrust(flight, model, alignment, speed, start_s, end_s, decay_s=TRIM_DECAY_S, tilt_only=True)
     return apply_trim(model, trim, gains)
 
 

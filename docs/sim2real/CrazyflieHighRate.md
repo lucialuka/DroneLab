@@ -145,6 +145,37 @@ The random-flight thrust fit lowered altitude RMSE from 3.89 to 1.34 cm. Weighti
 
 The startup profile from `jana05` with M1 withheld uses a 1.019 thrust scale. Private Studio held 2.50 m for 20 simulated seconds and turned 14.40° during a 0.4-second yaw pulse. The REST, WebSocket, and authenticated LucaGate checks passed. With Bitcraze’s compiled PID at 3.3, 3.6, and 4.0 V, position RMSE for the heading-step trial fell from 3.58–3.82 to 3.09–3.32 cm compared with the previous startup calibration. The simulated 12-second figure-eight position RMSE fell from 11.78–11.84 to 11.66–11.72 cm. Physical closed-loop transfer remains unverified. [Calibrated RobotSpec](crazyflie-force-trim.robotspec.json) · [Firmware results](crazyflie-force-trim-firmware.report.json) · [Private Studio](http://127.0.0.1:18435/)
 
+### Motor spin-down and residual attitude error
+
+The replay now uses the specified fall time when the commanded speed is below the current rotor speed. A grid on the five training flights identified 65 ms rise and 135 ms fall as a candidate that fit RPM well. A second candidate used the existing 75.5 ms rise time and the simulator's standard 1.45× fall multiplier. All three comparisons used the same valid RPM observations, recent thrust and torque calibration, and recorded PWM and voltage. RPM observations inside the forecast windows were used for scoring. [Motor-delay identification research](https://arxiv.org/abs/2404.07837)
+
+| Rise and fall times | Path-following RPM RMSE | Random-flight RPM RMSE | 500 ms path position RMSE | 500 ms random-flight position RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| 75.5 ms each | 140 RPM | 189 RPM | 4.87 cm | 4.43 cm |
+| 65 ms rise, 135 ms fall | 108 RPM | 164 RPM | 4.88 cm | 4.47 cm |
+| 75.5 ms rise, 109.4 ms fall | 110 RPM | 170 RPM | 4.78 cm | 4.44 cm |
+
+The 75.5/109.4 ms model scored 10.64° attitude and 2.88° heading RMSE across the 195 path windows with M1 withheld. Across the 201 random windows it scored 8.82° attitude and 1.54° heading RMSE. A diagnostic supplied motion-capture attitude at each of the 400 Hz integration ticks. Position RMSE then fell to 2.15 cm on the path windows and 2.41 cm on the random windows, showing how sensitive the remaining translation error is to attitude prediction. [Replay results, diagnostic, and capture hashes](crazyflie-motor-response.report.json)
+
+Comparing gyro-integrated orientation with the received motion-capture poses on the five training flights favored an offset of about 2 ms. Applying that offset had little effect on position or attitude error. [Bitcraze localization protocol](https://www.bitcraze.io/documentation/repository/crazyflie-firmware/master/functional-areas/crtp/crtp_localization/)
+
+The staged RobotSpec combines the previous startup trim with the 75.5/109.4 ms motor response. At 3.3, 3.6, and 4.0 V, Bitcraze's compiled PID reduced yaw-step position RMSE from 3.09–3.32 to 2.99–3.21 cm. Settled heading RMSE rose from about 0.98° to 1.09–1.10°. The 12-second figure-eight changed by less than 0.01 cm in position RMSE at each voltage. Refitting the startup trim with the 65/135 ms candidate produced 5.13–5.41 cm yaw-step position RMSE. [Firmware trial results](crazyflie-motor-response-firmware.report.json)
+
+Private Studio held 2.50 m for 20 simulated seconds. A 0.4-second yaw pulse turned the model 14.01° and left it at 2.72 m after four seconds of recovery. REST and WebSocket telemetry agreed and the authenticated LucaGate check passed. Physical closed-loop transfer remains unverified. [Staged RobotSpec](crazyflie-motor-response.robotspec.json) · [Private Studio](http://127.0.0.1:18436/)
+
+### Recent roll and pitch response
+
+The calibration estimates how strongly changes in motor speed affect roll and pitch. It compares motor and gyroscope angular impulses in 35 ms intervals over the preceding 750 ms. Centering the moment per unit thrust removes the constant trim from the fit. A prior keeps the response near the nominal moment arms when there is little change in motor torque. Each replay fits the gains and trim before handoff and then advances the state with recorded PWM and voltage. [Motor and body dynamics identification](https://arxiv.org/abs/2404.07837)
+
+| Held-out cohort | Windows | 500 ms position RMSE | 500 ms attitude RMSE | 500 ms heading RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| Paths with M1 withheld | 195 | 4.78 → 4.72 cm | 10.64 → 10.17° | 2.883 → 2.821° |
+| Random flights | 201 | 4.44 → 4.43 cm | 8.82 → 8.79° | 1.537 → 1.541° |
+
+Position RMSE fell on all four paths and eight of the ten random flights. Attitude RMSE fell on two paths and seven random flights. The fixed-response comparison reproduces the 75.5/109.4 ms benchmark at all three horizons. [Replay results and capture hashes](crazyflie-tilt-response.report.json)
+
+The staged RobotSpec applies the effective moment arms estimated at startup from `jana05` with M1 withheld. It uses fixed roll and pitch multipliers of 1.00388 and 1.00062. All six simulated trials with Bitcraze’s compiled PID completed, and position RMSE changed by less than 0.01 cm at 3.3, 3.6, and 4.0 V. Private Studio held 2.50 m for 20 simulated seconds and passed the telemetry and hosted LucaGate checks. Independent roll and pitch pulses from hover produced 8.33° and 6.72° of tilt, respectively. Physical closed-loop transfer remains unverified. [RobotSpec](crazyflie-tilt-response.robotspec.json) · [Firmware results](crazyflie-tilt-response-firmware.report.json) · [Private Studio](http://127.0.0.1:18437/)
+
 ## NanoBench transfer and Studio deployment
 
 With the NanoBench closed-loop airframe, the 12 ms profile and a copy with 73.3 ms rise and fall constants both finished all twelve 12-second firmware trefoils. Position RMSE was **8.3495 cm** and **8.3490 cm**, respectively. Half-second raw motor replay position error was 37.76 cm and 37.54 cm. With the published sparse motor correction, it was 8.01 cm and 7.95 cm. Refitting the correction for the longer lag gave 8.10 cm. These tests support using the slower lag for the measured IMRCLab propulsion profile and show how little changing lag alone affected NanoBench. [NanoBench replay commands and reference deployment](NanoBench.md#roll-and-pitch-damping-in-closed-loop)
@@ -180,6 +211,15 @@ backend/.venv/bin/python -m backend.scripts.benchmark_crazyflie_sparse_rpm \
 backend/.venv/bin/python -m backend.scripts.benchmark_crazyflie_force_trim \
   "$imrclab_checkout/brushed_flights/data" --firmware-dir "$firmware_dir" \
   --output /tmp/crazyflie-force-trim.report.json --robot-output /tmp/crazyflie-force-trim.robotspec.json
+
+backend/.venv/bin/python -m backend.scripts.benchmark_crazyflie_motor_response \
+  "$imrclab_checkout/brushed_flights/data" --firmware-dir "$firmware_dir" \
+  --measured-attitude-diagnostic --output /tmp/crazyflie-motor-response.report.json \
+  --robot-output /tmp/crazyflie-motor-response.robotspec.json
+
+backend/.venv/bin/python -m backend.scripts.benchmark_crazyflie_tilt_response \
+  "$imrclab_checkout/brushed_flights/data" --firmware-dir "$firmware_dir" \
+  --output /tmp/crazyflie-tilt-response.report.json --robot-output /tmp/crazyflie-tilt-response.robotspec.json
 ```
 
 The firmware benchmark takes the exported RobotSpec through `--dynamics`. Its `--figure-eight` flag runs the 12-second position and heading trajectory.

@@ -29,14 +29,17 @@ from backend.gis.realworld.geo import (
     LocalENU,
     bbox_area_km2,
     bbox_size_m,
+    tile_to_bbox,
     validate_bbox,
 )
 from backend.gis.realworld.geocode import parse_coordinate_query
 from backend.gis.realworld.terrain import (
     TerrainSampler,
     _resample_and_smooth_dem,
+    build_terrain,
     decode_terrarium_png,
 )
+from backend.gis.realworld.tiles import TileFetchError
 from backend.gis.realworld.vector import (
     parse_buildings,
     parse_landcover,
@@ -271,6 +274,47 @@ def test_terrain_decode_resample_orientation_and_sampler(tmp_path):
     f32_path.write_bytes(sampler.to_f32_bytes())
     reloaded = TerrainSampler.from_f32_file(f32_path, sampler.rows, sampler.cols, (width_m, height_m))
     assert np.allclose(reloaded.heights, sampler.heights, atol=1e-6)
+
+
+@pytest.mark.asyncio
+async def test_terrain_build_repairs_bad_samples_before_draping_roads(monkeypatch):
+    south_edge, west_edge, north_edge, east_edge = tile_to_bbox(15, 29104, 12902)
+    lat_pad = (north_edge - south_edge) * 0.25
+    lon_pad = (east_edge - west_edge) * 0.25
+    south, north = south_edge + lat_pad, north_edge - lat_pad
+    west, east = west_edge + lon_pad, east_edge - lon_pad
+    yy, xx = np.mgrid[:256, :256]
+    healthy = 34.0 + 0.10 * xx - 0.05 * yy + np.where(xx >= 168, 85.0, 0.0)
+    damaged = healthy.copy()
+    damaged[127:129, 127:129] = -1700.0
+    damaged[109, 125] = 1200.0
+    tile = _encode_terrarium_png(damaged)
+
+    async def fetch_terrain_tile(layer, zoom, x, y, **kwargs):
+        if zoom < 12:
+            raise TileFetchError(404, "no bathymetry in this test")
+        return tile, "image/png", True
+
+    monkeypatch.setattr("backend.gis.realworld.terrain.fetch_tile", fetch_terrain_tile)
+    sampler, origin_alt, _, _ = await build_terrain(south, west, north, east)
+    assert 35.0 < origin_alt < 55.0
+    assert sampler.min_z > -12.0
+    assert 85.0 < sampler.max_z < 95.0
+
+    enu = LocalENU((south + north) * 0.5, (west + east) * 0.5, origin_alt)
+    points = [enu.enu_to_geodetic(x, 0.0, 0.0) for x in (-20.0, 0.0, 20.0)]
+    way = {
+        "id": 27,
+        "type": "way",
+        "tags": {"highway": "residential"},
+        "geometry": [{"lat": lat, "lon": lon} for lat, lon, _ in points],
+    }
+    roads, _ = parse_roads({"elements": [way]}, enu, sampler, sampler.half_w, sampler.half_h)
+    assert len(roads) == 1
+    heights = [point[2] for point in roads[0]["points"]]
+    assert max(heights) - min(heights) < 2.0
+    for x, y, z in roads[0]["points"]:
+        assert z == pytest.approx(sampler.height_at(x, y), abs=0.01)
 
 
 # --- 5. Overpass Vector Parsing ---

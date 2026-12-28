@@ -9,6 +9,7 @@ if (typeof maplibregl.setWorkerUrl === 'function') {
 import { GlassButton } from '@/components/liquid-glass'
 import { realworldApi } from '@/lib/realworldApi'
 import { apiUrl } from '@/lib/runtimeConfig'
+import { getCanvasBackground, subscribeTheme } from '@/lib/theme'
 import { FEATURED_PLACES } from '@/realworld/featuredPlaces'
 import { bboxDimensionsM, bboxFromCenterAndMeters, MAX_MAP_LATITUDE } from '@/realworld/geo'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
@@ -191,7 +192,7 @@ function InteractiveGlobeView({
     globe
       .globeImageUrl(`${import.meta.env.BASE_URL}textures/earth-blue-marble.jpg`)
       .bumpImageUrl(`${import.meta.env.BASE_URL}textures/earth-topology.png`)
-      .backgroundImageUrl(`${import.meta.env.BASE_URL}textures/night-sky.png`)
+      .backgroundColor(getCanvasBackground())
       .showAtmosphere(true)
       .atmosphereColor('#38bdf8')
       .atmosphereAltitude(0.18)
@@ -251,8 +252,10 @@ function InteractiveGlobeView({
     const ro = new ResizeObserver(resize)
     ro.observe(container)
     resize()
+    const unsubscribe = subscribeTheme(() => globe.backgroundColor(getCanvasBackground()))
 
     return () => {
+      unsubscribe()
       if (transitionTimerRef.current) window.clearTimeout(transitionTimerRef.current)
       ro.disconnect()
       container.removeEventListener('pointerdown', stopAutoRotate)
@@ -346,6 +349,11 @@ function SatelliteMapView({
           },
         },
         layers: [
+          {
+            id: 'map-background',
+            type: 'background',
+            paint: { 'background-color': getCanvasBackground() },
+          },
           {
             id: 'satellite-base',
             type: 'raster',
@@ -550,7 +558,15 @@ function SatelliteMapView({
     window.addEventListener('keydown', cancelDraw)
     const ro = new ResizeObserver(() => map.resize())
     ro.observe(container)
+    const updateBackground = () => {
+      if (map.getLayer('map-background')) {
+        map.setPaintProperty('map-background', 'background-color', getCanvasBackground())
+      }
+    }
+    map.on('load', updateBackground)
+    const unsubscribe = subscribeTheme(updateBackground)
     return () => {
+      unsubscribe()
       ro.disconnect()
       canvas.removeEventListener('pointerdown', startDrag)
       canvas.removeEventListener('pointermove', updateDrag)

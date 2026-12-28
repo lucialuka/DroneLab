@@ -73,6 +73,8 @@ After deploying, verify:
 - [ ] `curl -X PUT https://dronelab-web.lucaf.me/api/ai/config -H 'Content-Type: application/json' -d '{}'` returns `403`.
 - [ ] Opening `https://dronelab-web.lucaf.me` loads the studio and talks to `/api/health` on the same host.
 - [ ] WebSocket telemetry connects over `wss://dronelab-web.lucaf.me/ws/sim`.
+- [ ] The Studio and empty 3D backdrop switch between pure black and light beige.
+- [ ] A newly built real-world area uses the same terrain in the viewport and simulator. See [elevation tiles and bathymetry](REALWORLD_CONTRACT.md#elevation-tiles-and-bathymetry).
 
 ---
 

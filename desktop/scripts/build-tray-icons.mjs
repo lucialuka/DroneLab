@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Rasterizes desktop/build/tray/{tray-light,tray-dark}.svg into crisp 1x (18x18)
-// and 2x (36x36) PNG assets using Electron's embedded Chromium SVG renderer.
-// Run manually whenever tray SVGs change: `node scripts/build-tray-icons.mjs`.
+// Rasterizes the menu bar template into 1x (18x18) and 2x (36x36) PNGs.
+// Run after editing trayTemplate.svg: node scripts/build-tray-icons.mjs
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,7 +30,7 @@ app.whenReady().then(async () => {
   });
   await win.loadURL('about:blank');
 
-  async function render(svgText, pxSize, forcePureBlack) {
+  async function render(svgText, pxSize) {
     const b64 = Buffer.from(svgText).toString('base64');
     const dataUrl = await win.webContents.executeJavaScript(\`
       new Promise((resolve, reject) => {
@@ -43,17 +42,15 @@ app.whenReady().then(async () => {
           const ctx = c.getContext('2d');
           ctx.clearRect(0, 0, \${pxSize}, \${pxSize});
           ctx.drawImage(img, 0, 0, \${pxSize}, \${pxSize});
-          if (\${forcePureBlack}) {
-            const id = ctx.getImageData(0, 0, \${pxSize}, \${pxSize});
-            for (let i = 0; i < id.data.length; i += 4) {
-              if (id.data[i + 3] > 0) {
-                id.data[i] = 0;
-                id.data[i + 1] = 0;
-                id.data[i + 2] = 0;
-              }
+          const id = ctx.getImageData(0, 0, \${pxSize}, \${pxSize});
+          for (let i = 0; i < id.data.length; i += 4) {
+            if (id.data[i + 3] > 0) {
+              id.data[i] = 0;
+              id.data[i + 1] = 0;
+              id.data[i + 2] = 0;
             }
-            ctx.putImageData(id, 0, 0);
           }
+          ctx.putImageData(id, 0, 0);
           resolve(c.toDataURL('image/png'));
         };
         img.onerror = (e) => reject(String(e));
@@ -63,11 +60,9 @@ app.whenReady().then(async () => {
     return Buffer.from(dataUrl.replace(/^data:image\\/png;base64,/, ''), 'base64');
   }
 
-  for (const [variant, pureBlack] of [['light', true], ['dark', false]]) {
-    const svg = fs.readFileSync(path.join(trayDir, \`tray-\${variant}.svg\`), 'utf-8');
-    fs.writeFileSync(path.join(trayDir, \`tray-\${variant}.png\`), await render(svg, 18, pureBlack));
-    fs.writeFileSync(path.join(trayDir, \`tray-\${variant}@2x.png\`), await render(svg, 36, pureBlack));
-  }
+  const svg = fs.readFileSync(path.join(trayDir, 'trayTemplate.svg'), 'utf-8');
+  fs.writeFileSync(path.join(trayDir, 'trayTemplate.png'), await render(svg, 18));
+  fs.writeFileSync(path.join(trayDir, 'trayTemplate@2x.png'), await render(svg, 36));
   console.log('[tray-icons] Wrote 1x and 2x PNG assets to build/tray/');
   app.quit();
 }).catch((err) => {

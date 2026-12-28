@@ -11,7 +11,6 @@ import {
   formatArchLabel,
   formatTrayStatusLabel,
   formatTrayTooltip,
-  resolveTrayIconVariant,
   TrayActions,
   trayMenuSignature,
   TrayViewState,
@@ -122,9 +121,7 @@ function decodePngRgba(filePath: string): { width: number; height: number; pixel
   return { width, height, pixels };
 }
 
-test('tray: resolves light and dark icon variants from system menu bar appearance', () => {
-  assert.equal(resolveTrayIconVariant(false), 'light');
-  assert.equal(resolveTrayIconVariant(true), 'dark');
+test('tray: formats architecture labels', () => {
   assert.equal(formatArchLabel('arm64'), 'Apple Silicon');
   assert.equal(formatArchLabel('x64'), 'Intel');
 });
@@ -207,15 +204,15 @@ test('tray signature: changes only when visible menu state changes', () => {
   assert.notEqual(b, c);
 });
 
-test('tray icons: light mode is pure black on transparent; dark mode preserves current black-and-white icon', () => {
+test('tray template is a black, transparent mask at both display scales', () => {
   const buildDir = path.resolve(__dirname, '../../build/tray');
   const distDir = path.resolve(__dirname, '../../dist/assets/tray');
   const dirs = fs.existsSync(distDir) ? [buildDir, distDir] : [buildDir];
 
   for (const dir of dirs) {
     for (const [name, expectedSize] of [
-      ['tray-light.png', 18],
-      ['tray-light@2x.png', 36],
+      ['trayTemplate.png', 18],
+      ['trayTemplate@2x.png', 36],
     ] as const) {
       const { width, height, pixels } = decodePngRgba(path.join(dir, name));
       assert.equal(width, expectedSize, `${name} width`);
@@ -235,24 +232,6 @@ test('tray icons: light mode is pure black on transparent; dark mode preserves c
       assert.ok(visibleCount > 40, `${name} must contain the drone skeleton`);
     }
 
-    for (const [name, expectedSize] of [
-      ['tray-dark.png', 18],
-      ['tray-dark@2x.png', 36],
-    ] as const) {
-      const { width, height, pixels } = decodePngRgba(path.join(dir, name));
-      assert.equal(width, expectedSize, `${name} width`);
-      assert.equal(height, expectedSize, `${name} height`);
-      let brightPixels = 0;
-      let blackOpaquePixels = 0;
-      const lumThreshold = expectedSize === 18 ? 120 : 200;
-      for (let i = 0; i < pixels.length; i += 4) {
-        const [r, g, b, a] = [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
-        if (a > 200 && r < 20 && g < 20 && b < 20) blackOpaquePixels++;
-        if (a > 200 && r > lumThreshold && g > lumThreshold && b > lumThreshold) brightPixels++;
-      }
-      assert.ok(blackOpaquePixels > width * height * 0.4, `${name} must have black rounded-square icon fill`);
-      assert.ok(brightPixels >= (expectedSize === 18 ? 15 : 80), `${name} must have crisp white drone skeleton`);
-    }
   }
 });
 

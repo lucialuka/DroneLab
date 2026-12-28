@@ -33,6 +33,10 @@ export function getTheme(): ThemeName {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
 }
 
+export function getCanvasBackground(): string {
+  return getComputedStyle(document.documentElement).getPropertyValue('--color-canvas').trim()
+}
+
 function paint(theme: ThemeName) {
   const root = document.documentElement
   root.dataset.theme = theme

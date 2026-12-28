@@ -30,6 +30,12 @@ Closing the window leaves the macOS app running. Quit the app to stop its engine
 
 The app checks GitHub Releases for updates. A Developer ID-signed packaged app can offer an in-place update; unsigned or ad-hoc signed builds fall back to the release page. An update check requires a network connection, and availability depends on the published release.
 
+## Appearance and menu bar
+
+Use the theme control in the Studio toolbar to switch between a pure black dark canvas and a light beige light canvas. The same palette applies to the launch screen and the background around the robot, world, and globe.
+
+The DroneLab symbol in the macOS menu bar uses the bar's appearance. It is light against a dark bar and dark against a light bar. Click it to show or hide the Studio window, choose a stage, or access simulator controls.
+
 ## Lucia
 
 Lucia is the assistant in the right-hand panel. It can help edit robots and worlds, configure training, and work with datasets. Review its actions before using them in a workflow where the outcome matters.

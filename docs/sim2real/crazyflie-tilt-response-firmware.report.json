@@ -1,0 +1,145 @@
+{
+  "yaw_steps": {
+    "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+    "profile_hashes": {
+      "dynamics": "7d5eb4cfa05d996a8fe8695e95639afe68e120d2c56106c97a42e717f84b28b4",
+      "propulsion": "c9195626bd4c0f2c42da559161ce053a55312e3eeb1f9659ddea2955437bc161"
+    },
+    "integration_step_s": 0.002,
+    "command_times_s": [
+      0.0,
+      2.0,
+      5.0
+    ],
+    "command_headings_deg": [
+      0.0,
+      20.0,
+      -10.0
+    ],
+    "settled_scoring_delay_s": 1.0,
+    "results": {
+      "previous_motor_response": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.0914682404629069,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.0321233003634106,
+          "settled_heading_rmse_deg": 1.0984510066932303
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.08783017060389421,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.030875795680517085,
+          "settled_heading_rmse_deg": 1.0935668986767977
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.08486121433238433,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.029856344314683415,
+          "settled_heading_rmse_deg": 1.0895514283352041
+        }
+      },
+      "fixed_startup_tilt_response": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.0914688343018228,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.03212352135364365,
+          "settled_heading_rmse_deg": 1.098455130696237
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.08783091712026099,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.03087584307658045,
+          "settled_heading_rmse_deg": 1.0935714975276372
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 8.0,
+          "failure": null,
+          "max_position_error_m": 0.08486127141948241,
+          "motor_saturation_fraction": 0.0,
+          "position_rmse_m": 0.029856289763701773,
+          "settled_heading_rmse_deg": 1.0895524040087141
+        }
+      }
+    }
+  },
+  "figure_eight": {
+    "firmware_commit": "252b41341a078c29662ff7bd580985befce42a6c",
+    "profile_hashes": {
+      "dynamics": "7d5eb4cfa05d996a8fe8695e95639afe68e120d2c56106c97a42e717f84b28b4",
+      "propulsion": "c9195626bd4c0f2c42da559161ce053a55312e3eeb1f9659ddea2955437bc161"
+    },
+    "integration_step_s": 0.002,
+    "figure_eight_duration_s": 12.0,
+    "figure_eight_period_s": 8.0,
+    "position_amplitudes_m": [
+      0.3,
+      0.15,
+      0.06
+    ],
+    "yaw_amplitude_deg": 18.0,
+    "results": {
+      "previous_motor_response": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11709930113663045,
+          "heading_rmse_deg": 2.3383695026922036
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11681466841888205,
+          "heading_rmse_deg": 2.3324669256488746
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11658808535009664,
+          "heading_rmse_deg": 2.327692605040743
+        }
+      },
+      "fixed_startup_tilt_response": {
+        "4.0": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11708991304204583,
+          "heading_rmse_deg": 2.3383565979906105
+        },
+        "3.6": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.11680523714229796,
+          "heading_rmse_deg": 2.332463063741678
+        },
+        "3.3": {
+          "completed": true,
+          "duration_s": 12.0,
+          "failure": null,
+          "position_rmse_m": 0.1165788538022945,
+          "heading_rmse_deg": 2.3276891362860836
+        }
+      }
+    }
+  }
+}

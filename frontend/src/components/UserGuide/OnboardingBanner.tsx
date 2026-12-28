@@ -31,9 +31,7 @@ export function OnboardingBanner({ visible, onOpenGuide, onDismiss }: Onboarding
       className="onboarding-banner-enter relative z-20 mx-3 mt-2.5 shrink-0 overflow-hidden rounded-2xl border px-3.5 py-2.5 shadow-lg"
       style={{
         borderColor: 'color-mix(in srgb, var(--color-white) 12%, transparent)',
-        background:
-          'linear-gradient(135deg, color-mix(in srgb, var(--color-raised) 88%, transparent), color-mix(in srgb, var(--color-panel) 84%, transparent))',
-        backdropFilter: 'blur(24px) saturate(180%)',
+        background: 'var(--color-panel)',
         boxShadow:
           'inset 0 1px 0 color-mix(in srgb, var(--color-white) 10%, transparent), 0 10px 28px -14px rgba(0, 0, 0, 0.55)',
       }}

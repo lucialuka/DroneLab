@@ -1,0 +1,679 @@
+{
+  "dataset": "https://github.com/IMRCLab/crazyflie-data-collection/tree/4d777a5aef86ec45fb957f70dddb5b7fec2dfbe5/brushed_flights",
+  "references": {
+    "aerodynamics_profile_sha256": "53754672cc815a3768e5c9634cb468f140994513989f3e4789d7cd13afa4637f",
+    "propulsion_prior_sha256": "e670ef68d695c69310619e79dc08e67c1171c88cc06c8617c401daa8d426ad4a",
+    "marker_alignment_report_sha256": "dbdd7ebddcf690a1b2dfff5d54ba1631755661e35b3d151fdcd16f442933f907"
+  },
+  "capture_hashes": {
+    "jana01": "87425400f56b11b321fdc581ffe0dd63bf613caab134e1bd8948a8c566648a5d",
+    "jana03": "e10743d31b7e9a5126dd57674a6b57d6ccaf27e0be79b9610030beb7269cba49",
+    "jana05": "254587a0ef24c7fcf7a5caa8fa49e44ccbae9e278bd5f6b06b235a5db62d7479",
+    "jana11": "21c7104d2c14f449726fc03cdb04adaa1f9292bd75de376cc9c916e73651faa8",
+    "jana20": "a12ed8fef934751690f2fb2bdcf0bbdc585dc9a89283d86225a6a21a6ec24b09",
+    "jana23": "02c5399d09855353bedf9ba194aaffc090b230ba47a910202fae06ce6c153e61",
+    "jana24": "bbac5ecfd3540ee0210a5a5e74f22f2cf80f4197256ce37397e1d32b84d6984a",
+    "jana25": "de4ce2e30e5a8e7635c5ec820341c7868afe3eeedcc84abe0cc3c1ecff580013",
+    "jana27": "3947b89737a69bd5b2d2607bb124ba54f04777cf8138d3f7209430acde6a9631",
+    "jana28": "2a8c2c0d1710e50af3fb32700ee347a515e4d033bc1b350517324c0a03ce169b",
+    "jana29": "e1b2a64b9482dcac2d5be1872b578a951705cc407b69377e4570e2510eba4803",
+    "jana30": "0cdfe3cb3faf16549f82cfe0b930df3b88766ef0d09f6ad9feb537e37cd30188",
+    "jana32": "38a6091ded51d08f8cb002907d86330aa115ad5c77b774d2ac44710dfe2f019a",
+    "jana33": "23d6884565ff51b2d68f20c9203701019b9e8684e1a3387cff34b25285ba4393"
+  },
+  "integration_hz": 400,
+  "tilt_history_s": 0.75,
+  "impulse_block_s": 0.035,
+  "neutral_moment_arm_prior_m": 0.00085,
+  "tilt_response_bounds": [
+    0.55,
+    1.45
+  ],
+  "controlled_m1_outage": {
+    "all": {
+      "windows": 195,
+      "rmse": {
+        "fixed_tilt_response": {
+          "100": {
+            "position_m": 0.0029871154000632337,
+            "attitude_deg": 0.7169891779074318,
+            "heading_deg": 0.2824273255914326
+          },
+          "250": {
+            "position_m": 0.00896190919805025,
+            "attitude_deg": 3.536160737853181,
+            "heading_deg": 0.9837451259191728
+          },
+          "500": {
+            "position_m": 0.047756995327632584,
+            "attitude_deg": 10.635148503893975,
+            "heading_deg": 2.8831183584137046
+          }
+        },
+        "recent_tilt_response": {
+          "100": {
+            "position_m": 0.002986744499165115,
+            "attitude_deg": 0.7186839198391511,
+            "heading_deg": 0.28363494568961667
+          },
+          "250": {
+            "position_m": 0.008927385446195604,
+            "attitude_deg": 3.530959116832672,
+            "heading_deg": 1.011067042151972
+          },
+          "500": {
+            "position_m": 0.04722301771017277,
+            "attitude_deg": 10.17339479577561,
+            "heading_deg": 2.820916963540845
+          }
+        }
+      }
+    },
+    "per_flight": {
+      "jana01": {
+        "windows": 96,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.0028305409979393573,
+              "attitude_deg": 0.847147469077214,
+              "heading_deg": 0.3247561674983627
+            },
+            "250": {
+              "position_m": 0.008549027634778822,
+              "attitude_deg": 4.332592491833358,
+              "heading_deg": 1.2080098125514875
+            },
+            "500": {
+              "position_m": 0.05673680516532,
+              "attitude_deg": 12.808802218797867,
+              "heading_deg": 3.3030106935291705
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0028308175214211907,
+              "attitude_deg": 0.8505238320550458,
+              "heading_deg": 0.32612854526101875
+            },
+            "250": {
+              "position_m": 0.008530382634117694,
+              "attitude_deg": 4.320759549012099,
+              "heading_deg": 1.2456211535183404
+            },
+            "500": {
+              "position_m": 0.056068972152440916,
+              "attitude_deg": 11.998100176642211,
+              "heading_deg": 3.1871928095965725
+            }
+          }
+        }
+      },
+      "jana03": {
+        "windows": 11,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.0074235861243279804,
+              "attitude_deg": 0.7255718145574351,
+              "heading_deg": 0.27697290298719573
+            },
+            "250": {
+              "position_m": 0.02118886939040513,
+              "attitude_deg": 3.9279554651586435,
+              "heading_deg": 1.440791776118411
+            },
+            "500": {
+              "position_m": 0.06866068175491573,
+              "attitude_deg": 12.874778636164656,
+              "heading_deg": 5.756066280519582
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.007419979481146612,
+              "attitude_deg": 0.7238475162787724,
+              "heading_deg": 0.28457598591378996
+            },
+            "250": {
+              "position_m": 0.020996520885937477,
+              "attitude_deg": 3.9970618784971608,
+              "heading_deg": 1.4958788392116429
+            },
+            "500": {
+              "position_m": 0.06719374673385554,
+              "attitude_deg": 13.145073124912141,
+              "heading_deg": 5.781693012727458
+            }
+          }
+        }
+      },
+      "jana05": {
+        "windows": 77,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.0018393966247004577,
+              "attitude_deg": 0.529736774269547,
+              "heading_deg": 0.2369760152117863
+            },
+            "250": {
+              "position_m": 0.005959759316348011,
+              "attitude_deg": 2.1434132512278605,
+              "heading_deg": 0.547915784509067
+            },
+            "500": {
+              "position_m": 0.027260736562217402,
+              "attitude_deg": 6.745410974943413,
+              "heading_deg": 1.5336432546004737
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.001839426873702048,
+              "attitude_deg": 0.5293895870060503,
+              "heading_deg": 0.23697222868598006
+            },
+            "250": {
+              "position_m": 0.005958570673993083,
+              "attitude_deg": 2.134067572853641,
+              "heading_deg": 0.5479015294917976
+            },
+            "500": {
+              "position_m": 0.027159444308235126,
+              "attitude_deg": 6.7196717181047365,
+              "heading_deg": 1.5336706255321626
+            }
+          }
+        }
+      },
+      "jana11": {
+        "windows": 11,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.00307604837780671,
+              "attitude_deg": 0.5992617315750888,
+              "heading_deg": 0.15416366481948923
+            },
+            "250": {
+              "position_m": 0.009398974869494179,
+              "attitude_deg": 3.202866700229084,
+              "heading_deg": 0.49262843282322993
+            },
+            "500": {
+              "position_m": 0.04920519463230649,
+              "attitude_deg": 9.431870759814549,
+              "heading_deg": 1.5954468115781992
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0030760183799290286,
+              "attitude_deg": 0.5977421482024926,
+              "heading_deg": 0.15437593094437002
+            },
+            "250": {
+              "position_m": 0.009401323902805217,
+              "attitude_deg": 3.198824788728495,
+              "heading_deg": 0.4917339643436557
+            },
+            "500": {
+              "position_m": 0.0491672890945197,
+              "attitude_deg": 9.462365043243027,
+              "heading_deg": 1.587356483302615
+            }
+          }
+        }
+      }
+    }
+  },
+  "random_flights": {
+    "rpm_scale_firmware_order": [
+      2.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "all": {
+      "windows": 201,
+      "rmse": {
+        "fixed_tilt_response": {
+          "100": {
+            "position_m": 0.0031000560926765465,
+            "attitude_deg": 0.6631411104212569,
+            "heading_deg": 0.1311526913180239
+          },
+          "250": {
+            "position_m": 0.009206841324241861,
+            "attitude_deg": 3.039974002579738,
+            "heading_deg": 0.45219304345368855
+          },
+          "500": {
+            "position_m": 0.04438166162275199,
+            "attitude_deg": 8.821980333190504,
+            "heading_deg": 1.5367574838692724
+          }
+        },
+        "recent_tilt_response": {
+          "100": {
+            "position_m": 0.0031003079125256493,
+            "attitude_deg": 0.6588912856501002,
+            "heading_deg": 0.13115912941763463
+          },
+          "250": {
+            "position_m": 0.009211256402791997,
+            "attitude_deg": 3.0224109368820518,
+            "heading_deg": 0.45219519129365543
+          },
+          "500": {
+            "position_m": 0.04427086880137037,
+            "attitude_deg": 8.791768151894836,
+            "heading_deg": 1.540843853861989
+          }
+        }
+      }
+    },
+    "per_flight": {
+      "jana20": {
+        "windows": 19,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.002034114759809937,
+              "attitude_deg": 0.500950379676618,
+              "heading_deg": 0.12748086052949603
+            },
+            "250": {
+              "position_m": 0.007005800938932334,
+              "attitude_deg": 2.1904234404948086,
+              "heading_deg": 0.2050757432944791
+            },
+            "500": {
+              "position_m": 0.03060863061061104,
+              "attitude_deg": 7.607489336530942,
+              "heading_deg": 0.9221796745116994
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0020338876276731485,
+              "attitude_deg": 0.5001880509903466,
+              "heading_deg": 0.12750608527932747
+            },
+            "250": {
+              "position_m": 0.007004124942796997,
+              "attitude_deg": 2.174461887382162,
+              "heading_deg": 0.20476795282892216
+            },
+            "500": {
+              "position_m": 0.030475377446437944,
+              "attitude_deg": 7.585720611042106,
+              "heading_deg": 0.9179801422137837
+            }
+          }
+        }
+      },
+      "jana23": {
+        "windows": 24,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.002647222552548069,
+              "attitude_deg": 0.6258202974743756,
+              "heading_deg": 0.12372359077997194
+            },
+            "250": {
+              "position_m": 0.008245107371092082,
+              "attitude_deg": 2.8318579714967878,
+              "heading_deg": 0.37399940465570797
+            },
+            "500": {
+              "position_m": 0.04190005532442411,
+              "attitude_deg": 7.653658770869818,
+              "heading_deg": 1.4044336907614359
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0026478248137124685,
+              "attitude_deg": 0.62609257079674,
+              "heading_deg": 0.12351001325959976
+            },
+            "250": {
+              "position_m": 0.008270419062626069,
+              "attitude_deg": 2.8213534888684864,
+              "heading_deg": 0.373596985622027
+            },
+            "500": {
+              "position_m": 0.041969870711172114,
+              "attitude_deg": 7.634750496302849,
+              "heading_deg": 1.4034914039599038
+            }
+          }
+        }
+      },
+      "jana24": {
+        "windows": 24,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.0034994438973752185,
+              "attitude_deg": 0.504679359599684,
+              "heading_deg": 0.15397633970072422
+            },
+            "250": {
+              "position_m": 0.01011041674962735,
+              "attitude_deg": 3.1054299558213905,
+              "heading_deg": 0.726112238082065
+            },
+            "500": {
+              "position_m": 0.04739965826404979,
+              "attitude_deg": 8.250506556220595,
+              "heading_deg": 2.5062463803943382
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0035002876483220795,
+              "attitude_deg": 0.5018706182415995,
+              "heading_deg": 0.1537179225657676
+            },
+            "250": {
+              "position_m": 0.010130901613727514,
+              "attitude_deg": 3.0759221458700505,
+              "heading_deg": 0.7242485211830362
+            },
+            "500": {
+              "position_m": 0.0472598322006683,
+              "attitude_deg": 8.268508610220199,
+              "heading_deg": 2.5172534625051894
+            }
+          }
+        }
+      },
+      "jana25": {
+        "windows": 19,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.002739358833629797,
+              "attitude_deg": 0.8503452997365621,
+              "heading_deg": 0.10086766936333635
+            },
+            "250": {
+              "position_m": 0.008445520309353943,
+              "attitude_deg": 3.1516569106685743,
+              "heading_deg": 0.28972342990951294
+            },
+            "500": {
+              "position_m": 0.041171806256298495,
+              "attitude_deg": 6.56304503077149,
+              "heading_deg": 1.120502411413633
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0027392496002961154,
+              "attitude_deg": 0.8470277469465962,
+              "heading_deg": 0.10125646592658587
+            },
+            "250": {
+              "position_m": 0.008435149420030857,
+              "attitude_deg": 3.152187752056498,
+              "heading_deg": 0.29002701226963484
+            },
+            "500": {
+              "position_m": 0.041163891444519,
+              "attitude_deg": 6.589998902093265,
+              "heading_deg": 1.1225365679248505
+            }
+          }
+        }
+      },
+      "jana27": {
+        "windows": 21,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.004433038650103357,
+              "attitude_deg": 0.6704530585814965,
+              "heading_deg": 0.1803375967380633
+            },
+            "250": {
+              "position_m": 0.012101728625775632,
+              "attitude_deg": 3.87691746902234,
+              "heading_deg": 0.724235879278425
+            },
+            "500": {
+              "position_m": 0.05706828904811324,
+              "attitude_deg": 12.438751077457063,
+              "heading_deg": 2.1641802372852794
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.004433186851031139,
+              "attitude_deg": 0.666767216241882,
+              "heading_deg": 0.180673168635343
+            },
+            "250": {
+              "position_m": 0.012101781766918916,
+              "attitude_deg": 3.8439424917824554,
+              "heading_deg": 0.7266275014763868
+            },
+            "500": {
+              "position_m": 0.056930662391956446,
+              "attitude_deg": 12.293649381131868,
+              "heading_deg": 2.1854891782466415
+            }
+          }
+        }
+      },
+      "jana28": {
+        "windows": 20,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.0027399300750917946,
+              "attitude_deg": 0.7308305716161212,
+              "heading_deg": 0.15765510917398876
+            },
+            "250": {
+              "position_m": 0.008947358865004824,
+              "attitude_deg": 3.8056280382826264,
+              "heading_deg": 0.40377889580729365
+            },
+            "500": {
+              "position_m": 0.056724069484669896,
+              "attitude_deg": 12.045904682943295,
+              "heading_deg": 1.2346589358095421
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.002739456572316333,
+              "attitude_deg": 0.7269865567647285,
+              "heading_deg": 0.15760479608333464
+            },
+            "250": {
+              "position_m": 0.008923100188567906,
+              "attitude_deg": 3.788717416094537,
+              "heading_deg": 0.4033163904565298
+            },
+            "500": {
+              "position_m": 0.0564362010675526,
+              "attitude_deg": 12.025578607518094,
+              "heading_deg": 1.232017155307926
+            }
+          }
+        }
+      },
+      "jana29": {
+        "windows": 20,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.004093622104701133,
+              "attitude_deg": 0.8564345000285166,
+              "heading_deg": 0.10201295134508241
+            },
+            "250": {
+              "position_m": 0.01087935997981639,
+              "attitude_deg": 3.7462601778629923,
+              "heading_deg": 0.3791554415330876
+            },
+            "500": {
+              "position_m": 0.04977259402731508,
+              "attitude_deg": 10.501806754978574,
+              "heading_deg": 1.4999305808644867
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.004093848052289919,
+              "attitude_deg": 0.8517914723975721,
+              "heading_deg": 0.10197744461993108
+            },
+            "250": {
+              "position_m": 0.010900502950095689,
+              "attitude_deg": 3.7374692342349105,
+              "heading_deg": 0.3795874349523903
+            },
+            "500": {
+              "position_m": 0.049817352811962964,
+              "attitude_deg": 10.485176851022647,
+              "heading_deg": 1.4928654329942292
+            }
+          }
+        }
+      },
+      "jana30": {
+        "windows": 19,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.002387608629402218,
+              "attitude_deg": 0.5619857586803866,
+              "heading_deg": 0.11346980768960853
+            },
+            "250": {
+              "position_m": 0.007940447698648684,
+              "attitude_deg": 2.357046703284178,
+              "heading_deg": 0.42818079730022107
+            },
+            "500": {
+              "position_m": 0.03702437494513891,
+              "attitude_deg": 7.555608458098299,
+              "heading_deg": 1.4300751540538845
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0023877048032180854,
+              "attitude_deg": 0.556000979969045,
+              "heading_deg": 0.11343720411932952
+            },
+            "250": {
+              "position_m": 0.007927028043835231,
+              "attitude_deg": 2.334097506985918,
+              "heading_deg": 0.4282827129955187
+            },
+            "500": {
+              "position_m": 0.03665347599982346,
+              "attitude_deg": 7.473934558390778,
+              "heading_deg": 1.4294730881960591
+            }
+          }
+        }
+      },
+      "jana32": {
+        "windows": 14,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.0030207902301984803,
+              "attitude_deg": 0.5098983848873234,
+              "heading_deg": 0.12164544636768629
+            },
+            "250": {
+              "position_m": 0.009003464277846545,
+              "attitude_deg": 2.373835578554761,
+              "heading_deg": 0.3200372113455099
+            },
+            "500": {
+              "position_m": 0.03836350612092809,
+              "attitude_deg": 7.853916385148416,
+              "heading_deg": 1.0961527367696728
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.0030210684527796506,
+              "attitude_deg": 0.5075927990900247,
+              "heading_deg": 0.12161135954453726
+            },
+            "250": {
+              "position_m": 0.009009039058274194,
+              "attitude_deg": 2.3646938852324824,
+              "heading_deg": 0.3202887837948878
+            },
+            "500": {
+              "position_m": 0.03827489503933553,
+              "attitude_deg": 7.8208022659349545,
+              "heading_deg": 1.094282670371262
+            }
+          }
+        }
+      },
+      "jana33": {
+        "windows": 21,
+        "rmse": {
+          "fixed_tilt_response": {
+            "100": {
+              "position_m": 0.0023334120562747687,
+              "attitude_deg": 0.6879782557439468,
+              "heading_deg": 0.09230905358454151
+            },
+            "250": {
+              "position_m": 0.007833697652276242,
+              "attitude_deg": 1.9915694568107747,
+              "heading_deg": 0.17284115095534944
+            },
+            "500": {
+              "position_m": 0.03155545039658857,
+              "attitude_deg": 4.256463397706028,
+              "heading_deg": 0.5800228709552561
+            }
+          },
+          "recent_tilt_response": {
+            "100": {
+              "position_m": 0.002334223311832619,
+              "attitude_deg": 0.6734996524725003,
+              "heading_deg": 0.09232824818026654
+            },
+            "250": {
+              "position_m": 0.00784040077028628,
+              "attitude_deg": 1.9619925194434722,
+              "heading_deg": 0.17224299681425134
+            },
+            "500": {
+              "position_m": 0.03146178652001719,
+              "attitude_deg": 4.34013545499784,
+              "heading_deg": 0.5808946884502696
+            }
+          }
+        }
+      }
+    }
+  },
+  "export": {
+    "calibration_capture": "jana05",
+    "roll_and_pitch_moment_gains": [
+      1.0038755557669274,
+      1.0006186282326754
+    ],
+    "startup_profile_sha256": "c9195626bd4c0f2c42da559161ce053a55312e3eeb1f9659ddea2955437bc161",
+    "robot_sha256": "7d5eb4cfa05d996a8fe8695e95639afe68e120d2c56106c97a42e717f84b28b4"
+  }
+}

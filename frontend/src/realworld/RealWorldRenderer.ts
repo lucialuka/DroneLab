@@ -1,7 +1,7 @@
 /**
  * Master Real-World 3D Scene Orchestrator.
  * Combines:
- * - Physical atmospheric Sky (three/examples/jsm/objects/Sky.js) + NOAA solar lighting
+ * - NOAA solar lighting and atmospheric fog on scene geometry
  * - Camera-following shadow frustum DirectionalLight + HemisphereLight
  * - Reconstructed mode: satellite-draped terrain, footprint buildings with real roofs & façade shader,
  *   terrain-draped roads & bridges, Fresnel water, instanced trees & street furniture
@@ -11,7 +11,6 @@
  */
 
 import * as THREE from 'three'
-import { Sky } from 'three/examples/jsm/objects/Sky.js'
 import type { ShaderMode } from '@/types/dronelab'
 import type {
   RealWorldQuality,
@@ -45,7 +44,6 @@ export class RealWorldRenderer {
   public readonly sceneData: RealWorldScene
 
   private reconstructedGroup: THREE.Group
-  private sky: Sky
   private sunLight: THREE.DirectionalLight
   private hemiLight: THREE.HemisphereLight
   private terrainRig: RealWorldTerrainRig
@@ -92,13 +90,9 @@ export class RealWorldRenderer {
     this.root = new THREE.Group()
     this.root.name = `RealWorldRoot_${opts.sceneData.id}`
 
-    // 1. Physical Atmospheric Sky
-    this.sky = new Sky()
     const span = Math.max(opts.sceneData.size_m[0], opts.sceneData.size_m[1], 1000)
-    this.sky.scale.setScalar(Math.max(12000, span * 6))
-    this.root.add(this.sky)
 
-    // 2. Solar & Hemisphere Lighting with camera-following shadow frustum
+    // Solar and hemisphere lighting with a camera-following shadow frustum.
     this.hemiLight = new THREE.HemisphereLight(0x8ec5fc, 0x263238, 0.9)
     this.root.add(this.hemiLight)
 
@@ -215,17 +209,6 @@ export class RealWorldRenderer {
 
     this.sunDir.set(solar.sunDirThree[0], solar.sunDirThree[1], solar.sunDirThree[2]).normalize()
     this.nightFactor = solar.nightFactor
-
-    // Update physical Sky uniforms
-    const skyUniforms = this.sky.material.uniforms
-    skyUniforms['turbidity'].value = 3.5 + solar.twilightFactor * 5.0
-    skyUniforms['rayleigh'].value = 1.4 + solar.twilightFactor * 1.6
-    skyUniforms['mieCoefficient'].value = 0.004 + solar.twilightFactor * 0.006
-    skyUniforms['mieDirectionalG'].value = 0.82
-    // Clamp sun slightly above/below horizon for pleasing dusk
-    const clampedSun = this.sunDir.clone()
-    if (clampedSun.y < -0.15) clampedSun.y = -0.15
-    skyUniforms['sunPosition'].value.copy(clampedSun)
 
     // Day / Golden Hour / Night color ramp
     const dayFog = new THREE.Color('#9ec0e0')
@@ -352,10 +335,6 @@ export class RealWorldRenderer {
     this.terrainRig.setFog(this.activeFogColor, this.activeFogDensity)
     this.buildingsRig.setFog(this.activeFogColor, this.activeFogDensity)
 
-    if (this.hasMarine) {
-      this.sky.visible = camPos.y >= this.seaLevelZ - 2.0
-    }
-
     if (this.marineSnow && this.marineSnowPositions) {
       const showSnow = underwaterTarget > 0.5
       this.marineSnow.visible = showSnow
@@ -408,7 +387,5 @@ export class RealWorldRenderer {
       this.marineSnow = null
       this.marineSnowPositions = null
     }
-    this.sky.geometry.dispose()
-    ;(this.sky.material as THREE.Material).dispose()
   }
 }

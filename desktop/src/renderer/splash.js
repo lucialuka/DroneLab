@@ -2,8 +2,12 @@
 
 (function () {
   const bridge = window.dronelabDesktop;
-  const theme = new URLSearchParams(window.location.search).get('theme');
-  document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+  }
+
+  applyTheme(new URLSearchParams(window.location.search).get('theme'));
+  bridge.onThemeChanged(applyTheme);
 
   const message = document.getElementById('message');
   const progress = document.getElementById('progress');

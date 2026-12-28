@@ -3,17 +3,13 @@ import {
   MenuItemConstructorOptions,
   nativeImage,
   NativeImage,
-  nativeTheme,
   shell,
-  systemPreferences,
   Tray,
 } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { EngineStatus, SimStatusSnapshot, StageId, ThemeName, UpdateState } from '../shared/types';
 import { RELEASES_BASE_URL } from './services/updater';
-
-export type TrayIconVariant = 'light' | 'dark';
 
 export interface TrayViewState {
   version: string;
@@ -54,15 +50,6 @@ const STAGE_ITEMS: Array<{ id: StageId; label: string }> = [
 
 const GITHUB_URL = 'https://github.com/lucialuka/DroneLab';
 const SIM_POLL_INTERVAL_MS = 3000;
-
-/**
- * Selects the tray icon artwork matching the menu bar background:
- * - Light mode: transparent background with pure black drone skeleton.
- * - Dark mode: the current DroneLab app icon (black squircle + white drone).
- */
-export function resolveTrayIconVariant(systemIsDark: boolean): TrayIconVariant {
-  return systemIsDark ? 'dark' : 'light';
-}
 
 export function formatArchLabel(arch: string): string {
   if (arch === 'arm64') return 'Apple Silicon';
@@ -235,14 +222,12 @@ export function buildTrayMenuTemplate(
 /**
  * Loads 1x (18x18) and 2x (36x36) PNG buffers explicitly via addRepresentation
  * so Retina displays and packaged app.asar archives both render crisply.
- * Template mode is kept off so light mode stays pure black on transparent and
- * dark mode preserves the exact black rounded-square DroneLab icon.
+ * macOS tints the template to match the effective menu bar appearance.
  */
-export function loadTrayImage(assetsDir: string, variant: TrayIconVariant): NativeImage {
+export function loadTrayImage(assetsDir: string): NativeImage {
   const image = nativeImage.createEmpty();
-  const baseName = variant === 'dark' ? 'tray-dark' : 'tray-light';
-  const file1x = path.join(assetsDir, `${baseName}.png`);
-  const file2x = path.join(assetsDir, `${baseName}@2x.png`);
+  const file1x = path.join(assetsDir, 'trayTemplate.png');
+  const file2x = path.join(assetsDir, 'trayTemplate@2x.png');
   if (fs.existsSync(file1x)) {
     image.addRepresentation({
       scaleFactor: 1,
@@ -259,24 +244,8 @@ export function loadTrayImage(assetsDir: string, variant: TrayIconVariant): Nati
       buffer: fs.readFileSync(file2x),
     });
   }
-  image.setTemplateImage(false);
+  image.setTemplateImage(true);
   return image;
-}
-
-/**
- * Reads macOS system appearance directly from AppleInterfaceStyle rather than
- * nativeTheme.shouldUseDarkColors, because the app overrides nativeTheme.themeSource
- * to match the in-app Dark/Light studio canvas.
- */
-export function readSystemMenuBarIsDark(): boolean {
-  if (process.platform === 'darwin') {
-    try {
-      return systemPreferences.getUserDefault('AppleInterfaceStyle', 'string') === 'Dark';
-    } catch {
-      return false;
-    }
-  }
-  return nativeTheme.shouldUseDarkColors;
 }
 
 export interface DroneLabTrayOptions {
@@ -289,12 +258,9 @@ export interface DroneLabTrayOptions {
 export class DroneLabTray {
   private tray: Tray | null = null;
   private sim: SimStatusSnapshot | null = null;
-  private currentVariant: TrayIconVariant | null = null;
   private lastSignature = '';
   private lastTooltip = '';
   private pollTimer: NodeJS.Timeout | null = null;
-  private themeSyncTimer: NodeJS.Timeout | null = null;
-  private themeNotificationId: number | null = null;
   private polling = false;
   private repollRequested = false;
   private destroyed = false;
@@ -302,39 +268,14 @@ export class DroneLabTray {
   constructor(private readonly opts: DroneLabTrayOptions) {
     if (process.platform !== 'darwin') return;
 
-    const variant = resolveTrayIconVariant(readSystemMenuBarIsDark());
-    this.tray = new Tray(loadTrayImage(opts.assetsDir, variant));
-    this.currentVariant = variant;
-
-    if (typeof systemPreferences.subscribeNotification === 'function') {
-      this.themeNotificationId = systemPreferences.subscribeNotification(
-        'AppleInterfaceThemeChangedNotification',
-        () => {
-          this.syncIcon();
-          if (this.themeSyncTimer) clearTimeout(this.themeSyncTimer);
-          this.themeSyncTimer = setTimeout(() => {
-            this.themeSyncTimer = null;
-            this.syncIcon();
-          }, 150);
-        }
-      );
-    }
+    this.tray = new Tray(loadTrayImage(opts.assetsDir));
 
     this.refresh();
     this.syncPolling();
   }
 
-  private syncIcon(): void {
-    if (this.destroyed || !this.tray) return;
-    const nextVariant = resolveTrayIconVariant(readSystemMenuBarIsDark());
-    if (nextVariant === this.currentVariant) return;
-    this.currentVariant = nextVariant;
-    this.tray.setImage(loadTrayImage(this.opts.assetsDir, nextVariant));
-  }
-
   refresh(): void {
     if (this.destroyed || !this.tray) return;
-    this.syncIcon();
     const base = this.opts.getState();
     if (base.engine.state !== 'ready') this.sim = null;
     const state: TrayViewState = { ...base, sim: this.sim };
@@ -401,17 +342,6 @@ export class DroneLabTray {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
-    }
-    if (this.themeSyncTimer) {
-      clearTimeout(this.themeSyncTimer);
-      this.themeSyncTimer = null;
-    }
-    if (
-      this.themeNotificationId !== null &&
-      typeof systemPreferences.unsubscribeNotification === 'function'
-    ) {
-      systemPreferences.unsubscribeNotification(this.themeNotificationId);
-      this.themeNotificationId = null;
     }
     this.tray?.destroy();
     this.tray = null;

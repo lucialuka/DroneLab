@@ -62,17 +62,12 @@ export function disposeObject3D(obj: THREE.Object3D): void {
 }
 
 export interface WeatherPalette {
-  zenith: THREE.Color
-  horizon: THREE.Color
-  ground: THREE.Color
   sunColor: THREE.Color
   sunDir: THREE.Vector3
   fogColor: THREE.Color
   fogDensity: number
   ambientIntensity: number
   sunIntensity: number
-  stars: number
-  clouds: number
   rain: number
 }
 
@@ -80,190 +75,56 @@ export function getWeatherPalette(weather: WeatherType): WeatherPalette {
   switch (weather) {
     case 'overcast':
       return {
-        zenith: new THREE.Color('#131924'),
-        horizon: new THREE.Color('#283241'),
-        ground: new THREE.Color('#07090d'),
         sunColor: new THREE.Color('#c7d4e6'),
         sunDir: new THREE.Vector3(0.45, 0.72, 0.52).normalize(),
         fogColor: new THREE.Color('#1c2430'),
         fogDensity: 0.0042,
         ambientIntensity: 0.95,
         sunIntensity: 1.0,
-        stars: 0.0,
-        clouds: 0.85,
         rain: 0.0,
       }
     case 'fog':
       return {
-        zenith: new THREE.Color('#121821'),
-        horizon: new THREE.Color('#303a47'),
-        ground: new THREE.Color('#090c11'),
         sunColor: new THREE.Color('#d2dbe6'),
         sunDir: new THREE.Vector3(0.3, 0.45, 0.84).normalize(),
         fogColor: new THREE.Color('#252f3b'),
         fogDensity: 0.0095,
         ambientIntensity: 1.05,
         sunIntensity: 0.75,
-        stars: 0.0,
-        clouds: 0.55,
         rain: 0.0,
       }
     case 'rain':
       return {
-        zenith: new THREE.Color('#090e17'),
-        horizon: new THREE.Color('#1c2636'),
-        ground: new THREE.Color('#05070a'),
         sunColor: new THREE.Color('#9ab6d8'),
         sunDir: new THREE.Vector3(0.35, 0.6, 0.7).normalize(),
         fogColor: new THREE.Color('#141d2a'),
         fogDensity: 0.006,
         ambientIntensity: 0.8,
         sunIntensity: 0.85,
-        stars: 0.0,
-        clouds: 0.95,
         rain: 1.0,
       }
     case 'night':
       return {
-        zenith: new THREE.Color('#010308'),
-        horizon: new THREE.Color('#0a1528'),
-        ground: new THREE.Color('#010204'),
         sunColor: new THREE.Color('#99b8ff'),
         sunDir: new THREE.Vector3(-0.5, 0.55, -0.66).normalize(),
         fogColor: new THREE.Color('#060c18'),
         fogDensity: 0.0038,
         ambientIntensity: 0.55,
         sunIntensity: 0.9,
-        stars: 1.0,
-        clouds: 0.15,
         rain: 0.0,
       }
     case 'clear':
     default:
       return {
-        zenith: new THREE.Color('#040a16'),
-        horizon: new THREE.Color('#172c47'),
-        ground: new THREE.Color('#030508'),
         sunColor: new THREE.Color('#fff2dc'),
         sunDir: new THREE.Vector3(0.58, 0.64, 0.5).normalize(),
         fogColor: new THREE.Color('#0e1a2c'),
         fogDensity: 0.0024,
         ambientIntensity: 0.85,
         sunIntensity: 2.0,
-        stars: 0.18,
-        clouds: 0.25,
         rain: 0.0,
       }
   }
-}
-
-export function createSkyDomeMaterial(weather: WeatherType = 'clear'): THREE.ShaderMaterial {
-  const p = getWeatherPalette(weather)
-  return new THREE.ShaderMaterial({
-    name: 'DroneLabSkyDome',
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      uTime: { value: 0 },
-      uZenith: { value: p.zenith.clone() },
-      uHorizon: { value: p.horizon.clone() },
-      uGround: { value: p.ground.clone() },
-      uSunColor: { value: p.sunColor.clone() },
-      uSunDir: { value: p.sunDir.clone() },
-      uStars: { value: p.stars },
-      uClouds: { value: p.clouds },
-      uDay: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldDir;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldDir = normalize(position);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uZenith;
-      uniform vec3 uHorizon;
-      uniform vec3 uGround;
-      uniform vec3 uSunColor;
-      uniform vec3 uSunDir;
-      uniform float uStars;
-      uniform float uClouds;
-      uniform float uDay;
-      varying vec3 vWorldDir;
-
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
-          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 4; i++) {
-          v += a * noise(p);
-          p = m * p * 2.02;
-          a *= 0.5;
-        }
-        return v;
-      }
-
-      void main() {
-        vec3 d = normalize(vWorldDir);
-        float h = d.y;
-        vec3 col = h >= 0.0
-          ? mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.52))
-          : mix(uHorizon, uGround, pow(clamp(-h, 0.0, 1.0), 0.45));
-
-        // Horizon atmospheric scattering band
-        float band = exp(-abs(h) * 8.5);
-        col += mix(vec3(0.06, 0.14, 0.25), uSunColor * 0.22, 0.5) * band;
-
-        // Subtle procedural clouds in upper hemisphere
-        if (h > 0.03 && uClouds > 0.01) {
-          vec2 uv = d.xz / (h + 0.18) * 1.35 + vec2(uTime * 0.008, uTime * 0.004);
-          float c = fbm(uv);
-          float cloudMask = smoothstep(0.45, 0.82, c) * smoothstep(0.03, 0.22, h) * uClouds;
-          vec3 cloudCol = mix(uHorizon * 1.25, uSunColor * 0.55, 0.28);
-          col = mix(col, cloudCol, cloudMask * 0.55);
-        }
-
-        // Sun / moon glow + crisp disk
-        float sunAmt = max(dot(d, normalize(uSunDir)), 0.0);
-        col += uSunColor * pow(sunAmt, 14.0) * 0.28;
-        col += uSunColor * pow(sunAmt, 180.0) * 0.85;
-        col += uSunColor * smoothstep(0.9992, 0.9997, sunAmt) * 1.6;
-
-        // Subtle starfield on clear/night skies
-        if (h > 0.06 && uStars > 0.01) {
-          vec2 sp = floor(d.xz / (h + 0.25) * 180.0);
-          float s = hash(sp);
-          float twinkle = 0.65 + 0.35 * sin(uTime * 2.2 + s * 62.8);
-          float star = step(0.9968, s) * twinkle * smoothstep(0.06, 0.35, h) * uStars;
-          col += vec3(0.82, 0.9, 1.0) * star;
-        }
-
-        // Light theme: a warm daylight sky that meets the beige backdrop at the horizon.
-        vec3 daySky = mix(vec3(0.905, 0.875, 0.81), vec3(0.72, 0.80, 0.86), pow(clamp(h, 0.0, 1.0), 0.6));
-        daySky += vec3(0.08, 0.06, 0.02) * pow(sunAmt, 40.0);
-        col = mix(col, daySky, uDay);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  })
 }
 
 export function createTerrainContourMaterial(
@@ -400,7 +261,7 @@ export function createTerrainContourMaterial(
           }
         }
 
-        // Exponential distance fog matching sky dome horizon
+        // Exponential distance fog on the terrain surface.
         float dist = length(vWorldPos - uCamPos);
         float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
         col = mix(col, uFogColor, clamp(fogAmt, 0.0, 0.88));
@@ -533,12 +394,9 @@ export function createStudioFloorMaterial(): THREE.ShaderMaterial {
         float sweep = exp(-pow(abs(fract(atan(vPos.y, vPos.x) / 6.283185 + 0.5 - uTime * 0.06) - 0.5), 2.0) * 120.0) * 0.14;
 
         vec3 lineCol = uMode == 3 ? vec3(1.0, 0.55, 0.15) : vec3(0.2, 0.58, 1.0);
-        vec3 baseCol = vec3(0.02, 0.028, 0.042);
+        if (uLight > 0.5) lineCol *= 0.55;
         float ink = fine * 0.5 + mainG * 0.75 + ring1 * 0.55 + ring2 * 0.42 + ring3 * 0.3 + sweep;
-        vec3 col = baseCol + lineCol * ink;
-        if (uLight > 0.5) col = mix(vec3(0.82, 0.78, 0.70), lineCol * 0.55, clamp(ink, 0.0, 1.0));
-        float alpha = fade * (0.28 + mainG * 0.35 + (ring1 + ring2 + ring3) * 0.35 + fine * 0.15);
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
+        gl_FragColor = vec4(lineCol, clamp(fade * ink, 0.0, 0.85));
       }
     `,
   })

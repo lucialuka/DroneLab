@@ -45,6 +45,10 @@ Calibrating from recent RPM and gyro history let the PWM replay cover 201 half-s
 
 Fitting thrust from the preceding 250 ms of accelerometer data and weighting recent roll and pitch residuals lowered half-second position RMSE from 6.24 to 4.43 cm on random flights and from 5.74 to 4.87 cm on the paths with M1 withheld. Position error fell on all fourteen flights. The recalibrated startup profile passed Studio checks through LucaGate and six simulated trials with Bitcraze’s compiled PID. [Thrust and torque calibration, firmware trials, and deployment](sim2real/CrazyflieHighRate.md#recent-thrust-and-torque-calibration)
 
+Setting motor spin-down to 109 ms with a 75 ms rise time reduced RPM RMSE from 140 to 110 on path-following flights and from 189 to 170 on random flights. Position RMSE at 500 ms changed from 4.87 to 4.78 cm on the paths and from 4.43 to 4.44 cm on the random flights. Supplying measured attitude during replay brought those errors to 2.15 and 2.41 cm. The slower spin-down profile is available in private Studio. [Motor response, replay diagnostics, and deployment](sim2real/CrazyflieHighRate.md#motor-spin-down-and-residual-attitude-error)
+
+Calibrating roll and pitch response from the preceding 750 ms lowered 500 ms attitude RMSE from 10.64° to 10.17° on the paths with M1 withheld and from 8.82° to 8.79° on random flights. Position RMSE fell on 12 of the 14 flights. A fixed startup profile passed Studio checks through hosted LucaGate and completed six simulated trials with Bitcraze’s compiled PID. [Tilt response, replay results, and deployment](sim2real/CrazyflieHighRate.md#recent-roll-and-pitch-response)
+
 ## Research and setup
 
 - The NanoDrone benchmark provides 100 Hz data for a 45 g Crazyflie 2.1 Brushless. Its official split holds out every Melon flight. DroneLab used the published mass and inertia, fitted its shared thrust coefficient, lateral rotor drag, and vertical linear drag on the 12 training flights, and evaluated all three held-out flights. [Benchmark paper](https://arxiv.org/abs/2512.14450)

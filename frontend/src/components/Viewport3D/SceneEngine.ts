@@ -24,7 +24,7 @@ import {
   enuToThree,
   getWeatherPalette,
 } from './Shaders'
-import { getTheme, subscribeTheme } from '@/lib/theme'
+import { getCanvasBackground, getTheme, subscribeTheme } from '@/lib/theme'
 
 const IGNORED_INPUT_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 
@@ -55,7 +55,7 @@ export interface SceneEngineOptions {
 
 /**
  * Single-WebGLRenderer Three.js engine managing:
- * - Isolated pure-black engineering studio (`device` stage)
+ * - Isolated engineering studio (`device` stage)
  * - Real-World 3D environments via RealWorldRenderer (Reconstructed + Google Photorealistic 3D Tiles)
  * - Legacy synthetic preset arenas via WorldBuilder3D
  * - Live 60fps interpolated flight telemetry (`train` stage)
@@ -63,12 +63,11 @@ export interface SceneEngineOptions {
  * - Click-to-place navigation waypoints & A* road route polyline
  * - Optional FPV Picture-in-Picture corner viewport using scissor test on the SAME WebGLRenderer
  */
-const LIGHT_BACKDROP = 0xece5d6
-
 export class SceneEngine {
   private canvas: HTMLCanvasElement
   private renderer: THREE.WebGLRenderer
   private scene: THREE.Scene
+  private readonly backdrop = new THREE.Color(0x000000)
   private camera: THREE.PerspectiveCamera
   private pipCamera: THREE.PerspectiveCamera
   private controls: OrbitControls
@@ -209,10 +208,8 @@ export class SceneEngine {
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
-    this.renderer.setClearColor(0x000000, 1)
-
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color(0x000000)
+    this.scene.background = this.backdrop
 
     this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.04, 18000)
     this.camera.position.set(1.25, 0.72, 1.35)
@@ -632,7 +629,8 @@ export class SceneEngine {
 
   private syncTheme(): void {
     const light = getTheme() === 'light'
-    this.renderer.setClearColor(light ? LIGHT_BACKDROP : 0x000000, 1)
+    this.backdrop.set(getCanvasBackground())
+    this.renderer.setClearColor(this.backdrop, 1)
     this.studioFloorMat.uniforms.uLight.value = light ? 1 : 0
     this.shadowMat.opacity = light ? 0.2 : 0.45
     this.syncWeatherLighting()
@@ -641,13 +639,11 @@ export class SceneEngine {
   private syncWeatherLighting(): void {
     if (this.stage === 'device') {
       this.scene.fog = null
-      this.scene.background = new THREE.Color(getTheme() === 'light' ? LIGHT_BACKDROP : 0x000000)
       return
     }
     if (this.realWorldRenderer) {
       const fog = this.realWorldRenderer.getFogState()
-      this.scene.fog = new THREE.FogExp2(fog.color.getHex(), fog.density)
-      this.scene.background = fog.color.clone()
+      this.scene.fog = new THREE.FogExp2(fog.color, fog.density)
       return
     }
     const p = getWeatherPalette(this.envSpec.weather ?? 'clear')
@@ -655,24 +651,21 @@ export class SceneEngine {
     this.sunLight.intensity = p.sunIntensity
     this.sunLight.color.copy(p.sunColor)
     this.sunLight.position.copy(p.sunDir).multiplyScalar(115)
-    // Night stays dark; every other sky turns to daylight in light mode.
-    const day = getTheme() === 'light' && this.envSpec.weather !== 'night'
-    const sky = day ? new THREE.Color(LIGHT_BACKDROP) : p.fogColor.clone()
-    this.scene.fog = new THREE.FogExp2(sky.getHex(), p.fogDensity)
-    this.scene.background = sky.clone()
+    const light = getTheme() === 'light'
+    const day = light && this.envSpec.weather !== 'night'
+    this.scene.fog = new THREE.FogExp2(day ? this.backdrop : p.fogColor, p.fogDensity)
     if (this.worldRig) {
-      this.worldRig.skyMat.uniforms.uDay.value = day ? 1 : 0
       const terrain = this.worldRig.terrainMat
       if (terrain) {
         terrain.uniforms.uDay.value = day ? 1 : 0
         // Custom shaders write raw sRGB, so the fog colour is set without conversion.
-        if (day) terrain.uniforms.uFogColor.value.setRGB(0.905, 0.875, 0.81)
+        if (day) this.backdrop.getRGB(terrain.uniforms.uFogColor.value, THREE.SRGBColorSpace)
         else terrain.uniforms.uFogColor.value.copy(p.fogColor)
       }
       // Additive rays glow on the dark world and wash out on the light one.
       const lidar = this.worldRig.lidarLines.material as THREE.LineBasicMaterial
-      lidar.blending = day ? THREE.NormalBlending : THREE.AdditiveBlending
-      lidar.opacity = day ? 0.9 : 0.68
+      lidar.blending = light ? THREE.NormalBlending : THREE.AdditiveBlending
+      lidar.opacity = light ? 0.9 : 0.68
       lidar.needsUpdate = true
     }
   }
@@ -692,9 +685,7 @@ export class SceneEngine {
 
     if (this.worldRig) {
       this.worldRig.root.visible = !isDevice
-      // In real-world mode, hide synthetic sky/terrain/water/buildings while keeping
-      // waypoints, dynamic incidents, LiDAR rays, and trajectory trail active!
-      this.worldRig.skyDome.visible = !rwActive
+      // Real-world mode supplies its own terrain, water, and buildings.
       if (this.worldRig.terrainMesh) this.worldRig.terrainMesh.visible = !rwActive
       this.worldRig.waterMeshes.forEach((m) => {
         m.visible = !rwActive

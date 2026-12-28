@@ -316,6 +316,31 @@ def test_crazyflie_thrust_calibration_uses_only_recent_airborne_samples() -> Non
     assert recent_thrust_scale(flight, robot, inputs, speed, 0.0, 0.4) == pytest.approx(1.08)
 
 
+def test_recent_tilt_fit_recovers_moment_response_alongside_trim() -> None:
+    from scipy.integrate import cumulative_trapezoid
+
+    from backend.scripts.benchmark_crazyflie_dynamics import TorqueHistory
+    from backend.scripts.benchmark_crazyflie_force_trim import fit_tilt_response, scale_tilt_arms
+
+    time = np.linspace(0.0, 0.75, 376)
+    inertia = np.array([2.3e-5, 2.5e-5, 2.2e-5])
+    thrust = 0.34 + 0.04 * np.sin(5.0 * time)
+    rotor_moment = thrust[:, None] * np.column_stack((0.008 * np.sin(23.0 * time),
+                                                      0.007 * np.cos(18.0 * time), np.zeros_like(time)))
+    true_response = np.array([1.18, 0.88, 1.0])
+    trim = thrust[:, None] * np.array([0.001, -0.002, 0.0])
+    rate = cumulative_trapezoid((rotor_moment * true_response + trim) / inertia, time, axis=0, initial=0.0)
+    fitted = fit_tilt_response(TorqueHistory(time, rate, inertia, thrust, rotor_moment, rotor_moment))
+    np.testing.assert_allclose(fitted, true_response[:2], atol=0.006)
+
+    robot = get_robot_by_id("crazyflie_21")
+    assert robot is not None
+    original, _ = compute_allocation_matrix(robot)
+    calibrated, _ = compute_allocation_matrix(scale_tilt_arms(robot, fitted))
+    np.testing.assert_allclose(calibrated[3:5], fitted[:, None] * original[3:5])
+    np.testing.assert_array_equal(calibrated[[0, 1, 2, 5]], original[[0, 1, 2, 5]])
+
+
 def test_measured_rpm_replay_accepts_constant_voltage_and_skips_dropout() -> None:
     from scipy.spatial.transform import Rotation
 
@@ -635,6 +660,27 @@ def test_asymmetric_bldc_motor_lag() -> None:
     eng_sym._rk4_substep(0.02, np.zeros(3), np.zeros(len(acts)))
     frac_sym = 1.0 - float(eng_sym.motor_omegas[0]) / (0.8 * omega_max)
     assert frac_sym == pytest.approx(frac_up, rel=1e-4)
+
+
+def test_recorded_motor_lag_matches_engine_rise_and_fall() -> None:
+    from backend.scripts.benchmark_crazyflie_high_rate import motor_state
+    from backend.scripts.benchmark_crazyflie_motor_response import FALL_S, RISE_S, with_motor_response
+
+    robot = with_motor_response(get_default_robot(), RISE_S, FALL_S)
+    engine = PhysicsEngine(robot, _flat_env(asymmetric_motor_lag=True))
+    engine.battery_voltage_v = robot.battery.nominal_voltage_v
+    commands = np.array([0.0, 0.63, 0.12, 0.6, 0.0, 0.0])
+    times = np.array([0.0, 0.012, 0.035, 0.048, 0.062, 0.090])
+    engine.motor_omegas[:] = 0.0
+    omega_max = robot.actuators[0].max_rpm * (2.0 * math.pi / 60.0)
+    replay = motor_state(times, commands, RISE_S, fall_tau_s=FALL_S)
+    for index, dt in enumerate(np.diff(times)):
+        engine._rk4_substep(float(dt), np.zeros(3), np.full(len(robot.actuators), commands[index]))
+        assert engine.motor_omegas[0] / omega_max == pytest.approx(replay[index + 1], abs=1e-12)
+
+    symmetric = motor_state(times, commands, RISE_S)
+    np.testing.assert_array_equal(symmetric, motor_state(times, commands, RISE_S, fall_tau_s=RISE_S))
+    assert replay[-1] > symmetric[-1]
 
 
 def test_rotor_gyroscopic_precession_torque() -> None:

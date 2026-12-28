@@ -11,7 +11,6 @@ import type {
 } from '@/types/dronelab'
 import {
   createCadShaderMaterial,
-  createSkyDomeMaterial,
   createTerrainContourMaterial,
   createWaterMaterial,
   createWindField,
@@ -34,8 +33,6 @@ interface IncidentVisual {
 
 export interface WorldRig {
   root: THREE.Group
-  skyDome: THREE.Mesh
-  skyMat: THREE.ShaderMaterial
   terrainMesh: THREE.Mesh | null
   terrainMat: THREE.ShaderMaterial | null
   waterMeshes: THREE.Mesh[]
@@ -738,20 +735,6 @@ export function buildWorldRig(
     env.id === 'metropolis_av_district' ||
     (String(urbanMeta?.complexity_tier ?? '') === 'dense_urban' && env.source === 'preset')
 
-  // 1. Atmospheric Sky Dome (subsea ambient mood for deep_sea_trench)
-  const skyMat = createSkyDomeMaterial(env.weather ?? 'clear')
-  if (isDeepSeaTrench) {
-    skyMat.uniforms.uZenith.value.set('#020c18')
-    skyMat.uniforms.uHorizon.value.set('#072a3e')
-    skyMat.uniforms.uGround.value.set('#010812')
-    skyMat.uniforms.uSunColor.value.set('#7fd8f0')
-    skyMat.uniforms.uStars.value = 0.0
-    skyMat.uniforms.uClouds.value = 0.08
-  }
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(620, 32, 20), skyMat)
-  skyDome.name = 'SkyDome'
-  root.add(skyDome)
-
   // 2. Metric Terrain Heightfield (subsea caustics shader for deep_sea_trench)
   let terrainMesh: THREE.Mesh | null = null
   let terrainMat: THREE.ShaderMaterial | null = null
@@ -1231,7 +1214,6 @@ export function buildWorldRig(
 
   const update: WorldRig['update'] = (dt, elapsed, camPos, opts) => {
     frameCounter++
-    skyMat.uniforms.uTime.value = elapsed
     bContourMat.uniforms.uTime.value = elapsed
     bThermalMat.uniforms.uTime.value = elapsed
     if (terrainMat) {
@@ -1471,8 +1453,6 @@ export function buildWorldRig(
 
   return {
     root,
-    skyDome,
-    skyMat,
     terrainMesh,
     terrainMat,
     waterMeshes,

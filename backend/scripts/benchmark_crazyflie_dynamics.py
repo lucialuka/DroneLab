@@ -217,9 +217,19 @@ def fit_dynamics(flights: list[Flight], profile: RobotSpec, alignment: Rotation)
     return result
 
 
-def trim_per_thrust(flight: Flight, profile: RobotSpec, alignment: Rotation, speed: np.ndarray,
-                    start: float, end: float, *, decay_s: float | None = None, tilt_only: bool = False) -> np.ndarray:
-    """Estimate a constant moment per thrust with optional recency weighting through the handoff."""
+@dataclass(frozen=True)
+class TorqueHistory:
+    time: np.ndarray
+    rate: np.ndarray
+    inertia: np.ndarray
+    thrust: np.ndarray
+    rotor_moment: np.ndarray
+    net_moment: np.ndarray
+
+
+def torque_history(flight: Flight, profile: RobotSpec, alignment: Rotation, speed: np.ndarray,
+                   start: float, end: float) -> TorqueHistory:
+    """Evaluate body moments using the pose and onboard samples observed by the handoff."""
     t = flight.motors.t
     pose_count = np.searchsorted(flight.pose_t, end, side="right")
     if pose_count < 2:
@@ -237,8 +247,9 @@ def trim_per_thrust(flight: Flight, profile: RobotSpec, alignment: Rotation, spe
     rotor = speed[segment]
     thrust = rotor ** 2 * kt
     total = thrust.sum(axis=1)
-    moment = np.column_stack((np.sum(thrust * arm[:, 1], axis=1), -np.sum(thrust * arm[:, 0], axis=1),
-                              np.sum(rotor ** 2 * kq * reaction, axis=1)))
+    rotor_moment = np.column_stack((np.sum(thrust * arm[:, 1], axis=1), -np.sum(thrust * arm[:, 0], axis=1),
+                                    np.sum(rotor ** 2 * kq * reaction, axis=1)))
+    moment = rotor_moment.copy()
     if profile.rotor_flapping_moment_s is None:
         coeffs = [0.08 * act.blade_flapping_coeff * max(0.05, act.prop_diameter_m) for act in profile.actuators]
         flapping_moment = np.sum(thrust * coeffs, axis=1)[:, None]
@@ -249,7 +260,14 @@ def trim_per_thrust(flight: Flight, profile: RobotSpec, alignment: Rotation, spe
     momentum = np.sum(rotor * spin * rotor_inertia, axis=1)
     moment -= np.cross(rate, rate * inertia + np.column_stack((np.zeros_like(air[:, :2]), momentum)))
     moment -= rate * profile.angular_drag_nm_per_radps
-    times = t[segment]
+    return TorqueHistory(t[segment], rate, inertia, total, rotor_moment, moment)
+
+
+def trim_per_thrust(flight: Flight, profile: RobotSpec, alignment: Rotation, speed: np.ndarray,
+                    start: float, end: float, *, decay_s: float | None = None, tilt_only: bool = False) -> np.ndarray:
+    """Estimate a constant moment per thrust with optional recency weighting through the handoff."""
+    history = torque_history(flight, profile, alignment, speed, start, end)
+    times, rate, total, moment = history.time, history.rate, history.thrust, history.net_moment
     dt = np.diff(times)[:, None]
     rate_change = rate[-1] - rate[0]
     if decay_s is not None:
@@ -265,7 +283,7 @@ def trim_per_thrust(flight: Flight, profile: RobotSpec, alignment: Rotation, spe
     thrust_impulse = np.sum(dt * (total[1:] + total[:-1])[:, None] * 0.5, axis=0)
     if np.any(thrust_impulse <= 0.0):
         raise ValueError("The torque trim window has no applied thrust")
-    trim = (rate_change * inertia - impulse) / thrust_impulse
+    trim = (rate_change * history.inertia - impulse) / thrust_impulse
     return np.clip(trim, [-0.004, -0.004, -0.001], [0.004, 0.004, 0.001])
 
 
