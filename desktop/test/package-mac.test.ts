@@ -62,8 +62,10 @@ test('mac pack: signing verifies the temp copy and packaging stays off iCloud pa
   assert.match(icon, /iconutil/);
 
   const release = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/release-desktop.yml'), 'utf-8');
-  assert.match(release, /unset CSC_LINK CSC_KEY_PASSWORD/);
-  assert.doesNotMatch(release, /CSC_LINK: \$\{\{ secrets\.MAC_CERTS \}\}/);
+  assert.match(release, /needs: verify/);
+  assert.match(release, /CSC_LINK: \$\{\{ secrets\.MAC_CERTS \}\}/);
+  assert.match(release, /for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID/);
+  assert.match(release, /xcrun stapler validate "\$1"[\s\S]*spctl --assess[\s\S]*uses: softprops\/action-gh-release/);
 
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf-8')) as {
     scripts: Record<string, string>;
