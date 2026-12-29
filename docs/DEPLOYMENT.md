@@ -47,7 +47,7 @@ If you later move the custom domain to GitHub Pages, add a second hostname for R
 3. Push to `main` or run **Actions → Deploy Frontend to GitHub Pages**.
    - The workflow typechecks, builds, checks `dist/` for leaked API key prefixes, and deploys.
 
-The Pages site inherits `lucaf.me` from the account site and serves the static UI at `https://lucaf.me/DroneLab/`. The workflow checks the legacy `CNAME` artifact and uses the custom domain set in GitHub Pages settings. The UI points API calls at Railway. The static download entry at `/DroneLab/download/` links to the latest GitHub Release.
+The Pages site inherits `lucaf.me` from the account site and serves the static UI at `https://lucaf.me/DroneLab/`. The workflow checks the legacy `CNAME` artifact and uses the custom domain set in GitHub Pages settings. The UI points API calls at Railway. The static page at `/DroneLab/download/` starts a versioned universal DMG download on Macs. Its individual DMGs, Homebrew tap, curl command and checksums match the README. Update the links and file sizes with the release.
 
 ---
 
@@ -80,7 +80,7 @@ After deploying, verify:
 
 ## Desktop App (macOS — v1.4.1)
 
-Use the [Mac download page](https://lucaf.me/DroneLab/download/) to check availability for Apple silicon and Intel. The application starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
+The [Mac download page](https://lucaf.me/DroneLab/download/) offers Apple silicon, Intel and universal packages. The v1.4.1 community build is ad-hoc signed and lacks Apple notarization. The application starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
 
 Companion computers use the standalone Python package and a vehicle-specific adapter. [Onboard installation and integration](ONBOARD.md)
 

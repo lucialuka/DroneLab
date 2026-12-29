@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://lucaf.me/DroneLab/"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: lucaf.me/DroneLab/" /></a>
-  <a href="https://lucaf.me/DroneLab/download/"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
+  <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
   <img src="docs/assets/badges/robots-en.svg" alt="Robots: 104 designs" />
   <img src="docs/assets/badges/earth-en.svg" alt="Worlds: 3D Real Earth" />
   <img src="docs/assets/badges/lucia-en.svg" alt="AI Co-Pilot: Lucia" />
@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://lucaf.me/DroneLab/"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
-  <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
   <a href="docs/assets/dronelab-showcase.gif"><strong>🎬 Watch the Studio Demo</strong></a>
 </p>
 
@@ -91,28 +91,32 @@
 
 ---
 
-## 🚀 Get Flying in 60 Seconds
+## 🚀 Get started
 
-Choose whichever way fits you best — no complicated setup required.
+[Open Web Studio](https://lucaf.me/DroneLab/) in your browser or install the desktop app for a local simulation engine.
 
-### Option 1: Open in Your Browser *(Fastest)*
+### Install DroneLab for Mac
 
-Head straight to **[lucaf.me/DroneLab/](https://lucaf.me/DroneLab/)** and start flying the default X500 immediately. Nothing to install.
+**v1.4.1 community build** · macOS 12 or later · [Release notes](docs/releases/v1.4.1.md)
 
-### Option 2: Native Mac App *(Recommended for Local Power)*
+**Direct download** &nbsp; [Universal DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
 
-The Mac app includes its own simulation engine and runs on Apple silicon and Intel Macs with macOS 12 or later.
+Open the DMG, drag **DroneLab** to **Applications**, then open it from Finder. All three installation methods use the same ad-hoc signed app. Apple has not notarized it, so macOS may block first launch. See the [verification and first-launch guide](docs/DESKTOP.md).
 
-Source version **v1.4.1** · [Release notes](docs/releases/v1.4.1.md)
+**Homebrew**
 
-[Check for a macOS installer](https://lucaf.me/DroneLab/download/). The download page offers universal and architecture-specific installers once a release passes the signing checks. If a build is pending, use Web Studio in the meantime.
+```bash
+brew tap lucialuka/dronelab https://github.com/lucialuka/DroneLab.git
+brew install --cask lucialuka/dronelab/dronelab
+```
 
-<details>
-<summary><strong>Installation and updates</strong></summary>
+**curl** · Installs in `~/Applications` without administrator privileges. [Review the installer](scripts/install-macos.sh).
 
-Open the DMG and drag DroneLab into Applications. For subsequent updates, choose **Check for Updates** and then **Update and Restart** in the app. See the [macOS installation and verification guide](docs/DESKTOP.md).
-</details>
+```bash
+curl -fsSL https://raw.githubusercontent.com/lucialuka/DroneLab/v1.4.1/scripts/install-macos.sh | /bin/bash
+```
 
+Already installed? Choose **DroneLab → Check for Updates → Update and Restart** to keep your workspace in place.
 
 ---
 

@@ -2,7 +2,7 @@
 
 Native macOS desktop shell for **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)** using unified **Anthropic series typography** (`Anthropic Serif`, `Anthropic Sans`, `Anthropic Mono`) matching the local DroneLab server studio.
 
-Use the [Mac download page](https://lucaf.me/DroneLab/download/) to check for a release that passed the signing checks. See the [desktop guide](../docs/DESKTOP.md) and [v1.4.1 release notes](../docs/releases/v1.4.1.md).
+[Download the v1.4.1 community DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg). This build is ad-hoc signed and has not been notarized by Apple. See the [desktop guide](../docs/DESKTOP.md) and [v1.4.1 release notes](../docs/releases/v1.4.1.md).
 
 ```bash
 npm install

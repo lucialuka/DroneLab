@@ -8,13 +8,20 @@
   <script src="./download.js" defer></script>
   <style>
     :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f3eee3; color: #25231f; }
-    main { width: min(28rem, calc(100% - 3rem)); padding-block: 3rem; }
-    h1 { font: 500 clamp(2.5rem, 8vw, 4rem)/1.04 "Iowan Old Style", "Times New Roman", serif; margin: 0 0 1rem; }
+    body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; background: #f3eee3; color: #25231f; }
+    main { width: min(38rem, calc(100% - 2.5rem)); min-width: 0; padding-block: 3rem; }
+    h1 { font: 500 clamp(2.25rem, 8vw, 3.6rem)/1.04 "Iowan Old Style", "Times New Roman", serif; margin: 0 0 1rem; }
     a { color: inherit; text-underline-offset: 0.25em; }
-    a:focus-visible { outline: 2px solid #b45134; outline-offset: 5px; }
     .download { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 1.25rem; border-radius: 1.5rem; background: #253e31; color: #fff; font-weight: 600; text-decoration: none; }
-    [hidden] { display: none !important; }
+    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 1.25rem; }
+    .kicker { font: 600 0.75rem/1.2 system-ui; letter-spacing: .1em; text-transform: uppercase; }
+    details { border-top: 1px solid currentColor; padding: .8rem 0; }
+    summary { cursor: pointer; font-weight: 600; }
+    pre { padding: .85rem; background: #80808017; border-radius: .6rem; font-size: .83rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .copy { font: inherit; font-size: .88rem; border: 1px solid currentColor; border-radius: 1.5rem; background: transparent; color: inherit; cursor: pointer; min-height: 2.5rem; padding: .4rem .95rem; }
+    :focus-visible { outline: 2px solid #b45134; outline-offset: 5px; }
+    .note { font-size: .9rem; margin: 1.5rem 0; }
+    .foot { font-size: .85rem; }
     .installers { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin-top: 1rem; }
     @media (prefers-color-scheme: dark) {
       body { background: #000000; color: #f3eee3; }
@@ -24,16 +31,31 @@
 </head>
 <body>
   <main>
+    <p class="kicker">macOS 12 or later · Community build v1.4.1</p>
     <h1>Download DroneLab</h1>
-    <p id="status" role="status">Checking the latest release for macOS 12 or later…</p>
-    <a id="universal" data-arch="universal" class="download" hidden>Download for macOS</a>
-    <a id="studio" class="download" href="../">Open Web Studio</a>
-    <p>Explore 15 marine vehicles, seasonal currents, and 3D seafloor surveys in DroneLab Studio v1.4.1.</p>
-    <p class="installers" id="platforms" hidden>
-      <a data-arch="arm64">Apple silicon</a>
-      <a data-arch="x64">Intel</a>
+    <p id="status" role="status">Choose a Mac installer or open Web Studio in your browser.</p>
+    <div class="actions">
+      <a id="universal" class="download" href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg">Download universal DMG</a>
+      <a id="studio" href="../">Open Web Studio</a>
+    </div>
+    <p class="installers">
+      <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg">Apple silicon · 378 MiB</a>
+      <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg">Intel · 451 MiB</a>
     </p>
-    <a href="https://github.com/lucialuka/DroneLab/releases/latest">Latest published release notes</a>
+    <p class="note">Open the DMG and drag DroneLab to Applications. Apple has not notarized this build, so macOS may block it. <a href="https://github.com/lucialuka/DroneLab/blob/main/docs/DESKTOP.md">Verify the download and review first-launch guidance</a>.</p>
+    <details>
+      <summary>Install with Homebrew</summary>
+      <pre><code>brew tap lucialuka/dronelab https://github.com/lucialuka/DroneLab.git
+brew install --cask lucialuka/dronelab/dronelab</code></pre>
+      <button class="copy" type="button" hidden aria-live="polite">Copy Homebrew commands</button>
+    </details>
+    <details>
+      <summary>Install with curl</summary>
+      <p><a href="https://github.com/lucialuka/DroneLab/blob/v1.4.1/scripts/install-macos.sh">Review the script</a> before installing to <code>~/Applications</code>.</p>
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/lucialuka/DroneLab/v1.4.1/scripts/install-macos.sh | /bin/bash</code></pre>
+      <button class="copy" type="button" hidden aria-live="polite">Copy curl command</button>
+    </details>
+    <p class="foot"><a href="https://github.com/lucialuka/DroneLab/releases/tag/v1.4.1">Release notes</a> · <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/SHA256SUMS.txt">SHA-256 checksums</a></p>
   </main>
 </body>
 </html>

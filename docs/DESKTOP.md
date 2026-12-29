@@ -2,24 +2,38 @@
 
 DroneLab Desktop runs the Studio and its simulation engine on Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
 
-- [Download for this device](https://lucaf.me/DroneLab/download/)
-- [Browse releases and checksums](https://github.com/lucialuka/DroneLab/releases)
+## Install v1.4.1
 
-## Install and launch
+The **community build** uses an ad-hoc signature. Apple has not notarized this version. Gatekeeper can block it, including when you use Homebrew or curl. If your Mac requires notarized apps, [open Web Studio](https://lucaf.me/DroneLab/) instead.
 
-1. Open the download page for the universal installer. For a smaller download, select the Apple silicon or Intel installer for your Mac.
-2. Open the `.dmg` and drag **DroneLab** to **Applications**.
-3. Open DroneLab from Applications. The app starts its bundled engine; a separate terminal or server is not needed.
+Choose one installation method.
 
-The published v1.4.0 installers use ad-hoc signatures. Gatekeeper can reject these builds on macOS. [Apple’s guide to notarizing software for direct distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/)
-
-Release assets include `SHA256SUMS.txt`. To verify an installer, download it and the checksum file from the same release, then run the command from their folder:
+- **Download the DMG** for [both architectures](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg), [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) or [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg). Open the image and drag DroneLab to Applications.
+- **Homebrew** uses the project's [cask](../Casks/dronelab.rb). It checks the architecture-specific DMG against the recorded SHA-256 hash. Review the cask before you install it. The fully qualified name selects just DroneLab from the tap. If Homebrew asks for [tap trust](https://docs.brew.sh/Tap-Trust), approve only this cask with `brew trust --cask lucialuka/dronelab/dronelab`.
 
 ```bash
+brew tap lucialuka/dronelab https://github.com/lucialuka/DroneLab.git
+brew install --cask lucialuka/dronelab/dronelab
+```
+
+- **curl** installs the native app in `~/Applications`. The [installer](../scripts/install-macos.sh) checks SHA-256 before mounting the disk image, verifies the bundle identifier, version and code signature, and refuses to overwrite an installed copy. Download and review the script before running it.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lucialuka/DroneLab/v1.4.1/scripts/install-macos.sh -o install-macos.sh
+less install-macos.sh
+/bin/bash install-macos.sh
+```
+
+### Verify and open the app
+
+If you downloaded a DMG manually, run the following in the folder containing the download. A matching checksum verifies the file against the release. It does not authenticate the developer.
+
+```bash
+curl -fsSL https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/SHA256SUMS.txt -o SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 ```
 
-The output should report `OK` for the installer you downloaded. A checksum detects a mismatch with the published file; it is not by itself proof of the publisher's identity.
+Confirm that the exact file you downloaded reports `OK`. Open DroneLab from Finder. If Apple cannot verify the developer and you trust the verified download, follow [Apple's instructions for approving a specific app](https://support.apple.com/en-us/102445) in System Settings → Privacy & Security. If the Mac reports malware, damage or a checksum mismatch, stop. On a managed Mac, follow the administrator's policy.
 
 ## How it runs
 
@@ -33,7 +47,7 @@ Choose **DroneLab → Check for Updates**. Select **Update and Restart** when a 
 
 Your workspace and app profile stay in place, including datasets, saved run history, trained models, and preferences. DroneLab waits for active training jobs to finish and checkpoints any live online training before restarting.
 
-Run DroneLab from a writable Applications folder. Ad-hoc builds of v1.3.0 open GitHub when you choose to update. Moving from those builds to the native updater requires one installation from a verified DMG. After that, use **Update and Restart** for subsequent releases.
+Run DroneLab from a writable Applications folder. Early v1.3.0 builds require one manual installation before native updates are available. Homebrew users can also use `brew upgrade --cask --greedy lucialuka/dronelab/dronelab`.
 
 ## Appearance and menu bar
 
@@ -73,11 +87,15 @@ git push --follow-tags
 
 The push triggers `.github/workflows/release-desktop.yml`. The workflow verifies the packaged app in the Apple Silicon, Intel, and universal DMGs and both updater ZIPs before publishing them with aliases and checksums. The same workflow builds the matching Onboard wheel and source archive, checks the import, and publishes both with the desktop checksums. After publishing, compare the files in `desktop/release/` with the GitHub release and remove superseded packages from the local release directory. [v1.4.1 release notes](releases/v1.4.1.md) · [Onboard package guide](ONBOARD.md)
 
-### Signing and notarization
+### Distribution channels
 
-For public GitHub downloads, configure an Apple Developer ID Application certificate and notarization in the repository's Actions secrets. Set `MAC_CERTS` to the exported certificate and private key in a base64-encoded `.p12`, and set its password in `MAC_CERTS_PASSWORD`. Set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` for notarization. Apple notarization supports distribution directly from GitHub. [Apple Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+The `v1.4.1` community release contains ad-hoc signed installers. The [release notes](releases/v1.4.1.md) disclose the Gatekeeper result. The cask and curl installer pin the native DMG hashes from `SHA256SUMS.txt`. For a new community release, update both sets of hashes, test installation into a temporary directory, and verify all published asset digests against the local artifacts. Keep the tag and these URLs versioned together.
 
-Use the workflow's default manual run to verify source without signing credentials. To publish, select **Build and publish a notarized GitHub release** and enter a tag that matches the package version. Publication requires a stapled notarization ticket and a passed Gatekeeper assessment for the app inside each DMG and ZIP. Local development builds can use ad-hoc signing.
+The separate `desktop-v*` workflow is for **notarized releases**. It requires the following credentials.
+
+For notarized GitHub downloads, configure an Apple Developer ID Application certificate and notarization in the repository's Actions secrets. Set `MAC_CERTS` to the exported certificate and private key in a base64-encoded `.p12`, and set its password in `MAC_CERTS_PASSWORD`. Set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` for notarization. Apple notarization supports distribution directly from GitHub. [Apple Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+
+Use the workflow's default manual run to verify source without signing credentials. To publish, select **Build and publish a notarized GitHub release** and enter a tag that matches the package version. Publication through this workflow requires a stapled notarization ticket and a passed Gatekeeper assessment for the app inside each DMG and ZIP. Local development builds can use ad-hoc signing.
 
 ## Troubleshooting
 

@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://lucaf.me/DroneLab/"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: lucaf.me/DroneLab/" /></a>
-  <a href="https://lucaf.me/DroneLab/download/"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
+  <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
   <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：104 款仿真机型" />
   <img src="docs/assets/badges/earth-zh.svg" alt="真实世界: 3D 地球取景" />
   <img src="docs/assets/badges/lucia-zh.svg" alt="AI 副驾驶: Lucia" />
@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://lucaf.me/DroneLab/"><strong>🚀 打开在线工作室</strong></a> &nbsp;·&nbsp;
-  <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
   <a href="docs/assets/dronelab-showcase.gif"><strong>🎬 观看工作室演示</strong></a>
 </p>
 
@@ -91,28 +91,32 @@
 
 ---
 
-## 🚀 60 秒快速起飞
+## 🚀 快速开始
 
-选择最适合你的方式，无需复杂配置，立刻开飞。
+直接[打开网页版](https://lucaf.me/DroneLab/)，或安装桌面应用，使用本地仿真引擎。
 
-### 方式一：浏览器直接体验 *（最快）*
+### 安装 Mac 版 DroneLab
 
-直接打开 **[lucaf.me/DroneLab/](https://lucaf.me/DroneLab/)**，无需任何安装，立刻在浏览器中试飞默认 X500 无人机。
+**v1.4.1 社区版** · 适用于 macOS 12 及以上版本 · [发布说明](docs/releases/v1.4.1.md)
 
-### 方式二：原生 Mac 桌面应用 *（本地高性能推荐）*
+**直接下载** &nbsp; [通用版 DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple 芯片版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel 版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
 
-适用于 macOS 12 及以上系统，支持 Apple 芯片和 Intel 芯片。应用内置仿真引擎。
+打开 DMG，将 **DroneLab** 拖入「应用程序」，再从访达启动。三种方式安装的应用均使用临时签名，尚未经过 Apple 公证，macOS 可能会阻止首次启动。请参阅[校验与首次启动指南](docs/DESKTOP.md)。
 
-源码版本 **v1.4.1** · [发布说明](docs/releases/v1.4.1.md)
+**Homebrew**
 
-[检查可用的 macOS 安装包](https://lucaf.me/DroneLab/download/)。下载页会在通过签名检查的版本发布后提供通用版及分架构安装包。若页面仍提示等待发布，可先使用网页版。
+```bash
+brew tap lucialuka/dronelab https://github.com/lucialuka/DroneLab.git
+brew install --cask lucialuka/dronelab/dronelab
+```
 
-<details>
-<summary><strong>安装与更新</strong></summary>
+**curl** · 无需管理员权限，安装到 `~/Applications`。[查看安装脚本](scripts/install-macos.sh)。
 
-打开 DMG 并将 DroneLab 拖入「应用程序」。之后在应用内选择 **Check for Updates**，再选择 **Update and Restart**。详见 [macOS 安装与验证指南](docs/DESKTOP.md)。
-</details>
+```bash
+curl -fsSL https://raw.githubusercontent.com/lucialuka/DroneLab/v1.4.1/scripts/install-macos.sh | /bin/bash
+```
 
+已安装的用户可以在应用内选择 **DroneLab → Check for Updates → Update and Restart** 完成更新，并保留工作区。
 
 ---
 

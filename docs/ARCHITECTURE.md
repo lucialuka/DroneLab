@@ -7,7 +7,7 @@ This page holds the engine, studio, and runtime map that used to sit in the root
 <!-- readme-skill:begin runtime -->
 ## Runtime pieces
 
-- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.3.0`. Minimum macOS version in the packager config: `12.0.0`.
+- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.4.1`. Minimum macOS version in the packager config: `12.0.0`.
 - **`backend/`** — FastAPI service. Local `./start.sh` binds it to `127.0.0.1:8420`. The desktop app uses `backend.desktop_server` on loopback, preferring port `47821`.
 - **`frontend/`** — Vite + React 19 + TypeScript + Three.js studio. Local `./start.sh` serves it at `127.0.0.1:5173` and proxies `/api` and `/ws` to port `8420`.
 - **Hosted studio** — `https://dronelab-web.lucaf.me` serves the UI and API from the same origin. See [`DEPLOYMENT.md`](DEPLOYMENT.md).
@@ -51,7 +51,7 @@ Keyboard flight lives in `frontend/src/hooks/useKeyboardControl.ts`: `WASD` or a
 | --- | --- |
 | `backend/physics/` | 6-DoF RK4 with stage-timed rotor speeds, timestamped observation delivery, swept obstacle contact, mixer, sensors, and per-rotor ground effect |
 | `backend/catalog/` | Robot catalog and Warehouse, CAD/robotics importer, URDF export, PDF/TXT manual extraction |
-| `backend/gis/` | Six curated presets plus real-world terrain, imagery, and OSM features |
+| `backend/gis/` | Eight curated presets (including bathymetry/marine worlds) plus real-world terrain, imagery, and OSM features |
 | `backend/rl/` | PPO / SAC / TD3 / BC+DAgger, dataset export, SSH runner |
 | `backend/ai/` | Lucia tools, provider routing, optional hosted relay |
 
@@ -67,7 +67,7 @@ Health check: `GET /api/health`. Local telemetry socket: `ws://127.0.0.1:8420/ws
 <!-- readme-skill:begin worlds -->
 ## Worlds
 
-`backend/gis/presets.py` ships six presets:
+`backend/gis/presets.py` ships eight presets:
 
 1. Alpine Canyon and River
 2. Urban Skyscraper Corridor
@@ -75,6 +75,8 @@ Health check: `GET /api/health`. Local telemetry socket: `ws://127.0.0.1:8420/ws
 4. Industrial Warehouse Course
 5. Coastal Harbor (Water + Wind)
 6. Mojave Desert Test Range
+7. Deep Sea Submarine Canyon & Reef (Monterey Submarine Canyon, CA)
+8. Smart City AV & Humanoid District (Metropolitan AV District, Tokyo)
 
 Real-world builds follow [`REALWORLD_CONTRACT.md`](REALWORLD_CONTRACT.md). The backend repairs locally unsupported peaks and pits in elevation tiles before it resamples the terrain and drapes roads. The renderer and flight physics use the same saved heightfield. The backend proxies photorealistic 3D tiles when `GOOGLE_MAPS_API_KEY` is configured and keeps that key on the server.
 <!-- readme-skill:end worlds -->
