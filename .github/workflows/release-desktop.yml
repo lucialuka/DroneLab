@@ -2,12 +2,22 @@ name: Release DroneLab Desktop (macOS)
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - "desktop/**"
+      - ".github/workflows/release-desktop.yml"
     tags:
       - "desktop-v*"
   workflow_dispatch:
     inputs:
+      publish:
+        description: "Build and publish a notarized GitHub release"
+        type: boolean
+        required: false
+        default: false
       release_tag:
-        description: "Release tag (e.g. desktop-v1.2.1 or desktop-v1.2.1-beta.1)"
+        description: "Existing desktop release tag to publish"
         required: false
         default: ""
       prerelease:
@@ -17,18 +27,89 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-macos:
-    name: Build & Publish macOS (arm64 + x64)
-    runs-on: macos-15
+  verify:
+    name: Verify desktop source and release inputs
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     defaults:
       run:
         working-directory: desktop
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.publish && inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Typecheck and test desktop source
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Check release tag and signing credentials
+        if: github.ref_type == 'tag' || inputs.publish
+        id: meta
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          CSC_LINK: ${{ secrets.MAC_CERTS }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$RELEASE_TAG" != "desktop-v$version" ]]; then
+            echo "::error::Release tag must match the desktop package version, desktop-v$version."
+            exit 1
+          fi
+
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Configure the Developer ID and Apple notarization secrets described in docs/DESKTOP.md."
+              exit 1
+            fi
+          done
+
+          prerelease=false
+          if [[ "$PRERELEASE" == true || "$version" == *-* ]]; then
+            prerelease=true
+          fi
+          {
+            echo "tag=$RELEASE_TAG"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    name: Build and publish notarized macOS installers
+    needs: verify
+    if: github.ref_type == 'tag' || inputs.publish
+    runs-on: macos-26
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -39,19 +120,12 @@ jobs:
             desktop/package-lock.json
             frontend/package-lock.json
 
-      - name: Install desktop dependencies
-        run: npm ci
-
-      - name: Typecheck & Unit Tests
-        run: |
-          npm run typecheck
-          npm test
-
       - name: Build bundled engines (Apple Silicon and Intel)
         env:
           # Set as a repository variable to choose the server behind free Lucia.
           DRONELAB_LUCIA_RELAY_URL: ${{ vars.DRONELAB_LUCIA_RELAY_URL }}
         run: |
+          npm ci
           npm run build
           arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
           node scripts/build-engine.mjs --arch arm64
@@ -59,23 +133,42 @@ jobs:
 
       - name: Build & Package macOS DMG + ZIP (arm64 & x64)
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          MAC_CERTS: ${{ secrets.MAC_CERTS }}
-          MAC_CERTS_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "true"
+          CSC_LINK: ${{ secrets.MAC_CERTS }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node scripts/package-mac.mjs --mac dmg zip --arm64 --x64 --publish never
+
+      - name: Assess distributable apps with Gatekeeper
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          # Missing secrets arrive as empty strings. Leave CSC_LINK unset so
-          # electron-builder does not treat the checkout as a certificate file.
-          if [ -n "$MAC_CERTS" ]; then
-            export CSC_LINK="$MAC_CERTS"
-            export CSC_KEY_PASSWORD="$MAC_CERTS_PASSWORD"
-            export CSC_IDENTITY_AUTO_DISCOVERY=true
-          else
-            unset CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-          fi
-          node scripts/package-mac.mjs --mac dmg zip --arm64 --x64 --publish never
+          scratch=$(mktemp -d)
+          mount_dir="$scratch/dmg"
+          mkdir "$mount_dir"
+          trap 'hdiutil detach "$mount_dir" >/dev/null 2>&1 || true; rm -rf "$scratch"' EXIT
+
+          verify_app() {
+            codesign --verify --deep --strict "$1"
+            xcrun stapler validate "$1"
+            spctl --assess --type execute --ignore-cache --verbose "$1"
+            test -x "$1/Contents/Resources/dronelab-swap-app"
+            sh -n "$1/Contents/Resources/install-update.sh"
+          }
+
+          for arch in arm64 x64 universal; do
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "release/DroneLab-$RELEASE_VERSION-$arch.dmg"
+            verify_app "$mount_dir/DroneLab.app"
+            hdiutil detach "$mount_dir"
+          done
+
+          for arch in arm64 x64; do
+            mkdir "$scratch/$arch"
+            ditto -x -k "release/DroneLab-$RELEASE_VERSION-$arch-mac.zip" "$scratch/$arch"
+            verify_app "$scratch/$arch/DroneLab.app"
+          done
 
       - name: Create stable download aliases & SHA256SUMS.txt
         run: |
@@ -83,46 +176,28 @@ jobs:
           cd release
           cp "DroneLab-${VERSION}-arm64.dmg" "DroneLab-macOS-arm64.dmg"
           cp "DroneLab-${VERSION}-x64.dmg" "DroneLab-macOS-x64.dmg"
+          cmp "DroneLab-${VERSION}-universal.dmg" "DroneLab-macOS-universal.dmg"
           shasum -a 256 *.dmg *.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
 
-      - name: Determine release tag & prerelease flag
-        id: meta
+      - name: Locate release notes
+        id: notes
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
-            TAG="${{ inputs.release_tag }}"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            TAG="desktop-v${VERSION}"
-          fi
-
-          IS_PRE="false"
-          if [ "${{ inputs.prerelease }}" = "true" ] || [[ "$TAG" == *-* && "$TAG" != desktop-v[0-9]*.[0-9]*.[0-9]* ]]; then
-            IS_PRE="true"
-          fi
-          # Any semver prerelease suffix after desktop-vX.Y.Z- (e.g. desktop-v1.2.1-beta.1)
-          if [[ "$TAG" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
-            IS_PRE="true"
-          fi
-
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
-          NOTES="docs/releases/v${VERSION}.md"
-          if [ -f "../${NOTES}" ]; then
-            echo "notes_path=${NOTES}" >> "$GITHUB_OUTPUT"
+          notes="docs/releases/v$RELEASE_VERSION.md"
+          if [ -f "../$notes" ]; then
+            echo "path=$notes" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: DroneLab Desktop v${{ steps.meta.outputs.version }} (macOS)
-          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          body_path: ${{ steps.meta.outputs.notes_path }}
-          generate_release_notes: ${{ steps.meta.outputs.notes_path == '' }}
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: DroneLab Desktop v${{ needs.verify.outputs.version }} (macOS)
+          prerelease: ${{ needs.verify.outputs.prerelease == 'true' }}
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.path == '' }}
+          fail_on_unmatched_files: true
           files: |
             desktop/release/*.dmg
             desktop/release/*.zip
