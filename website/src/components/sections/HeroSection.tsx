@@ -87,7 +87,7 @@ export function HeroSection({
             Fly, train, and reshape robots in a living 3D studio.
           </h1>
           <p className="max-w-3xl font-serif text-[clamp(1.15rem,1.65vw,1.38rem)] leading-[1.52] font-normal text-ink-secondary text-pretty">
-            Explore DroneLab on macOS or launch the live Web Studio at{' '}
+            6-DoF robotics physics, 3D Earth bathymetry, and online RL — macOS &amp;{' '}
             <a
               href={STUDIO_URL}
               target="_blank"
@@ -95,8 +95,8 @@ export function HeroSection({
               className="underline decoration-current/35 underline-offset-4 transition-colors hover:text-ink hover:decoration-current"
             >
               dronelab-web.lucaf.me
-            </a>{' '}
-            — 104 airframes, real Earth bathymetry, online RL, and Lucia AI.
+            </a>
+            .
           </p>
         </div>
 
@@ -168,7 +168,7 @@ export function HeroSection({
             onClick={() => onNavigateSection('demo')}
             className="group inline-flex cursor-pointer items-center gap-2 rounded-full py-1.5 font-sans text-[0.95rem] font-medium text-ink-secondary transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
           >
-            <span>Explore studio demo</span>
+            <span>Demo</span>
             <HugeiconsIcon
               icon={ArrowDown01Icon}
               strokeWidth={1.8}

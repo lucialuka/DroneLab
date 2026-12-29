@@ -50,9 +50,9 @@ const INSTALL_TABS = [
 ]
 
 const ARCH_DESCRIPTIONS: Record<ReleaseArch, string> = {
-  universal: 'Works on both Apple silicon and Intel Macs in a single disk image.',
-  arm64: 'Smallest native download for M1, M2, M3, and M4 Macs.',
-  x64: 'Native x86_64 disk image for Intel-based Mac hardware.',
+  universal: 'Apple silicon + Intel Macs',
+  arm64: 'M1–M4 smallest native build',
+  x64: 'Native x86_64 Intel Macs',
 }
 
 const ARCH_ORDER: readonly ReleaseArch[] = ['universal', 'arm64', 'x64']
@@ -122,9 +122,8 @@ export function DownloadSection({
             >
               Download DroneLab for Mac.
             </h2>
-            <p className="font-serif text-[1.2rem] leading-[1.6] text-ink-secondary sm:text-[1.32rem]">
-              Every download resolves to the latest macOS release binary and begins immediately in
-              your browser — no redirects to release index pages.
+            <p className="font-serif text-[1.15rem] leading-[1.5] text-ink-secondary sm:text-[1.28rem]">
+              Latest macOS DMG — starts directly in your browser.
             </p>
           </div>
 
@@ -263,50 +262,51 @@ export function DownloadSection({
               })}
             </div>
 
-            {/* Community ad-hoc signing note */}
-            <GlassCard live className="p-6 !text-ink sm:p-7">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-5">
-                <span
-                  aria-hidden="true"
-                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-current/8"
-                >
-                  <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.8} className="size-5" />
-                </span>
-                <div className="flex flex-col gap-2">
-                  <h3 className="font-serif text-[1.35rem] leading-[1.2] font-normal">
-                    macOS 12+ community build · verify before first launch
-                  </h3>
-                  <p className="font-serif text-[1.02rem] leading-[1.6] opacity-85">
-                    DroneLab v{release.version} desktop binaries are ad-hoc signed and not yet
-                    Apple-notarized. Verify the digest against{' '}
-                    <a
-                      href={release.checksumsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline decoration-current/40 underline-offset-4 hover:decoration-current"
-                    >
-                      SHA256SUMS.txt
-                    </a>{' '}
-                    and review first-launch approval steps in{' '}
-                    <a
-                      href={`${REPO_URL}/blob/main/docs/DESKTOP.md`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline decoration-current/40 underline-offset-4 hover:decoration-current"
-                    >
-                      docs/DESKTOP.md
-                    </a>
-                    . Not on macOS? Launch the browser studio at{' '}
-                    <a
-                      href={STUDIO_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline decoration-current/40 underline-offset-4 hover:decoration-current"
-                    >
-                      dronelab-web.lucaf.me
-                    </a>
-                    .
-                  </p>
+            {/* Single-row signing verification bar */}
+            <GlassCard live className="px-5 py-4 !text-ink sm:px-6">
+              <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+                <div className="flex items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-current/8"
+                  >
+                    <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.8} className="size-4" />
+                  </span>
+                  <span className="font-sans text-[0.95rem] font-semibold">
+                    Ad-hoc signed · macOS 12+
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-sans text-[0.9rem]">
+                  <a
+                    href={release.checksumsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline decoration-current/40 underline-offset-4 hover:decoration-current"
+                  >
+                    SHA256SUMS.txt
+                  </a>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
+                  </span>
+                  <a
+                    href={`${REPO_URL}/blob/main/docs/DESKTOP.md`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline decoration-current/40 underline-offset-4 hover:decoration-current"
+                  >
+                    First-launch guide
+                  </a>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
+                  </span>
+                  <a
+                    href={STUDIO_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline decoration-current/40 underline-offset-4 hover:decoration-current"
+                  >
+                    Web Studio
+                  </a>
                 </div>
               </div>
             </GlassCard>
@@ -321,9 +321,9 @@ export function DownloadSection({
                   <h3 className="font-serif text-[1.45rem] leading-[1.2] font-normal">
                     Install via Homebrew Cask
                   </h3>
-                  <p className="font-serif text-[1.05rem] opacity-80">
-                    Verifies the SHA-256 digest automatically before installing DroneLab into{' '}
-                    <code className="font-mono text-[0.9rem]">/Applications</code>.
+                  <p className="font-serif text-[1.02rem] opacity-80">
+                    SHA-256 verified install into{' '}
+                    <code className="font-mono text-[0.875rem]">/Applications</code>.
                   </p>
                 </div>
                 <GlassButton
@@ -357,9 +357,8 @@ export function DownloadSection({
                   <h3 className="font-serif text-[1.45rem] leading-[1.2] font-normal">
                     Install with SHA-256 verification script
                   </h3>
-                  <p className="font-serif text-[1.05rem] opacity-80">
-                    Fetches {release.tag}, detects your Mac architecture, verifies SHA-256, and
-                    installs cleanly.
+                  <p className="font-serif text-[1.02rem] opacity-80">
+                    Detects arch, verifies SHA-256, installs {release.tag}.
                   </p>
                 </div>
                 <GlassButton

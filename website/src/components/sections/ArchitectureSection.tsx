@@ -4,6 +4,7 @@ import {
   GlassAccordionItem,
   GlassAccordionTrigger,
 } from '@/components/liquid-glass/glass-accordion'
+import { SystemArchitectureVisual } from '@/components/sections/SystemArchitectureVisual'
 import { ARCHITECTURE_ITEMS } from '@/data/siteContent'
 
 export function ArchitectureSection() {
@@ -11,10 +12,11 @@ export function ArchitectureSection() {
     <section
       id="architecture"
       aria-labelledby="architecture-heading"
-      className="relative z-10 px-5 py-24 sm:px-8 sm:py-32"
+      className="relative z-10 px-5 py-20 sm:px-8 sm:py-28"
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 sm:gap-14">
-        <div className="relative flex max-w-3xl flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 sm:gap-12">
+        {/* Compact header — zero intro paragraph */}
+        <div className="relative flex max-w-3xl flex-col gap-3">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -inset-x-6 -inset-y-6 -z-10 rounded-[32px]"
@@ -25,56 +27,49 @@ export function ArchitectureSection() {
           />
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center rounded-full bg-[#a64a2a] px-3 py-1 font-sans text-[0.875rem] leading-none font-semibold text-[#faf6ed] dark:bg-[#d97757] dark:text-[#000000]">
-              RL
+              Engine
             </span>
             <span className="font-sans text-[0.95rem] font-medium text-ink-secondary">
-              Engine &amp; architecture
+              6-DoF · GIS · RL
             </span>
           </div>
           <h2
             id="architecture-heading"
-            className="font-serif text-[clamp(2.25rem,4.4vw,3.6rem)] leading-[1.08] font-normal tracking-[-0.025em] text-ink"
+            className="font-serif text-[clamp(2.25rem,4.4vw,3.5rem)] leading-[1.06] font-normal tracking-[-0.025em] text-ink"
           >
-            Designed from physics up, verifiable down to the checksum.
+            Physics to policy.
           </h2>
-          <p className="font-serif text-[1.2rem] leading-[1.6] text-ink-secondary sm:text-[1.32rem]">
-            Inspect how DroneLab couples its fixed-step 6-DoF solver, shared GIS heightfields,
-            bathymetric ocean model, online reinforcement learning loop, and desktop packaging.
-          </p>
         </div>
 
+        {/* Full-width interactive system dataflow diagram */}
+        <SystemArchitectureVisual />
+
+        {/* Compact 4-item spec accordion (starts collapsed) */}
         <div className="max-w-4xl">
-          <GlassAccordion variant="tiles" defaultValue={['physics']} collapsible>
+          <GlassAccordion variant="tiles" collapsible>
             {ARCHITECTURE_ITEMS.map((item) => (
               <GlassAccordionItem key={item.id} value={item.id} className="py-2 !text-ink">
-                <GlassAccordionTrigger className="!py-4 !font-serif !text-[1.35rem] !leading-[1.25] !font-normal !no-underline hover:!opacity-90 sm:!text-[1.55rem]">
+                <GlassAccordionTrigger className="!py-4 !font-serif !text-[1.35rem] !leading-[1.25] !font-normal !no-underline hover:!opacity-90 sm:!text-[1.5rem]">
                   <span className="flex flex-col items-start gap-1 pr-4">
                     <span>{item.title}</span>
-                    <span className="font-sans text-[0.92rem] font-medium opacity-75">
+                    <span className="font-mono text-[0.8125rem] font-medium opacity-75">
                       {item.subtitle}
                     </span>
                   </span>
                 </GlassAccordionTrigger>
                 <GlassAccordionContent className="!pb-5">
-                  <div className="flex flex-col gap-4 pt-1">
-                    <p className="font-serif text-[1.12rem] leading-[1.65] opacity-90 sm:text-[1.18rem]">
-                      {item.body}
-                    </p>
-                    <ul className="flex flex-col gap-2.5 border-t border-current/12 pt-4">
-                      {item.highlights.map((highlight) => (
-                        <li
-                          key={highlight}
-                          className="flex items-start gap-3 font-serif text-[1rem] leading-[1.55] opacity-85"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="mt-2.5 size-1.5 shrink-0 rounded-full bg-accent"
-                          />
-                          <span>{highlight}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  <dl className="grid grid-cols-1 gap-4 border-t border-current/12 pt-4 sm:grid-cols-2">
+                    {item.specs.map((spec) => (
+                      <div key={spec.k} className="flex flex-col gap-1">
+                        <dt className="font-mono text-[0.8125rem] leading-none font-medium opacity-75">
+                          {spec.k}
+                        </dt>
+                        <dd className="font-serif text-[1.08rem] leading-[1.35]">
+                          {spec.v}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
                 </GlassAccordionContent>
               </GlassAccordionItem>
             ))}

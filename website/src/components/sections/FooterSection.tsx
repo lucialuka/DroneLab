@@ -59,11 +59,6 @@ export function FooterSection({
               </span>
             </div>
 
-            <p className="font-serif text-[1.08rem] leading-[1.58] text-ink-secondary">
-              A 3D robotics, marine survey, and online reinforcement learning studio for macOS and
-              the browser.
-            </p>
-
             <p className="font-sans text-[0.92rem] leading-[1.55] text-ink-muted">
               Project page ·{' '}
               <span className="text-ink-secondary">lucaf.me/DroneLab</span>
