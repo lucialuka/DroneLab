@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { waveVector, waveShader } from '@/realworld/oceanWave'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
@@ -185,6 +186,30 @@ function createIncidentVisual(inc: ActiveIncidentRuntime, frameIdx: number): Inc
     warnRing.rotation.x = Math.PI / 2
     group.add(warnRing)
     vortexRing = warnRing
+  } else if (type === 'fish_school') {
+    const silver = new THREE.MeshStandardMaterial({ color: 0x94c9da, metalness: .25, roughness: .3 })
+    const fin = new THREE.MeshStandardMaterial({ color: 0x24697c, side: THREE.DoubleSide })
+    const bodyGeo = new THREE.SphereGeometry(1, 14, 9)
+    const tailGeo = new THREE.BufferGeometry()
+    tailGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+      0,0,0, -.65,.42,0, -.46,0,0, 0,0,0, -.46,0,0, -.65,-.42,0,
+    ], 3))
+    for (let i = 0; i < 18; i++) {
+      const fish = new THREE.Group()
+      const body = new THREE.Mesh(bodyGeo, silver)
+      body.scale.set(1,.29,.17)
+      const tail = new THREE.Mesh(tailGeo, fin)
+      tail.position.x = -.82
+      const dorsal = new THREE.Mesh(new THREE.ConeGeometry(.19,.29,4),fin)
+      dorsal.position.y = .32
+      dorsal.rotation.z = .58
+      fish.add(body, tail, dorsal)
+      fish.scale.setScalar(Math.min(.21, radius * .13) * (.8 + i%4*.11))
+      const a = i * 2.4, r = Math.sqrt((i+.5) / 18) * radius * .78
+      fish.position.set(Math.cos(a)*r, Math.sin(a*3.41)*radius*.31, Math.sin(a)*r)
+      fish.userData.initialY = fish.position.y
+      group.add(fish)
+    }
   } else if (type === 'bird_strike') {
     const birdMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5, metalness: 0.1 })
     const body = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.34, radius * 1.35, 10), birdMat)
@@ -246,7 +271,7 @@ function createIncidentVisual(inc: ActiveIncidentRuntime, frameIdx: number): Inc
       }),
     )
     trailLine.frustumCulled = false
-  } else if (type === 'wind_gust') {
+  } else if (type === 'wind_gust' || type === 'current_surge') {
     const vortex = new THREE.Group()
     for (let i = 0; i < 4; i++) {
       const r = radius * (0.7 + i * 0.25)
@@ -492,7 +517,7 @@ function createSubseaSeafloorMaterial(
   })
 }
 
-function createSnellWaterMaterial(sunDir: THREE.Vector3, waterLevel: number): THREE.ShaderMaterial {
+function createSnellWaterMaterial(sunDir: THREE.Vector3, waterLevel: number, wave: THREE.Vector4): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     name: 'DroneLabSnellWater',
     transparent: true,
@@ -504,22 +529,18 @@ function createSnellWaterMaterial(sunDir: THREE.Vector3, waterLevel: number): TH
       uCamPos: { value: new THREE.Vector3() },
       uFlowDir: { value: new THREE.Vector2(1.0, 0.25) },
       uWaterLevel: { value: waterLevel },
+      uWave: { value: wave },
       uMode: { value: 0 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
-      uniform vec2 uFlowDir;
+      ${waveShader}
       varying vec3 vWorldPos;
       varying vec2 vUv;
       void main() {
         vUv = uv;
-        vec3 pos = position;
-        vec4 wp0 = modelMatrix * vec4(pos, 1.0);
-        float w1 = sin(dot(wp0.xz, vec2(0.24, 0.13)) + uTime * 1.45) * 0.10;
-        float w2 = sin(dot(wp0.xz, vec2(-0.18, 0.31)) - uTime * 1.9) * 0.07;
-        float w3 = sin(dot(wp0.xz, normalize(uFlowDir) * 0.58) - uTime * 2.4) * 0.04;
-        pos.z += w1 + w2 + w3;
-        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        wp.y += elevation(wp.xz);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -528,6 +549,7 @@ function createSnellWaterMaterial(sunDir: THREE.Vector3, waterLevel: number): TH
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform vec3 uCamPos;
+      ${waveShader}
       uniform float uWaterLevel;
       uniform int uMode;
       varying vec3 vWorldPos;
@@ -537,10 +559,11 @@ function createSnellWaterMaterial(sunDir: THREE.Vector3, waterLevel: number): TH
         vec2 p = vWorldPos.xz;
         float nx = cos(p.x * 0.42 + uTime * 1.6) * 0.11 + cos(p.y * 0.72 - uTime * 2.0) * 0.06;
         float nz = sin(p.y * 0.48 - uTime * 1.5) * 0.11 + sin(p.x * 0.78 + uTime * 2.2) * 0.06;
-        vec3 N = normalize(vec3(nx, 1.0, nz));
+        vec2 slope = waveNormal(p);
+        vec3 N = normalize(vec3(nx + slope.x, 1.0, nz + slope.y));
         vec3 L = normalize(uSunDir);
 
-        bool isUnderWater = (!gl_FrontFacing) || (uCamPos.y < vWorldPos.y);
+        bool isUnderWater = uCamPos.y < vWorldPos.y;
         if (isUnderWater) {
           vec3 rayUp = normalize(vWorldPos - uCamPos);
           vec3 nUnder = normalize(vec3(-nx * 0.65, 1.0, -nz * 0.65));
@@ -731,7 +754,7 @@ export function buildWorldRig(
   const bathyMeta = meta?.bathymetry as Record<string, unknown> | undefined
   const urbanMeta = meta?.urban_profile as Record<string, unknown> | undefined
   const isDeepSeaTrench =
-    env.id === 'deep_sea_trench' || String(bathyMeta?.domain ?? '').toLowerCase() === 'marine'
+    env.source !== 'real_world_map' && (env.id === 'deep_sea_trench' || bathyMeta?.domain === 'marine')
   const isMetropolisDistrict =
     env.id === 'metropolis_av_district' ||
     (String(urbanMeta?.complexity_tier ?? '') === 'dense_urban' && env.source === 'preset')
@@ -986,8 +1009,8 @@ export function buildWorldRig(
   const waterMats: THREE.ShaderMaterial[] = []
   const zones = env.water_zones ?? []
   const makeWaterMat = (levelM: number) =>
-    isDeepSeaTrench
-      ? createSnellWaterMaterial(palette.sunDir, levelM)
+    isDeepSeaTrench || env.id === 'coastal_harbor'
+      ? createSnellWaterMaterial(palette.sunDir, levelM, waveVector(env.physics))
       : createWaterMaterial(palette.sunDir)
 
   if (zones.length > 0) {
@@ -999,7 +1022,7 @@ export function buildWorldRig(
       mat.uniforms.uFlowDir.value.set(flowX || 1, flowZ)
       const sx = Math.max(8, wz.size[0] ?? 60)
       const sy = Math.max(8, wz.size[1] ?? 20)
-      const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(sx, sy, 28, 28), mat)
+      const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(sx, sy, mat.uniforms.uWave ? 120 : 28, mat.uniforms.uWave ? 120 : 28), mat)
       wMesh.rotation.x = -Math.PI / 2
       wMesh.position.set(wz.center[0] ?? 0, levelM, -(wz.center[1] ?? 0))
       root.add(wMesh)
@@ -1010,7 +1033,7 @@ export function buildWorldRig(
     const size = Math.max(60, env.terrain?.size_m ?? 200)
     const levelM = env.physics.water_level_m ?? 0
     const mat = makeWaterMat(levelM)
-    const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size, 32, 32), mat)
+    const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size, isDeepSeaTrench ? 120 : 32, isDeepSeaTrench ? 120 : 32), mat)
     wMesh.rotation.x = -Math.PI / 2
     wMesh.position.set(0, levelM, 0)
     root.add(wMesh)
@@ -1307,6 +1330,14 @@ export function buildWorldRig(
           vis.vortexRing.rotation.z = elapsed * 2.5
           vis.vortexRing.scale.setScalar(1 + 0.18 * Math.sin(elapsed * 10))
         }
+      } else if (vis.type === 'fish_school') {
+        const dir = enuToThree(inc.velocity ?? [1,0,0])
+        if (dir.lengthSq() > .001) vis.group.quaternion.setFromUnitVectors(new THREE.Vector3(1,0,0), dir.normalize())
+        vis.group.children.forEach((fish, i) => {
+          fish.position.y = fish.userData.initialY + .06 * Math.sin(elapsed*2 + i)
+          fish.rotation.y = .16 * Math.sin(elapsed*5 + i)
+          fish.children[1].rotation.y = .61 * Math.sin(elapsed*13 + i*2.5)
+        })
       } else if (vis.type === 'bird_strike') {
         const vel = (inc.velocity as number[] | undefined) ?? [-1, 0, 0]
         const dir = enuToThree(vel)
@@ -1336,7 +1367,7 @@ export function buildWorldRig(
           vis.trailLine.geometry.setDrawRange(0, count)
           attr.needsUpdate = true
         }
-      } else if (vis.type === 'wind_gust' && vis.vortexRing) {
+      } else if ((vis.type === 'wind_gust' || vis.type === 'current_surge') && vis.vortexRing) {
         vis.vortexRing.rotation.y += dt * 4.5
       } else if (vis.type === 'gps_jamming' && vis.vortexRing) {
         vis.vortexRing.rotation.y += dt * 1.1

@@ -48,7 +48,7 @@ export interface ModelFitEvaluation {
 }
 
 const MAX_MODEL_PARAMS = 2_000_000_000
-const NON_AERIAL_CATEGORIES = new Set(['ugv_rover', 'quadruped', 'humanoid', 'auv_underwater'])
+const NON_AERIAL_CATEGORIES = new Set(['ugv_rover', 'quadruped', 'humanoid', 'auv_underwater', 'usv_surface'])
 const FIT_LABELS: Record<FitLevel, 'Fit' | 'Barely Fit' | 'Not Fit'> = {
   fit: 'Fit',
   barely_fit: 'Barely Fit',
@@ -259,7 +259,7 @@ export function computeOfflineEarthThermal(params: {
     elevation_m: Math.round(elevation_m),
     location_name: params.location_name || `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`,
     biome,
-    source: 'physics-isa',
+    source: 'physics_climate_fallback',
     ambient_temp_c,
     humidity_pct,
     pressure_hpa,

@@ -1,32 +1,59 @@
 # Marine simulation and training
 
-## Open a dive
+## Run a survey
 
-1. Choose a marine robot in **Device → Warehouse**. Use the robot's depth rating when choosing a site.
-2. For an offline run, choose **Deep Sea Submarine Canyon & Reef** in **World**. For a geographic scene, open the globe picker, choose **Marine**, and select a site. **Use marine survey data** is selected for marine places. You can also select it for a custom offshore box.
-3. Use **Seafloor** to orbit the reconstructed bathymetry with the water surface hidden. Use **Orbit**, **Chase**, or **FPV** to inspect the vehicle and water column. The offline canyon has synthetic structures and relief for local trials. Real-world bathymetry represents elevation samples, with coverage and detail varying by source.
-4. Start **Marine Bathymetry Navigation** in **Model**. The HUD reports pressure depth, bottom-lock clearance, and sonar returns. A dash for clearance indicates loss of bottom lock. W/S commands surge, A/D commands sway, Space/Shift commands heave, and Q/E commands yaw.
+1. In **Device → Warehouse → Marine**, choose **BlueBoat** for a surface survey or **Slocum G3** for a deep dive. Open **Marine** to set displacement, payload, drag, added mass and the controls available to the vehicle. **Apply marine settings** updates the engine.
+2. In **World**, open the 3D globe, choose **Marine → Monterey Submarine Canyon**, select a local season and keep **Use marine survey data** enabled. Load the selection at its default size. **Deep Sea Submarine Canyon & Reef** and **Coastal Harbor** are synthetic alternatives.
+3. **Seafloor** opens a cutaway. Drag to rotate and scroll to zoom. The outline marks sea level, the depth scale is in metres and the sides show the edge of the sampled terrain. **Orbit** returns to the vehicle. Camera changes leave the physics unchanged.
+4. In **World → Location**, change the local season to reload regional defaults. To run a controlled experiment, edit east and north flow, upwelling, surface temperature, salinity and wave settings, then choose **Apply sea state**. A later season change recalculates those defaults.
+5. In **World → Hazards**, enable a fish school or trigger a current surge. Start a preview or run **Marine Bathymetry Navigation** in **Model**. Use **M** for manual control.
 
-## Bathymetry and geographic coverage
+![Monterey Canyon in Seafloor view, with measured heights, a depth scale and a sea-level outline](assets/monterey-seafloor.png)
 
-A marine build checks GMRT's masked multibeam GeoTIFF for WGS84 georeferencing, samples it onto the scene grid, and fills gaps from the AWS Terrarium bathymetry available for the bounds. The pipeline preserves terrestrial elevations, blends overlapping sources at seams, and keeps the raster aligned in local east, north, up coordinates. The viewport, contact solver, and simulated acoustic rays read that raster. Rebuild earlier cached areas to request the new data. [GMRT GridServer](https://www.gmrt.org/services/gridserverinfo.php) · [Scene contract](REALWORLD_CONTRACT.md)
+## Vehicles and controls
 
-The **Marine Bathymetry** card reports regional coverage and source spacing where available. A 2 m simulation grid can sample a 50 m survey raster. That spacing still limits which features the scene can resolve. Open-ocean chart imagery serves as visual context. Water temperature, current and optical attenuation are modeled from scene settings. Import surveyed obstacle geometry separately if a mission depends on small structures.
+The catalog has 15 marine vehicles. The models approximate each platform's geometry and control layout. Mass, usable energy, thrust and hydrodynamic coefficients are editable engineering estimates. Check them against the specific vehicle before comparing simulations with field logs.
 
-Space below marine vehicles can extend much farther than their depth rating or acoustic range. Geographic episodes choose a nearby navigable water column and lay out local waypoints within the modeled hull limit. A deeper-rated vehicle or a shallower site is needed to practise bottom tracking where the seabed is beyond DVL range.
+| Type | Catalog entries | Manual control |
+| --- | --- | --- |
+| Twin-hull surface vessel | BlueBoat, Heron, Otter, WAM-V 16 | W/S for surge, A/D or Q/E for differential steering |
+| Single-hull surface vessel | SL40, Z-Boat 1800 | Same twin-screw mixer and waterline controls |
+| Inspection ROV | BlueROV2 Standard and Heavy, CHASING M2 Pro, Blueye X3, FIFISH V6 | W/S for surge, A/D for sway, Space/Shift for heave, Q/E for yaw |
+| Survey AUV | REMUS 100, Iver3 | W/S for the stern screw, Space/Shift for pitch planes, A/D or Q/E for the rudder |
+| Buoyancy glider | Slocum G3, Seaglider | Space/Shift for pump and trim, A/D or Q/E for steering. Build speed before turning |
 
-## Vehicle and sensor model
+Surface vessels use GNSS, speed over ground, range rays and a downward depth sounder. The HUD shows immersed volume. Adjust displacement or reduce payload if the fully immersed hull cannot support its mass. For submersibles, **Trim for neutral buoyancy** balances weight and lift at the configured surface density. Density changes with temperature and depth.
 
-The rigid-body solver integrates position, attitude and motor response with RK4. The AUV branch samples depth, current and partial hull immersion. It includes body-axis damping relative to water velocity, translational and rotational added inertia, hydrostatic righting from the center of buoyancy, and reversible thrusters with inflow and immersion effects. The model treats the flow as locally steady within each integration stage. Contacts and the configured depth rating constrain the dive. This is a reduced-order maneuvering model. [Fossen's marine craft model](https://www.fossen.biz/html/marineCraftModel.html)
+The input vector retains six normalized channels in surge, sway, heave, roll, pitch, yaw order. Each mixer uses the channels its actuators can realize. ROVs use reversible thrusters. Survey AUVs turn through fluid loads on the fins. Gliders vary displacement and shift trim to move along a glide path. The glider has no propeller.
 
-Underwater observations use an 8 Hz pressure-depth and acoustic update. The DVL model gates bottom lock by clearance, attitude and occasional dropouts. Position dead reckoning starts at the known spawn and integrates DVL velocity while locked. Submerged GNSS and barometric altitude are unavailable. Sonar observations use noisy, finite-range intersections with the scene and mask rays that would exit the water. The model approximates sensing and does not model acoustic multipath, a full navigation filter, or optical reconstruction.
+Platform references include [Blue Robotics](https://bluerobotics.com/store/boat/blueboat/blueboat/), [Ocean Power Technologies](https://oceanpowertechnologies.com/products/unmanned-surface-vehicles/wam-v-16/), [WHOI](https://www.whoi.edu/oceanrobots/robots/remus-phone.html), [L3Harris](https://www.l3harris.com/sites/default/files/2025-10/l3harris-30250-iver-3-spec-sheet.pdf), [Teledyne Webb](https://www.teledynemarine.com/brands/webb-research/slocum-glider) and [Blueye](https://www.blueyerobotics.com/rov/x3). The editable presets are defined in [marine_fleet.py](../backend/catalog/marine_fleet.py) and [robot_catalog.py](../backend/catalog/robot_catalog.py).
 
-The six AUV actions remain normalized body wrench commands in surge, sway, heave, roll, pitch and yaw order. Catalog thruster layouts determine which axes can be controlled. Observation dimensionality remains compatible with the configured sonar ray count. Marine observations now encode pressure depth, sensor validity, and acoustic ranges in channels that carried aerial information in previous versions. Train and export a v1.4.0 marine policy for the new observation semantics.
+## Terrain, seasons and encounters
 
-## Train and measure transfer
+The builder checks the WGS84 georeference and mask of each GMRT multibeam GeoTIFF. Outside complete survey coverage it blends measured cells with the existing AWS Terrarium global terrain and bathymetry, preserving land. Coverage, source spacing and any fallback appear in the bathymetry card. An interpolated 2 m cell still carries the source survey's resolution limit. Open-ocean selections without usable depth data report a build error.
 
-Live and vector training share the marine reward, sensor inputs and seeded perturbations. Current, drag, added mass, buoyancy, reverse-thruster authority, sensor noise and transport latency vary over a 12-episode ramp. Set `domain_randomization.marine_enabled` to `false` to disable the marine curriculum for a nominal comparison. The existing general randomization switch controls additional robot and world variation in headless training. AUV training ends an episode when the route finishes, the vehicle crashes, or the step budget expires.
+The bundled Monterey sample covers the default 3.2 km selection centred on 36.77° N, 121.98° W at roughly 50 m source spacing. A fully covered offshore selection can build its terrain and depth preview offline. The globe's map tiles and other locations can require network access. The renderer, contact solver and acoustic ray queries use the same south-to-north height field. Display quality controls mesh sampling density. The transparent walls and display base have no contact geometry.
 
-Headless evaluation uses a separate seed stream at full curriculum strength. It reports mission completion, clearance, DVL lock, and energy for baseline and trained policies under matching conditions. The result measures performance on simulated distributions. See **Model → Runs & Hub → SysID** to fit hydrodynamic drag, thruster gain, response time, and command delay against synchronized vehicle logs. [Sim-to-real validation](SIM2REAL.md#marine-vehicle-calibration)
+Surface flow and temperature come from monthly drifter climatology. Local winter, spring, summer and autumn use January, April, July and October in the northern hemisphere and shift by six months in the south. Longitude wraps at the date line. The sampler weights nearby valid cells by distance. Where data is missing, **Seasonal estimate** identifies an analytic fallback. These are representative seasonal conditions. Live tide, surf and weather forecasts require additional observations.
 
-Use submerged maneuvers with time-aligned ENU position, velocity, attitude, signed thruster RPM, normalized commands, and current when measured. Include runs with thrust changes and coast-down, and reserve complete passes for validation. The fitter checks lower velocity-prediction error on held-out telemetry before applying a calibration. A physical trial remains necessary to measure transfer for a specific vehicle, site, and control stack.
+The simulation derives salinity, swell and encounter frequency from the scenario. Fish names represent regional and temperature-based examples. Schools swim with the current, avoid the hull and produce range contacts. A current surge perturbs water velocity independently of wind. Fish populations and individual encounters are simulated.
+
+## Dynamics and navigation
+
+The solver integrates six-degree-of-freedom motion and actuator lag with RK4. It accounts for water-relative linear and quadratic damping, diagonal translational and rotational added inertia, buoyancy and hydrostatic restoring moments. The submerged fraction follows an ellipsoidal hull approximation. Surface vessels use metacentric stability, differential thrust and wind on their exposed area. The visible swell and wave orbital velocities share a phase derived from wave height, period and heading. Heading is measured counterclockwise from east. The model approximates the flow as locally steady during each integration stage. [Marine craft equations](https://www.fossen.biz/html/marineCraftModel.html)
+
+The planner checks local water depth and selects a navigable column near the centre. Dive targets keep a margin below the surface, above the bed and within the configured depth rating. At a 735 m site a 100 m ROV cannot see the bottom from its working depth. Use a deeper-rated glider or choose a shallower area. For a land vehicle, select a site with a dry spawn.
+
+Submerged navigation uses pressure and acoustic updates at 8 Hz. A Doppler velocity log (DVL) measures bottom-relative velocity when clearance, attitude and signal availability permit. Dead reckoning integrates velocity from the known start. Loss of bottom lock blanks the clearance readout. Submerged vehicles lose GNSS and barometric altitude. Finite-range sonar masks rays that exit the water. The sensor model omits multipath and full acoustic propagation.
+
+## Training and validation
+
+Train a fresh policy for each control layout. Surface observations include horizontal current and GNSS validity. Dive observations include pressure depth and bottom lock. Both retain the configured range-ray count. Live and vector training share seeded variations in current, drag, added mass, buoyancy, reverse thrust, sensor noise and command delay over a 12-episode ramp. Set `domain_randomization.marine_enabled` to `false` for a nominal comparison. General headless domain randomization has a separate switch.
+
+Use held-out seeds for route completion, energy and clearance comparisons. For a thruster-driven submersible, use **Model → Runs & Hub → SysID** with time-aligned position, velocity, attitude, signed RPM, normalized commands and measured current. Include coast-down intervals and reserve complete passes for validation. See [marine calibration](SIM2REAL.md#marine-vehicle-calibration).
+
+## Data credits
+
+- Bathymetry from the [Global Multi-Resolution Topography Synthesis](https://www.gmrt.org/services/gridserverinfo.php), Ryan et al. (2009), [doi:10.1029/2008GC002332](https://doi.org/10.1029/2008GC002332). The bundled GeoTIFF is a regional extract of the masked survey layer. [GMRT terms](https://gmrt.org/about/terms_of_use.php) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- This study used data collected and made freely available by the NOAA Global Drifter Program. [NOAA/AOML and University of Miami monthly means](https://erddap.aoml.noaa.gov/gdp/erddap/griddap/drifter_monthlymeans.html) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [The conversion script](../backend/scripts/build_drifter_grid.py) samples every fourth grid location on each axis, quantizes east/north speed to mm/s and temperature to 0.01 °C, and retains missing samples as a sentinel. Run `python backend/scripts/build_drifter_grid.py` from the repository root to rebuild the bundled climatology.
+- [Real-world scene contract](REALWORLD_CONTRACT.md) describes local coordinates, source metadata and terrain buffers.

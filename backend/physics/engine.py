@@ -309,7 +309,7 @@ class PhysicsEngine:
                     self._obstacle_radius_m = max(self._obstacle_radius_m, rim)
         self.mixer = ControlMixer(self.robot)
         self.sensors = SensorSuite(self.robot.sensors, seed=42)
-        self._marine = MarineCraft(self.robot) if self.robot.category == "auv_underwater" else None
+        self._marine = MarineCraft(self.robot) if self.robot.category in ("auv_underwater", "usv_surface") else None
         self.marine_randomization = {}
         n_act = max(1, len(self.robot.actuators))
         self.motor_omegas = np.zeros(n_act, dtype=np.float64)
@@ -581,7 +581,7 @@ class PhysicsEngine:
         return bool(sp.get("amphibious")) or ("amphibious" in str(self.robot.name or "").lower())
 
     def _is_aerial_robot(self) -> bool:
-        return self.robot.category not in ("ugv_rover", "quadruped", "humanoid", "auv_underwater")
+        return self.robot.category not in ("ugv_rover", "quadruped", "humanoid", "auv_underwater", "usv_surface")
 
     def _body_tilt_rad(self) -> float:
         qx, qy = float(self.quat[1]), float(self.quat[2])
@@ -590,7 +590,7 @@ class PhysicsEngine:
     def _compute_domain_context(self) -> Dict[str, Any]:
         """Compute multi-domain marine/urban/surface telemetry without changing obs_dim."""
         cat = self.robot.category
-        if cat == "auv_underwater":
+        if cat in ("auv_underwater", "usv_surface"):
             robot_domain = "marine"
         elif cat == "humanoid":
             robot_domain = "humanoid"
@@ -697,13 +697,18 @@ class PhysicsEngine:
         if self._marine is not None:
             water = self._marine_water(self.pos, _quat_to_rotmat(self.quat))
             ctx.update(
+                depth_m=round(water.depth, 3),
+                surface_craft=self._marine.surface,
+                hull_height_m=self.robot.dimensions_m[2],
+                water_temperature_c=round(water.temperature_c, 2),
+                wave_height_m=self.env.physics.wave_height_m,
                 water_level_z=round(water.level, 3) if water.wet else None,
                 water_density_kgm3=round(water.density, 3),
-                water_current_mps=np.round(water.current if water.depth > 0 else np.zeros(3), 3).tolist(),
+                water_current_mps=np.round(water.current if water.fraction > 0 else np.zeros(3), 3).tolist(),
                 hull_submerged_fraction=round(water.fraction, 4),
                 depth_rating_m=self._marine.depth_rating_m,
                 marine_route=[np.round(point, 3).tolist() for point in self._marine_route],
-                hydrostatic_pressure_bar=round(1.01325 + water.density * g_mps2 * depth_m / 1e5, 4),
+                hydrostatic_pressure_bar=round(1.01325 + water.density * g_mps2 * water.depth / 1e5, 4),
             )
         return ctx
 
@@ -730,7 +735,7 @@ class PhysicsEngine:
         return self._marine.sample_water(
             pos, rotation, wet, level, current + self._marine_surge,
             float(self.env.physics.water_density_kgm3), float(self.env.physics.gravity_mps2),
-            self.t, self.marine_randomization,
+            self.t, self.marine_randomization, self.env.physics,
         )
 
     def _marine_point(self, point: List[float], *, follow_bottom: bool = False) -> Optional[np.ndarray]:
@@ -738,6 +743,11 @@ class PhysicsEngine:
         x, y, z = map(float, point)
         wet, level, _ = self.water_level_at(x, y)
         floor = self.terrain_height(x, y)
+        if self._marine.surface:
+            if not wet or level - floor < self.body_half_height + .2:
+                return None
+            offset = self._marine.waterline_offset(self.env.physics.water_density_kgm3)
+            return np.array([x, y, level + offset])
         min_z = max(floor + max(1.5, self.body_half_height + 1.0), level - 0.9 * self._marine.depth_rating_m)
         max_z = level - max(1.0, self.body_half_height * 2)
         if not wet or min_z > max_z:
@@ -766,7 +776,9 @@ class PhysicsEngine:
         if self._rw_scene is not None:
             from backend.gis.realworld.builder import realworld_default_waypoints
 
-            if authored_waypoints == realworld_default_waypoints(self._rw_scene["size_m"]):
+            size = self._rw_scene["size_m"]
+            if authored_waypoints in (realworld_default_waypoints(size),
+                                      realworld_default_waypoints(size, max(0., self.env.physics.water_level_m))):
                 authored_waypoints = []
         if authored_waypoints:
             self._marine_route = [
@@ -807,12 +819,33 @@ class PhysicsEngine:
         if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
             surf_z = self._surface_height_at(sp[0], sp[1], sp[2])
             spawn_z = surf_z + self.body_half_height + 0.04
-        elif self.robot.category == "auv_underwater":
+        elif self.robot.category in ("auv_underwater", "usv_surface"):
             spawn_z = max(th + 0.5, float(sp[2]))
         else:
             spawn_z = max(th + self.body_half_height + 0.5, float(sp[2]))
 
         self.pos = marine_spawn if marine_spawn is not None else np.array([float(sp[0]), float(sp[1]), spawn_z])
+        if marine_spawn is not None and self._marine.surface:
+            water = self._marine_water(self.pos, np.eye(3))
+            self.pos[2] += water.level - self.water_level_at(*self.pos[:2])[1]
+        # On coastal sites the selection centre can be submerged. A ground
+        # robot needs dry land, even if open water covers less than 95%.
+        if self._rw_sampler is not None and self.robot.category in ("ugv_rover", "quadruped", "humanoid") and not self._is_amphibious():
+            wet, level, _ = self.water_level_at(*self.pos[:2])
+            if wet and self.pos[2] < level:
+                for x, y in sorted(((x, y) for x in np.linspace(-.9*self._half_w, .9*self._half_w, 31)
+                                    for y in np.linspace(-.9*self._half_h, .9*self._half_h, 31)),
+                                   key=lambda pt: (pt[0]-sp[0])**2 + (pt[1]-sp[1])**2):
+                    if not self.water_level_at(x, y)[0]:
+                        self.pos[:] = [x, y, self.terrain_height(x, y) + self.body_half_height + .04]
+                        break
+        self.spawn_issue = None
+        if self._marine and marine_spawn is None:
+            self.spawn_issue = "Choose a deeper water column or the Deep Sea Canyon preset for this marine vehicle."
+        elif self.robot.category in ("ugv_rover", "quadruped", "humanoid") and not self._is_amphibious():
+            wet, level, _ = self.water_level_at(*self.pos[:2])
+            if wet and self.pos[2] < level - .05*self.robot.dimensions_m[2]:
+                self.spawn_issue = "Ground vehicle submerged. Choose dry land or a Marine vehicle in Device."
         self.vel = np.zeros(3, dtype=np.float64)
         self.quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
         if self._marine is not None:
@@ -886,7 +919,7 @@ class PhysicsEngine:
         self.crashed = False
         self.crash_reason = ""
         wet, level, _ = self.water_level_at(float(self.pos[0]), float(self.pos[1]))
-        self.in_water = bool(self._marine is not None and wet and self.pos[2] < level)
+        self.in_water = bool(self._marine is not None and wet and (self._marine.surface or self.pos[2] < level))
         self.grounded = False
         self.gps_jammed = False
         self.failed_motors = []
@@ -1309,7 +1342,7 @@ class PhysicsEngine:
                 tau_body[2] += float(self._I[2, 2]) * 8.0 * (r_des - float(omega[2]))
 
         # Battery voltage sag & cutoff clamp
-        if (self.battery_soc <= 0.01 or self.bms.failsafe_state == "cutoff") and self.robot.category not in ("ugv_rover", "auv_underwater"):
+        if (self.battery_soc <= 0.01 or self.bms.failsafe_state == "cutoff") and self.robot.category not in ("ugv_rover", "auv_underwater", "usv_surface"):
             prop_power_w = 0.0
 
         self._last_propulsion_power_w = prop_power_w
@@ -1328,7 +1361,11 @@ class PhysicsEngine:
         force, torque, relative = craft.passive_loads(
             rotation, vel, omega, water, float(self.env.physics.gravity_mps2), self.marine_randomization,
         )
-        prop_power = 0.0
+        prop_power = craft.control_loads(speeds, relative, water, self.env.physics.gravity_mps2,
+                                          rotation, force, torque)
+        if craft.surface:
+            air = rotation.T @ (self.current_wind - vel)
+            force[:2] += .5 * self._effective_rho * (1 - water.fraction) * craft.drag_area[:2] * air[:2] * np.abs(air[:2])
         self._motor_copper_losses.fill(0.0)
         self._motor_core_losses.fill(0.0)
         self._motor_propwash_mps.fill(0.0)
@@ -1573,8 +1610,17 @@ class PhysicsEngine:
 
         # 2. Water immersion flag & non-amphibious ground/aerial water crash hazard
         over_w, w_lvl, _ = self.water_level_at(float(self.pos[0]), float(self.pos[1]))
-        self.in_water = bool(over_w and (self.pos[2] < w_lvl))
-        if self._marine is not None and self.in_water and w_lvl - self.pos[2] > self._marine.depth_rating_m and not self.crashed:
+        if self._marine is not None:
+            sample = self._marine_water(self.pos, _quat_to_rotmat(self.quat))
+            self.in_water = bool(sample.fraction > 0 if self._marine.surface else sample.depth > 0)
+            w_lvl = sample.level
+            if self._marine.surface and sample.depth > 2*self.body_half_height and not self.crashed:
+                self.crashed = True
+                self.crash_reason = "foundering"
+                events.append({"kind": "crash", "reason": self.crash_reason})
+        else:
+            self.in_water = bool(over_w and self.pos[2] < w_lvl)
+        if self._marine is not None and not self._marine.surface and self.in_water and w_lvl - self.pos[2] > self._marine.depth_rating_m and not self.crashed:
             self.crashed = True
             self.crash_reason = "hull_depth_limit"
             events.append({"kind": "crash", "reason": self.crash_reason})
@@ -2095,7 +2141,7 @@ class PhysicsEngine:
 
         # 5. Active incident spheres (vectorized + ray-gap angular projection)
         for inc in self.incidents.active:
-            if inc.spec.type in ("wind_gust", "motor_failure", "gps_jamming"):
+            if inc.spec.type in ("wind_gust", "current_surge", "motor_failure", "gps_jamming"):
                 continue
             oc = self.pos - inc.position
             r_eff = max(0.25, float(inc.spec.radius_m) * (1.35 if inc.spec.type == "bird_strike" else 1.0))
@@ -2124,7 +2170,7 @@ class PhysicsEngine:
                     for j in adj:
                         ranges[int(j)] = min(ranges[int(j)], clamp_d)
 
-        if self._marine is not None:
+        if self._marine is not None and not self._marine.surface:
             _, level, _ = self.water_level_at(float(self.pos[0]), float(self.pos[1]))
             ranges[dirs_w[:, 2] * ranges > level - self.pos[2]] = max_r
         self.lidar_ranges = np.clip(ranges, 0.05, max_r)
@@ -2143,7 +2189,7 @@ class PhysicsEngine:
         th = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
         agl = max(0.0, float(self.pos[2]) - th)
         motor_rpms = self.motor_omegas * (60.0 / (2.0 * math.pi))
-        submerged = self._marine is not None and self.in_water
+        submerged = self._marine is not None and not self._marine.surface and self.in_water
         noise = self._sensor_noise_scale * self.marine_randomization.get("sensor_noise_scale", 1.0)
         self.sensors.measure(
             pos=self.pos,
@@ -2168,6 +2214,15 @@ class PhysicsEngine:
         if self._marine is not None:
             rotation = _quat_to_rotmat(self.quat)
             water = self._marine_water(self.pos, rotation)
+            if self._marine.surface:
+                self._marine_sensors = {
+                    "nav_position_m": self.sensors.to_dict().get("gps_pos_m") or self.pos.tolist(),
+                    "speed_over_ground_mps": (self.vel + self._rng.normal(0, .025*noise, 3)).tolist(),
+                    "radar_ranges_m": self.lidar_ranges.tolist(),
+                    "water_current_mps": water.current.tolist(),
+                    "sounder_depth_m": round(max(0., water.level-th), 3) if water.wet else None,
+                }
+                return self.get_sensor_dict()
             self._marine_sensors = self._marine_navigation.measure(
                 self.t, self.pos, self.vel, rotation, water, agl, self.lidar_ranges,
                 self._lidar_max_range(), float(self.env.physics.gravity_mps2), noise,
@@ -2271,7 +2326,7 @@ class PhysicsEngine:
         self.gps_jammed = gps_jam
         self.failed_motors = failed_m
         if self._marine is not None:
-            self._marine_surge = gust_add
+            self._marine_surge = self.incidents.current_surge.copy()
 
         th_now = self.terrain_height(float(self.pos[0]), float(self.pos[1]))
         agl_now = max(0.0, float(self.pos[2]) - th_now)
@@ -2327,6 +2382,7 @@ class PhysicsEngine:
             obstacle_radius=self.obstacle_radius_m,
             drone_mass=self.total_mass,
             terrain_height_fn=self.terrain_height,
+            water_at=self.water_level_at,
             air_density=self._effective_rho,
             gravity_mps2=float(self.env.physics.gravity_mps2),
         )
@@ -2368,7 +2424,8 @@ class PhysicsEngine:
             battery_chemistry=b_tel.chemistry,
             airspeed_mps=airspeed_mps,
             air_density_kgm3=self._effective_rho,
-            ambient_temp_c=float(self.env.physics.temperature_c),
+            ambient_temp_c=(self._marine_water(self.pos, _quat_to_rotmat(self.quat)).temperature_c
+                            if self._marine and self.in_water else float(self.env.physics.temperature_c)),
         )
         # Emit battery / thermal state-transition events cleanly
         if b_tel.failsafe_state != self._last_battery_failsafe:
@@ -2476,15 +2533,18 @@ class PhysicsEngine:
             s = self.get_sensor_dict()
             pos_obs = np.asarray(s.get("nav_position_m", self.pos), dtype=np.float64)
             rel_goal = (goal - pos_obs) / 25.0
-            vel_obs = _quat_to_rotmat(self.quat) @ np.asarray(s.get("dvl_velocity_body_mps", [0.0] * 3))
+            if self._marine.surface:
+                vel_obs = np.asarray(s.get("speed_over_ground_mps", [0.] * 3))
+            else:
+                vel_obs = _quat_to_rotmat(self.quat) @ np.asarray(s.get("dvl_velocity_body_mps", [0.0] * 3))
             roll_obs, pitch_obs, yaw_obs = roll, pitch, yaw
             if use_noisy:
                 angles = self._rng.normal(0.0, 0.008 * self._sensor_noise_scale, size=3)
                 roll_obs, pitch_obs, yaw_obs = np.asarray([roll, pitch, yaw]) + angles
             omega_obs = np.asarray(s.get("gyro_rads", self.omega), dtype=np.float64)
-            clearance = s.get("dvl_altitude_m")
+            clearance = s.get("sounder_depth_m" if self._marine.surface else "dvl_altitude_m")
             agl = -1.0 if clearance is None else float(clearance) / 20.0
-            sonar = s.get("sonar_ranges_m", [])
+            sonar = s.get("radar_ranges_m" if self._marine.surface else "sonar_ranges_m", [])
             lidar_norm = np.asarray(sonar) / self._lidar_max_range() if len(sonar) else np.ones_like(self.lidar_ranges)
         elif use_noisy:
             s = self.sensors.to_dict()
@@ -2516,7 +2576,10 @@ class PhysicsEngine:
             lidar_norm = self.lidar_ranges / max(1.0, self._lidar_max_range())
 
         wind_obs = np.zeros(3, dtype=np.float64) if self._hide_wind_in_obs else (self.current_wind / 15.0)
-        if self._marine is not None:
+        if self._marine is not None and self._marine.surface:
+            flow = self._marine_sensors.get("water_current_mps", [0., 0., 0.])
+            wind_obs = np.array([flow[0], flow[1], float(self.sensors.to_dict().get("gps_valid", False))])
+        elif self._marine is not None:
             depth = self._marine_sensors.get("pressure_depth_m")
             wind_obs = np.array([
                 min(4.0, float(depth or 0.0) / 40.0),

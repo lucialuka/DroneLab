@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from backend.gis.ocean import marine_incidents, ocean_conditions
 from backend.gis.earth_thermal import resolve_earth_thermal_offline
 from backend.schemas.models import (
     BuildingSpec,
@@ -285,7 +286,13 @@ def _coastal_harbor() -> EnvironmentSpec:
         water_zones=[WaterZoneSpec(id="harbor_sea", center=[48.0, 0.0], size=[145.0, 220.0], level_m=0.0, kind="ocean", flow_mps=[0.6, 1.1, 0.0])],
         waypoints=[[12.0, 0.0, 6.0], [34.0, 20.0, 8.0], [32.0, -22.0, 7.0], [-10.0, 12.0, 9.0]],
         spawn_position=[12.0, 0.0, 5.5],
+        source_metadata={"bathymetry": {
+            "has_marine": True, "domain": "coastal", "sea_level_z": 0.,
+            "min_depth_m": 0., "max_depth_m": 12., "ocean_fraction": round(float(np.mean(arr < 0)), 3),
+            "water_conditions_source": "Harbor preset",
+        }},
         incidents=[
+            *marine_incidents(ocean_conditions(36.61, -121.89, "summer", True)),
             IncidentSpec(id="sea_squall", name="Coastal Microburst", type="wind_gust", enabled=True, trigger_mode="random_interval", trigger_value=13.0, gust_mps=[10.0, -5.0, -1.2], duration_s=4.5),
             IncidentSpec(id="seagull", name="Seabird Intercept", type="bird_strike", enabled=True, trigger_mode="manual", spawn_offset_m=[14.0, 4.0, 2.5], velocity_mps=[-11.0, -2.0, -0.3], mass_kg=0.6, radius_m=0.4),
         ],
@@ -414,6 +421,7 @@ def _deep_sea_trench() -> EnvironmentSpec:
             water_level_m=0.0,
             water_density_kgm3=1025.0,
             water_current_mps=[0.35, -0.2, 0.0],
+            water_temperature_c=12, wave_height_m=.18, wave_period_s=5.5,
         ),
         terrain=td,
         buildings=obstacles,
@@ -436,14 +444,15 @@ def _deep_sea_trench() -> EnvironmentSpec:
         ],
         spawn_position=[0.0, -25.0, -14.0],
         incidents=[
+            *marine_incidents(ocean_conditions(36.798, -121.925, "summer", True)),
             IncidentSpec(
                 id="abyssal_surge",
                 name="Deep Canyon Current Surge",
-                type="wind_gust",
+                type="current_surge",
                 enabled=True,
                 trigger_mode="random_interval",
                 trigger_value=15.0,
-                gust_mps=[2.2, -1.4, -0.3],
+                gust_mps=[.55, -.35, -.08],
                 duration_s=5.0,
             ),
             IncidentSpec(
@@ -465,6 +474,7 @@ def _deep_sea_trench() -> EnvironmentSpec:
                 "has_marine": True,
                 "sea_level_z": 0.0,
                 "min_depth_m": 6.0,
+                "water_conditions_source": "Canyon preset",
                 "max_depth_m": 48.0,
                 "ocean_fraction": 1.0,
                 "domain": "marine",

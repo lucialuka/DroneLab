@@ -31,6 +31,7 @@ RobotCategory = Literal[
     "quadruped",
     "humanoid",
     "auv_underwater",
+    "usv_surface",
     "custom",
 ]
 ControlMode = Literal[
@@ -44,6 +45,8 @@ ControlMode = Literal[
 IncidentType = Literal[
     "dropped_object",
     "bird_strike",
+    "fish_school",
+    "current_surge",
     "projectile_bullet",
     "wind_gust",
     "moving_obstacle",
@@ -295,6 +298,11 @@ class PhysicsParams(BaseModel):
     ground_friction_static: float = 0.85
     ground_friction_dynamic: float = 0.65
     ground_material: str = "asphalt"
+    wave_height_m: float = Field(0, ge=0, le=8, allow_inf_nan=False)
+    wave_period_s: float = Field(6, ge=1, le=30, allow_inf_nan=False)
+    wave_heading_deg: float = Field(0, ge=-360, le=360, allow_inf_nan=False)
+    water_temperature_c: float = Field(12, ge=-3, le=45, allow_inf_nan=False)
+    salinity_psu: float = Field(35, ge=0, le=45, allow_inf_nan=False)
     water_enabled: bool = False
     water_level_m: float = 0.0
     water_density_kgm3: float = 1025.0

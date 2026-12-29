@@ -118,7 +118,7 @@ function getMatchingActuators(robot: RobotSpec, componentId: string): ActuatorSp
   if (componentId === 'propellers') {
     return robot.actuators.filter((a) => a.type === 'rotor' || a.type === 'thruster')
   }
-  if (componentId === 'thrusters' || robot.category === 'auv_underwater') {
+  if (componentId === 'thrusters' || (robot.category === 'auv_underwater' || robot.category === 'usv_surface')) {
     return robot.actuators.filter((a) => a.type === 'thruster')
   }
   if (robot.category === 'ugv_rover') {
@@ -133,7 +133,7 @@ function getMatchingActuators(robot: RobotSpec, componentId: string): ActuatorSp
 
 function getBodyComponentId(category: RobotSpec['category']): string {
   if (category === 'fixed_wing' || category === 'vtol_tiltrotor') return 'fuselage'
-  if (category === 'auv_underwater') return 'hull'
+  if ((category === 'auv_underwater' || category === 'usv_surface')) return 'hull'
   if (category === 'ugv_rover') return 'chassis'
   if (category === 'quadruped' || category === 'humanoid') return 'torso'
   return 'frame'
@@ -183,7 +183,7 @@ function buildFallbackDescriptors(robot: RobotSpec): RobotComponentDescriptor[] 
   const groupIds =
     cat === 'fixed_wing' || cat === 'vtol_tiltrotor'
       ? ['fuselage', 'wings', 'motors', 'propellers', 'battery', 'payload_gimbal', 'sensors']
-      : cat === 'auv_underwater'
+      : (cat === 'auv_underwater' || cat === 'usv_surface')
         ? ['hull', 'thrusters', 'propellers', 'battery', 'payload_gimbal', 'sensors']
         : cat === 'ugv_rover'
           ? ['chassis', 'wheels', 'motors', 'battery', 'payload_gimbal', 'sensors']

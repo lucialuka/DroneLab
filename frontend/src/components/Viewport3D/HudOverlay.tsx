@@ -500,11 +500,12 @@ export function HudOverlay({
   )
   const { battery: bms, thermal, compute } = hudTelemetry
   const isAuv = robot.category === 'auv_underwater'
-  const marineWorld = Boolean(realWorldScene?.bathymetry?.has_marine) || env.source_metadata?.domain === 'marine'
-  const sonar = state?.sensors?.sonar_ranges_m
+  const surface = robot.category === 'usv_surface'
+  const marineWorld = Boolean(realWorldScene?.bathymetry?.has_marine) || (env.source_metadata?.domain === 'marine' || env.id === 'deep_sea_trench' || env.id === 'coastal_harbor')
+  const sonar = surface ? state?.sensors?.radar_ranges_m : state?.sensors?.sonar_ranges_m
   const sonarRange = robot.sensors?.lidar_max_range_m ?? 20
   const nearestEcho = sonar?.length ? Math.min(...sonar) : sonarRange
-  const minLidarM = isAuv
+  const minLidarM = isAuv || surface
     ? nearestEcho < sonarRange ? nearestEcho : undefined
     : state?.min_lidar_m ?? state?.sensors?.min_lidar_m
   const contactCount = state?.contact_count ?? 0
@@ -522,7 +523,10 @@ export function HudOverlay({
   const hydrostaticBar = typeof sensors?.pressure_kpa === 'number'
     ? sensors.pressure_kpa / 100
     : firstFiniteNum(domainCtx?.hydrostatic_pressure_bar) ?? 1.013
-  const showMarineBadge = marineDepthM > 0
+  const survey = activeStage === 'world' && cameraMode === 'seafloor' && marineWorld
+  const glider = robot.structure_profile?.hull_type === 'glider'
+  const steering = surface || glider || robot.structure_profile?.hull_type === 'torpedo'
+  const showMarineBadge = isAuv && marineDepthM > 0
   const dvlClearance = sensors?.dvl_altitude_m
   const onRoad = domainCtx?.on_road === true
   const onSidewalk = domainCtx?.on_sidewalk === true
@@ -859,7 +863,7 @@ export function HudOverlay({
                     : 'text-white/55 hover:text-white/90'
                 }`}
               >
-                  {isAuv && g.key === 'lidar' ? 'Sonar' : g.label}
+                  {g.key === 'lidar' && (surface || isAuv) ? surface ? 'Radar' : 'Sonar' : g.label}
               </button>
             ))}
             <button
@@ -1161,6 +1165,18 @@ export function HudOverlay({
       {/* Bottom Row: Telemetry Card & Keycaps (hidden in serene Device studio stage) | Attribution + FPV PiP */}
       {activeStage !== 'device' && (
       <div className="flex w-full flex-col gap-1.5">
+        {survey ? (
+          <div className="flex w-fit flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-panel/85 px-3 py-2 text-[11px]">
+            {realWorldScene?.bathymetry && <>
+              <span>Depth</span>
+              <span>{Math.round(realWorldScene.bathymetry.min_depth_m)} m</span>
+              <span className="h-1.5 w-20 rounded-full bg-gradient-to-r from-[#cfebb3] via-[#1ab3c2] to-[#173878]" />
+              <span>{Math.round(realWorldScene.bathymetry.max_depth_m)} m</span>
+              <span className="text-muted">·</span>
+            </>}
+            <span>Drag to rotate · Scroll to zoom · Orbit for vehicle view</span>
+          </div>
+        ) : (
         <div className="flex w-full items-end justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
             {isOverride && (
@@ -1212,9 +1228,9 @@ export function HudOverlay({
             {/* Row 1: Flight Kinematics */}
             <div className="grid grid-cols-4 gap-x-4 gap-y-1 font-mono text-[11px] whitespace-nowrap">
               <div>
-                <div className="text-[9px] text-white/45 uppercase">{isAuv ? 'Clearance' : 'Alt'}</div>
+                <div className="text-[9px] text-white/45 uppercase">{surface ? 'Sounding' : isAuv ? 'Clearance' : 'Alt'}</div>
                 <div className="font-semibold text-white">
-                  {isAuv ? (typeof dvlClearance === 'number' ? `${dvlClearance.toFixed(2)}m` : '—') : `${alt.toFixed(2)}m`}
+                  {surface ? (sensors?.sounder_depth_m != null ? `${sensors.sounder_depth_m.toFixed(1)}m` : '—') : isAuv ? (typeof dvlClearance === 'number' ? `${dvlClearance.toFixed(2)}m` : '—') : `${alt.toFixed(2)}m`}
                 </div>
               </div>
               <div>
@@ -1222,13 +1238,13 @@ export function HudOverlay({
                 <div className="font-semibold text-cyan-300">{speed.toFixed(2)}m/s</div>
               </div>
               <div>
-                <div className="text-[9px] text-white/45 uppercase">{isAuv ? 'Wrench DOF' : 'TWR / Nᵤ'}</div>
+                <div className="text-[9px] text-white/45 uppercase">{surface ? 'Immersed' : isAuv ? 'Wrench DOF' : 'TWR / Nᵤ'}</div>
                 <div className="font-semibold text-white">
-                  {isAuv ? (robot.derived_metrics?.allocation_rank ?? numInputs) : `${twr.toFixed(2)} / ${numInputs}`}
+                  {surface ? `${(Number(domainCtx?.hull_submerged_fraction ?? 0)*100).toFixed(0)}%` : isAuv ? (robot.derived_metrics?.allocation_rank ?? numInputs) : `${twr.toFixed(2)} / ${numInputs}`}
                 </div>
               </div>
               <div>
-                <div className="text-[9px] text-white/45 uppercase">{isAuv ? 'Sonar' : 'LiDAR'}</div>
+                <div className="text-[9px] text-white/45 uppercase">{surface ? 'Radar' : isAuv ? 'Sonar' : 'LiDAR'}</div>
                 <div
                   className={`font-semibold ${
                     typeof minLidarM === 'number' && minLidarM < 1.5
@@ -1437,22 +1453,23 @@ export function HudOverlay({
           </div>
         </div>
 
+        )}
         {/* Bottom Micro Bar: Keycaps + non-overlapping Data Attribution */}
         <div
           className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1"
           style={showFpvPip ? { paddingRight: 'calc(clamp(168px, 27%, 260px) + 12px)' } : undefined}
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-panel/80 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm">
+          <div className={survey ? 'hidden' : "flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-panel/80 px-2.5 py-1 text-[10px] text-white/55 backdrop-blur-sm"}>
             {[
-              [cameraMode === 'freefly' && !manual.sticky ? 'WASD+Drag' : 'WASD', cameraMode === 'freefly' && !manual.sticky ? 'Free-Fly' : isAuv ? 'Surge/Sway' : 'Pitch/Roll'],
-              ['Space/Shift', cameraMode === 'freefly' && !manual.sticky ? 'Up/Down' : isAuv ? 'Heave' : 'Thr'],
+              [cameraMode === 'freefly' && !manual.sticky ? 'WASD+Drag' : 'WASD', cameraMode === 'freefly' && !manual.sticky ? 'Free-Fly' : glider ? 'Steer A/D' : steering ? 'Surge/Turn' : isAuv ? 'Surge/Sway' : 'Pitch/Roll'],
+              ['Space/Shift', cameraMode === 'freefly' && !manual.sticky ? 'Up/Down' : surface ? '—' : glider ? 'Buoyancy' : isAuv ? 'Heave' : 'Thr'],
               ['Q/E', 'Yaw'],
               ['H', 'Hover'],
               ['M', 'Manual'],
               ['R', 'Reset'],
               ['B', 'Incident'],
               ['?', 'Guide'],
-            ].map(([k, v]) => (
+            ].filter(([k,v]) => v !== '—' && !(robot.control_mode === 'auv_wrench' && k === 'H')).map(([k, v]) => (
               <span key={k} className="inline-flex items-center gap-1 whitespace-nowrap">
                 <kbd className="rounded border border-white/15 bg-white/[0.07] px-1 py-0.5 font-mono text-[9px] text-white/85">
                   {k}

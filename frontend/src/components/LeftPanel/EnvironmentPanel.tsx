@@ -11,6 +11,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
+import { OceanControls } from './MarineControls'
 import { EarthThermalSection } from './EarthThermalSection'
 import { ImportCadCard } from './ImportCadCard'
 import {
@@ -65,12 +66,11 @@ function getEnvBathymetry(
   env: EnvironmentSpec,
   scene: { bathymetry?: BathymetrySummaryLike | null } | null,
 ): BathymetrySummaryLike | null {
-  if (scene?.bathymetry) return scene.bathymetry
   const meta = env.source_metadata
   if (meta && typeof meta === 'object' && meta.bathymetry && typeof meta.bathymetry === 'object') {
     return meta.bathymetry as BathymetrySummaryLike
   }
-  return null
+  return scene?.bathymetry ?? null
 }
 
 function getEnvUrbanProfile(
@@ -104,6 +104,8 @@ const WEATHER_OPTIONS = [
 ]
 
 const INCIDENT_TYPE_OPTIONS: { value: IncidentType; label: string }[] = [
+  { value: 'fish_school', label: 'School of fish' },
+  { value: 'current_surge', label: 'Current surge' },
   { value: 'bird_strike', label: 'Bird Strike Intercept' },
   { value: 'wind_gust', label: 'Wind Microburst Gust' },
   { value: 'motor_failure', label: 'Motor / ESC Failure' },
@@ -309,6 +311,10 @@ export function EnvironmentPanel() {
       gust_mps: newIncType === 'wind_gust' ? [12, -6, -3] : null,
       duration_s: newIncType === 'gps_jamming' ? 6.0 : 4.0,
     }
+    if (newIncType === 'fish_school') Object.assign(inc, {
+      velocity_mps: [-.45, 1, 0], spawn_offset_m: [3, -4, -.6], target_drone: false, randomize: false, duration_s: 10,
+    })
+    if (newIncType === 'current_surge') inc.gust_mps = [.5, .1, 0]
     void commitEnv({ ...env, incidents: [...env.incidents, inc] }, 'Hazard added')
   }
 
@@ -459,9 +465,9 @@ export function EnvironmentPanel() {
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
-                  <div className="text-[9px] text-faint">Water temp (modeled)</div>
+                  <div className="text-[9px] text-faint">Sea surface</div>
                   <div className="font-semibold text-ink">
-                    {formatNum(activeBathymetry?.water_temp_c ?? env.physics.temperature_c ?? 12, 1)}°C
+                    {formatNum(env.physics.water_temperature_c ?? activeBathymetry?.water_temp_c ?? 12, 1)}°C
                   </div>
                 </div>
                 <div className="rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
@@ -471,6 +477,11 @@ export function EnvironmentPanel() {
                   </div>
                 </div>
               </div>
+              <OceanControls env={env} onChange={setEnv} onSeason={(season) => {
+                const conditions = { ...(env.earth_thermal ?? earthThermal), season }
+                useDroneLabStore.setState({ earthThermal: conditions })
+                void commitEnv({ ...env, earth_thermal: conditions }, 'Ocean season updated')
+              }} onApply={() => void commitEnv(env, 'Sea state updated')} />
               {activeBathymetry?.regional_status && (
                 <div className="text-[10px] text-neutral-300">
                   {activeBathymetry.regional_status === 'used'

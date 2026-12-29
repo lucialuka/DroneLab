@@ -282,7 +282,7 @@ def validate_training_readiness(
         _add("environment", "spawn_position", "pass", "Spawn position inside environment bounds.")
 
     has_water, ocean_fraction = _extract_water_profile(env, real_world_scene=real_world_scene)
-    if robot.category == "auv_underwater":
+    if robot.category in ("auv_underwater", "usv_surface"):
         if not has_water:
             _add(
                 "environment",

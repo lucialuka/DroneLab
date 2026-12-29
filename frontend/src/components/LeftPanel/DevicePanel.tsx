@@ -11,6 +11,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
+import { MarineControls } from './MarineControls'
 import { BatterySection } from './BatterySection'
 import { ImportCadCard } from './ImportCadCard'
 import {
@@ -69,7 +70,7 @@ function matchesCategoryFilter(category: RobotCategory, filter: CategoryFilterId
   if (filter === 'vtol_wing') return category === 'fixed_wing' || category === 'vtol_tiltrotor'
   if (filter === 'legged') return category === 'quadruped' || category === 'humanoid'
   if (filter === 'rover') return category === 'ugv_rover'
-  return category === 'auv_underwater'
+  return (category === 'auv_underwater' || category === 'usv_surface')
 }
 
 export function DevicePanel() {
@@ -222,6 +223,9 @@ export function DevicePanel() {
     }
   }
 
+  const density = useDroneLabStore((s) => s.env.physics.water_density_kgm3)
+  const marine = matchesCategoryFilter(robot.category, 'marine')
+  const surface = robot.category === 'usv_surface'
   const metrics = robot.derived_metrics
   const hoverTwr = metrics?.hover_twr ?? 0
   const maxThrust = metrics?.max_total_thrust_n ?? 0
@@ -270,18 +274,18 @@ export function DevicePanel() {
           label="Mass"
           value={`${formatNum(totalMass, 2)}kg`}
           onClick={() => setTab('airframe')}
-          title="Jump to Airframe & Propulsion"
+          title={marine ? 'Hull & hydrodynamics' : 'Jump to Airframe & Propulsion'}
         />
         <MetricTile
-          label="TWR"
-          value={hoverTwr > 0 ? `${formatNum(hoverTwr, 2)}×` : '—'}
-          tone={hoverTwr >= 1.8 ? 'good' : hoverTwr >= 1.2 ? 'warn' : hoverTwr > 0 ? 'danger' : 'default'}
+          label={marine ? surface ? 'Immersed' : 'Rating' : 'TWR'}
+          value={marine ? surface ? `${formatNum(100 * totalMass / Math.max(.001, density * robot.buoyancy_volume_m3), 0)}%` : `${robot.structure_profile?.depth_rating_m ?? 100}m` : hoverTwr > 0 ? `${formatNum(hoverTwr, 2)}×` : '—'}
+          tone={marine ? 'accent' : hoverTwr >= 1.8 ? 'good' : hoverTwr >= 1.2 ? 'warn' : hoverTwr > 0 ? 'danger' : 'default'}
           onClick={() => setTab('airframe')}
-          title="Thrust-to-weight ratio"
+          title={marine ? surface ? 'Static submerged volume fraction' : 'Rated working depth' : 'Thrust-to-weight ratio'}
         />
         <MetricTile
-          label="Power"
-          value={endurance > 0 ? `${formatNum(endurance, 0)}m` : `${robot.battery.cells_s}S`}
+          label={marine ? 'Energy' : 'Power'}
+          value={marine ? `${formatNum(robot.battery.nominal_voltage_v * robot.battery.capacity_mah / 1000, 0)}Wh` : endurance > 0 ? `${formatNum(endurance, 0)}m` : `${robot.battery.cells_s}S`}
           onClick={() => setTab('power')}
           title="Jump to Battery Management"
         />
@@ -301,7 +305,7 @@ export function DevicePanel() {
         onChange={setTab}
         options={[
           { id: 'fleet', label: 'Warehouse' },
-          { id: 'airframe', label: 'Airframe' },
+          { id: 'airframe', label: marine ? 'Marine' : 'Airframe' },
           { id: 'power', label: 'Power' },
           { id: 'compute', label: 'Compute' },
         ]}
@@ -396,7 +400,7 @@ export function DevicePanel() {
                           </span>
                         </div>
                         <div className="mt-0.5 truncate text-[10.5px] text-muted">
-                          {fam.manufacturer} · {formatNum(preview.mass_kg, 2)} kg ·{' '}
+                          {preview.category === 'usv_surface' ? 'Surface' : preview.category === 'auv_underwater' ? 'Diving' : fam.manufacturer} · {formatNum(preview.mass_kg, 2)} kg ·{' '}
                           {preview.actuators.length} act
                           {preview.model_asset_url ? ' · 3D mesh' : ''}
                         </div>
@@ -494,7 +498,11 @@ export function DevicePanel() {
       )}
 
       {/* TAB 2: CORE AIRFRAME & PROPULSION */}
-      {tab === 'airframe' && (
+      {tab === 'airframe' && marine && (
+        <MarineControls robot={robot} setRobot={setRobot} density={density} saving={saving}
+          onApply={() => void commitRobot(robot, 'Marine settings applied')} />
+      )}
+      {tab === 'airframe' && !marine && (
         <div className="flex flex-col gap-3">
           {/* Core Mass, Payload & Layout */}
           <div className="studio-section flex flex-col gap-2.5 rounded-xl p-3">

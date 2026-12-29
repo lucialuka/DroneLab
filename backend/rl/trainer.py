@@ -335,7 +335,7 @@ class OnlineRLManager:
     def _reset_engine_episode(self, *, training: bool) -> None:
         assert self.engine is not None
         seed = None
-        if self.engine.robot.category == "auv_underwater":
+        if self.engine.robot.category in ("auv_underwater", "usv_surface"):
             dr_cfg = self.config.domain_randomization
             seed = (int(self.config.seed) + self.episode * 10007) % (2 ** 64)
             self.engine.marine_randomization = (
@@ -1027,7 +1027,7 @@ class OnlineRLManager:
                 )
             if cb_telemetry is not None:
                 state_dict["compute_budget"] = cb_telemetry
-            is_marine = self.engine.robot.category == "auv_underwater"
+            is_marine = self.engine.robot.category in ("auv_underwater", "usv_surface")
             reward, reward_components = compute_reward(
                 marine_reward_default(self.config.reward) if is_marine else self.config.reward,
                 prev_dist_goal=self._prev_dist_goal,
@@ -1658,7 +1658,7 @@ class OnlineRLManager:
             data["selected_model_id"] = str(data.get("policy_type") or "edge_mlp").strip() or "edge_mlp"
 
         # Auto-synthesize 3 waypoints relative to spawn if the active environment has none
-        if self.engine is not None and self.engine.robot.category != "auv_underwater" and not self.engine.env.waypoints:
+        if self.engine is not None and self.engine.robot.category not in ("auv_underwater", "usv_surface") and not self.engine.env.waypoints:
             sp = list(self.engine.env.spawn_position or [0.0, 0.0, 5.0])
             sx, sy = float(sp[0]), float(sp[1])
             sz = float(sp[2]) if len(sp) >= 3 else 5.0
@@ -1790,7 +1790,7 @@ class OnlineRLManager:
                     self._reset_training_state(reset_engine=True, clear_human_bc=True)
 
         self.refresh_compute_budget(apply_quotas=True)
-        if was_stopped and not resume_flag and self.engine is not None and self.engine.robot.category == "auv_underwater":
+        if was_stopped and not resume_flag and self.engine is not None and self.engine.robot.category in ("auv_underwater", "usv_surface"):
             with self._lock:
                 self._reset_engine_episode(training=True)
         self.mode = "training"

@@ -104,10 +104,12 @@ def _tdrones_m690b_parts() -> List[Dict[str, Any]]:
         {"url": f"{base}/t_drone_m690b_central_body.stl", "rgba": CARBON},
         {"url": f"{base}/t_drone_m690b_legs.stl", "rgba": DARK_GREY},
         {"url": f"{base}/t_drone_m690b_battery.stl", "rgba": BLUE},
-        {"url": f"{base}/t_drone_m690b_arm.stl", "rpy": (0, 0, math.radians(45)), "rgba": CARBON},
-        {"url": f"{base}/t_drone_m690b_arm.stl", "rpy": (0, 0, math.radians(-45)), "rgba": CARBON},
-        {"url": f"{base}/t_drone_m690b_arm.stl", "rpy": (0, 0, math.radians(135)), "rgba": CARBON},
-        {"url": f"{base}/t_drone_m690b_arm.stl", "rpy": (0, 0, math.radians(-135)), "rgba": CARBON},
+        # m690.sdf.jinja authors the rear starboard arm in body coordinates.
+        *[
+            {"url": f"{base}/t_drone_m690b_arm.stl", "rpy": (0, 0, yaw),
+             "scale": (1, side, 1), "rgba": CARBON}
+            for yaw in (0, math.pi) for side in (1, -1)
+        ],
     ]
 
 
@@ -227,10 +229,8 @@ MESH_ASSET_SPECS: List[Dict[str, Any]] = [
         "source_repo": "google-deepmind/mujoco_menagerie",
         "source_url": "https://github.com/google-deepmind/mujoco_menagerie/tree/main/skydio_x2",
         "license": "Apache-2.0",
-        "coord_mode": "three",
-        "pre_rpy_deg": (0.0, 0.0, 0.0),
-        "target_max_m": 0.38,
-        "max_faces": 3800,
+        "meters_per_unit": 0.01,
+        "pre_rpy_deg": (90, 0, 180), "max_faces": 3800,
         "has_baked_rotors": False,
         "parts": [{"url": f"{RAW}/google-deepmind/mujoco_menagerie/main/skydio_x2/assets/X2_lowpoly.obj", "rgba": TEAL}],
     },
@@ -251,8 +251,8 @@ MESH_ASSET_SPECS: List[Dict[str, Any]] = [
         "source_repo": "PX4/PX4-gazebo-models",
         "source_url": "https://github.com/PX4/PX4-gazebo-models/tree/main/models/px4vision",
         "license": "BSD-3-Clause",
-        "target_max_m": 0.33,
-        "max_faces": 4000,
+        "meters_per_unit": 0.001,
+        "max_faces": 28000,
         "has_baked_rotors": False,
         "parts": [{"url": f"{RAW}/PX4/PX4-gazebo-models/main/models/px4vision/meshes/body.dae", "rgba": CARBON}],
     },
@@ -328,8 +328,8 @@ MESH_ASSET_SPECS: List[Dict[str, Any]] = [
         "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
         "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/t_drones/m690b",
         "license": "BSD-3-Clause",
-        "target_max_m": 0.69,
-        "max_faces": 4000,
+        "meters_per_unit": 1.0,
+        "max_faces": 12000,
         "has_baked_rotors": False,
         "parts": _tdrones_m690b_parts(),
     },
@@ -353,8 +353,8 @@ MESH_ASSET_SPECS: List[Dict[str, Any]] = [
         "source_repo": "ctu-mrs/mrs_uav_gazebo_simulator",
         "source_url": "https://github.com/ctu-mrs/mrs_uav_gazebo_simulator/tree/ros2/models/mrs_robots_description/meshes/robofly",
         "license": "BSD-3-Clause",
-        "target_max_m": 0.27,
-        "max_faces": 3600,
+        "meters_per_unit": 0.001,
+        "pre_rpy_deg": (-90, 0, -90), "max_faces": 18000,
         "has_baked_rotors": False,
         "parts": [{"url": f"{RAW}/ctu-mrs/mrs_uav_gazebo_simulator/ros2/models/mrs_robots_description/meshes/robofly/body.dae", "rgba": DARK_GREY}],
     },

@@ -458,6 +458,15 @@ def build_asset(spec: Dict[str, Any]) -> Dict[str, Any]:
             if len(tm.vertices) == 0 or len(tm.faces) == 0:
                 continue
             tm = tm.copy()
+            if asset_id == "skydio_x2":
+                # The OBJ contains four thin propeller sweep discs. Keep the
+                # motor pods, but replace the discs with the animated blades.
+                tm.merge_vertices(merge_tex=True, merge_norm=True)
+                parts = tm.split(only_watertight=False)
+                keep = [m for m in parts if not (m.extents[0] > 25 and m.extents[2] > 25 and m.extents[1] < 0.2)]
+                if len(parts) - len(keep) != 4:
+                    raise ValueError("Unexpected X2 propeller geometry")
+                tm = trimesh.util.concatenate(keep)
             tm.apply_transform(T_part)
             # Filter NaN/Inf vertices
             if not np.all(np.isfinite(tm.vertices)):
@@ -495,7 +504,11 @@ def build_asset(spec: Dict[str, Any]) -> Dict[str, Any]:
     target_max = float(spec.get("target_max_m", 0.5))
     uniform_scale = target_max / max(1e-6, max_ext)
 
-    # Center horizontally (X, Z) and vertically around geometric midpoint, then scale to meters
+    # Keep the authored body origin when mounting to an SDF/MJCF actuator
+    # layout. Antennas, batteries and landing gear bias the AABB centre.
+    if "meters_per_unit" in spec:
+        uniform_scale = spec["meters_per_unit"]
+        center = np.zeros(3)
     T_norm = np.eye(4, dtype=np.float64)
     T_norm[:3, :3] *= uniform_scale
     T_norm[:3, 3] = -center * uniform_scale
@@ -506,9 +519,16 @@ def build_asset(spec: Dict[str, Any]) -> Dict[str, Any]:
     final_faces = 0
     for idx, (rgba, m) in enumerate(merged_groups):
         m.apply_transform(T_norm)
+        m.remove_unreferenced_vertices()
         if total_faces_raw > max_faces_total:
             share = max(120, int(round(max_faces_total * (len(m.faces) / max(1, total_faces_raw)))))
-            m = _decimate_vertex_cluster(m, share)
+            if "meters_per_unit" in spec:
+                # Offline rebuild dependency: fast-simplification. Preserve the
+                # narrow motor supports lost by coarse vertex clustering.
+                m.merge_vertices(merge_tex=True, merge_norm=True)
+                m = m.simplify_quadric_decimation(face_count=share)
+            else:
+                m = _decimate_vertex_cluster(m, share)
         # Convert vertices to float32 cleanly & attach PBR material
         m = trimesh.Trimesh(
             vertices=np.asarray(m.vertices, dtype=np.float32),
@@ -583,6 +603,8 @@ def main() -> int:
                 f"v={info['vertices']:5d} f={info['faces']:5d}  ext={info['extents_m']}"
             )
         except Exception as exc:
+            if aid in existing:
+                manifest_entries.append(existing[aid])
             failed.append((aid, str(exc)))
             print(f"[FAIL] {aid:24s}: {exc}")
 

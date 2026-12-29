@@ -146,7 +146,7 @@ def compute_derived_metrics(robot: RobotSpec) -> DerivedMetrics:
     elif robot.category == "fixed_wing":
         max_total_thrust = max(total_thrust_mag, rotor_thrust_z)
         hover_twr = max_total_thrust / weight_n if weight_n > 0 else 0.0
-    elif robot.category == "auv_underwater":
+    elif robot.category in ("auv_underwater", "usv_surface"):
         max_total_thrust = total_thrust_mag
         hover_twr = max(rotor_thrust_z, total_thrust_mag * 0.5) / weight_n if weight_n > 0 else 0.0
     else:
@@ -170,7 +170,7 @@ def compute_derived_metrics(robot: RobotSpec) -> DerivedMetrics:
             hover_power_w = weight_n * 12.0
     elif robot.category == "fixed_wing":
         hover_power_w = weight_n * 4.5  # L/D cruise advantage
-    elif robot.category == "auv_underwater":
+    elif robot.category in ("auv_underwater", "usv_surface"):
         hover_power_w = weight_n * 1.4
     elif robot.category in ("ugv_rover", "quadruped", "humanoid"):
         hover_power_w = weight_n * 0.9
@@ -509,6 +509,18 @@ class ControlMixer:
         if mode == "auv_wrench":
             a6 = np.zeros(6, dtype=np.float64)
             a6[: min(6, len(a))] = np.clip(a[: min(6, len(a))], -1.0, 1.0)
+            # Axes outside a craft's control authority must not leak into
+            # thrust through a least-squares projection onto unrelated axes.
+            kind = self.robot.structure_profile.get("hull_type")
+            if self.robot.category == "usv_surface":
+                differential = np.array([a6[0] - a6[5], a6[0] + a6[5]])
+                if len(self.robot.actuators) == 2:
+                    return differential / max(1.0, np.max(np.abs(differential)))
+                a6[1:5] = 0
+            elif kind in ("torpedo", "glider") and self.n_actuators == 3:
+                # Positive pitch is nose down in this FLU frame.
+                return np.array([a6[2] if kind == "glider" else a6[0],
+                                 np.clip(a6[4] - a6[2], -1, 1), a6[5]])
             force_scale = max(10.0, self.robot.mass_kg * 3.0)
             torque_scale = max(2.0, self.robot.mass_kg * 0.8)
             wrench = np.array(
@@ -545,6 +557,8 @@ class ControlMixer:
         if mode == "quadruped_vel":
             return np.array([pitch, -roll, yaw], dtype=np.float32)
         if mode == "auv_wrench":
+            if self.robot.category == "usv_surface" or self.robot.structure_profile.get("hull_type") in ("torpedo", "glider"):
+                yaw = float(np.clip(yaw - roll, -1, 1))
             return np.array([pitch, -roll, throttle, 0.0, 0.0, yaw], dtype=np.float32)
         if mode == "direct_motor":
             base = np.full(max(1, self.n_actuators), throttle, dtype=np.float32)

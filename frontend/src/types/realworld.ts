@@ -48,6 +48,7 @@ export interface RealWorldBuildRequest {
   east: number
   name: string
   prefer_marine?: boolean
+  season?: 'spring' | 'summer' | 'autumn' | 'winter'
   terrain_cell_m?: number
   imagery_zoom?: number
   features?: {

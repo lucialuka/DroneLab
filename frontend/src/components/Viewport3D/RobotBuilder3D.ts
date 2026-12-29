@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { surveyHull } from './MarineHull'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
@@ -108,7 +109,7 @@ function readOvBool(ov: ComponentOverrideMap, compId: string, key: string, fallb
 
 export function getBodyComponentId(category: RobotSpec['category']): string {
   if (category === 'fixed_wing' || category === 'vtol_tiltrotor') return 'fuselage'
-  if (category === 'auv_underwater') return 'hull'
+  if ((category === 'auv_underwater' || category === 'usv_surface')) return 'hull'
   if (category === 'ugv_rover') return 'chassis'
   if (category === 'quadruped' || category === 'humanoid') return 'torso'
   return 'frame'
@@ -118,7 +119,7 @@ function inferAssetComponentId(name: string, category: RobotSpec['category'], fa
   const n = name.toLowerCase()
   if (!n) return fallback
   const isWing = category === 'fixed_wing' || category === 'vtol_tiltrotor'
-  const isAuv = category === 'auv_underwater'
+  const isAuv = (category === 'auv_underwater' || category === 'usv_surface')
   const isRover = category === 'ugv_rover'
   const isLegged = category === 'quadruped' || category === 'humanoid'
 
@@ -312,6 +313,8 @@ interface RotorAssemblyOptions {
   propDiameterOverrideM?: number
   propPitchOverrideM?: number
   bladeCountOverride?: number
+  rotorPlaneMount?: boolean
+  underslung?: boolean
   positionOverride?: THREE.Vector3
 }
 
@@ -343,8 +346,10 @@ function addRotorAssembly(
   const bellScale = THREE.MathUtils.clamp(opts.bellScale ?? 1.0, 0.5, 2.5)
   const motorR = THREE.MathUtils.clamp(propR * 0.22, 0.0038, 0.056 * Math.max(0.4, bodyScale)) * bellScale
   const motorH = motorR * 1.15
-  const dirSign = opts.isCoaxialLower ? -1 : 1
+  const dirSign = opts.isCoaxialLower || opts.underslung ? -1 : 1
 
+  // SDF and MJCF specify the propeller plane, not the bell centre.
+  if (opts.rotorPlaneMount) mount.position.addScaledVector(axis, -dirSign * motorH * 0.78)
   // Motor mount plate
   const plate = new THREE.Mesh(
     new THREE.CylinderGeometry(motorR * 1.28, motorR * 1.35, motorH * 0.3, 16),
@@ -409,7 +414,7 @@ function addRotorAssembly(
     makeMetalMaterial(0xd1d5db, 0.18),
   )
   hub.position.y = dirSign * motorH * 0.2
-  if (opts.isCoaxialLower) hub.rotation.x = Math.PI
+  if (dirSign < 0) hub.rotation.x = Math.PI
   hub.userData.componentId = 'propellers'
   spinner.add(hub)
 
@@ -628,7 +633,7 @@ function buildProceduralRobot(
 
   // Helper to resolve per-actuator prop/motor overrides cleanly
   const rotorOptsFor = (act: ActuatorSpec, extra: Partial<RotorAssemblyOptions> = {}): RotorAssemblyOptions => {
-    const mCid = cat === 'auv_underwater' || act.type === 'thruster' ? 'thrusters' : 'motors'
+    const mCid = (cat === 'auv_underwater' || cat === 'usv_surface') || act.type === 'thruster' ? 'thrusters' : 'motors'
     const bellScale = readOvNum(ov, mCid, 'bell_scale', 1.0, act.id)
     const propDiamOvM = readOvNum(
       ov,
@@ -642,6 +647,7 @@ function buildProceduralRobot(
     const propPitchOvM = readOvNum(ov, 'propellers', 'prop_pitch_m', act.prop_pitch_m || propDiamOvM * 0.45, act.id)
     const bladeCountOv = readOvNum(ov, 'propellers', 'blade_count', act.blade_count || 2, act.id)
     return {
+      rotorPlaneMount: Boolean(robot.structure_profile?.rotor_plane_mounts),
       motorComponentId: mCid,
       bellScale,
       propDiameterOverrideM: propDiamOvM,
@@ -821,6 +827,8 @@ function buildProceduralRobot(
     const drawnColumns = new Set<string>()
     rotorActs.forEach((act, idx) => {
       const motorPos = adjPosEnu(act)
+      const inverted = robot.structure_profile?.underslung_rotors
+      const underslung = Array.isArray(inverted) && inverted.includes(act.id)
       const col = columnMap.get(idx) ?? [idx]
       const isCoax = col.length >= 2 || Boolean(robot.structure_profile?.coaxial_stack)
       let isLower = false
@@ -840,7 +848,7 @@ function buildProceduralRobot(
         const armTarget =
           col.length >= 2
             ? new THREE.Vector3(motorPos.x, avgY, motorPos.z)
-            : new THREE.Vector3(motorPos.x, motorPos.y - 0.018 * Math.max(0.25, s), motorPos.z)
+            : new THREE.Vector3(motorPos.x, motorPos.y + (underslung ? .018 : -.018) * Math.max(0.25, s), motorPos.z)
         const armLen = armTarget.length()
         if (armLen > 0.012) {
           const arm = new THREE.Mesh(new THREE.CylinderGeometry(armR * 0.85, armR * 1.05, armLen, 10), carbon)
@@ -875,6 +883,7 @@ function buildProceduralRobot(
         failedMarkers,
         true,
         rotorOptsFor(act, {
+          underslung,
           isCoaxialPair: isCoax,
           isCoaxialLower: col.length >= 2 && isLower,
           withPropGuard: shouldDrawGuard,
@@ -1311,7 +1320,19 @@ function buildProceduralRobot(
     addTagged(legsGroup, 'legs')
   }
 
-  // ---- AUV UNDERWATER (BlueROV2 Heavy) ----
+  else if (cat === 'usv_surface' || ['glider', 'torpedo'].includes(String(robot.structure_profile?.hull_type))) {
+    const parts = surveyHull(robot, length, width, height, sensorMastAdd, battPackScale)
+    addTagged(parts.hull, 'hull')
+    addTagged(parts.sensors, 'sensors')
+    addTagged(parts.battery, 'battery')
+    robot.actuators.forEach((act, idx) => {
+      if (act.type !== 'thruster') return
+      addRotorAssembly(propulsionRoot, act, idx, s, propSpinners, thrustArrows, failedMarkers,
+        false, rotorOptsFor(act, { motorComponentId: 'thrusters', rotorPlaneMount: true }))
+    })
+  }
+
+  // Inspection and work-class ROVs
   else {
     const L = Math.max(0.28, length)
     const W = Math.max(0.22, width)
@@ -1320,13 +1341,21 @@ function buildProceduralRobot(
     const foamThickness = THREE.MathUtils.clamp(H * 0.28 * Math.cbrt(buoyVol / Math.max(0.0005, robot.buoyancy_volume_m3 || 0.015)), H * 0.14, H * 0.55)
 
     const hullGroup = new THREE.Group()
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(L * 0.9, H * 0.65, W * 0.9), darkTrim)
-    frame.material.wireframe = true
-    hullGroup.add(frame)
+    const rail = Math.min(H, W) * .052
+    for (const side of [-1, 1]) {
+      const skid = new THREE.Mesh(new THREE.BoxGeometry(L * .95, rail, rail), darkTrim)
+      skid.position.set(0, -H * .46, side * W * .34)
+      hullGroup.add(skid)
+      for (const end of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(rail*.6, rail*.6, H*.76, 10), darkTrim)
+        post.position.set(end*L*.26, -H*.09, side*W*.34)
+        hullGroup.add(post)
+      }
+    }
 
     const foam = new THREE.Mesh(
       new THREE.BoxGeometry(L * 0.86, foamThickness, W * 0.86),
-      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.15, roughness: 0.42 }),
+      new THREE.MeshStandardMaterial({ color: robot.id === 'blueye_x3' ? 0xffb832 : robot.id === 'fifish_v6' ? 0xe1edf2 : 0x0ea5e9, metalness: 0.15, roughness: 0.42 }),
     )
     foam.position.y = H * 0.24
     foam.castShadow = true
@@ -1375,7 +1404,8 @@ function buildProceduralRobot(
     robot.actuators.forEach((act, idx) => {
       const bellScale = readOvNum(ov, 'thrusters', 'bell_scale', 1.0, act.id)
       const tp = enuToThree(act.position)
-      const shroud = new THREE.Mesh(new THREE.TorusGeometry(0.045 * bellScale, 0.011 * bellScale, 10, 20), carbon)
+      const radius = (rotorOptsFor(act).propDiameterOverrideM ?? .08) * .56
+      const shroud = new THREE.Mesh(new THREE.TorusGeometry(radius, .12 * radius * bellScale, 10, 20), carbon)
       shroud.position.copy(tp)
       shroud.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), enuToThree(act.axis).normalize())
       thrustersGroup.add(shroud)
@@ -1388,7 +1418,7 @@ function buildProceduralRobot(
         thrustArrows,
         failedMarkers,
         false,
-        rotorOptsFor(act, { motorComponentId: 'thrusters' }),
+        rotorOptsFor(act, { motorComponentId: 'thrusters', rotorPlaneMount: true }),
       )
     })
     addTagged(thrustersGroup, 'thrusters')
@@ -1428,11 +1458,12 @@ function buildDebugGizmos(robot: RobotSpec) {
 
   // 2. 3x3 Inertia Ellipsoid derived from eigenvalues of inertia_matrix
   const { eigenvalues, eigenvectors } = eigenSymmetric3x3(robot.inertia_matrix)
-  const avgEig = Math.max(1e-5, (eigenvalues[0] + eigenvalues[1] + eigenvalues[2]) / 3)
-  const targetRadius = baseSpan * 0.34
-  const rx = THREE.MathUtils.clamp(Math.sqrt(eigenvalues[0] / avgEig) * targetRadius, targetRadius * 0.35, targetRadius * 2.2)
-  const ry = THREE.MathUtils.clamp(Math.sqrt(eigenvalues[2] / avgEig) * targetRadius, targetRadius * 0.35, targetRadius * 2.2)
-  const rz = THREE.MathUtils.clamp(Math.sqrt(eigenvalues[1] / avgEig) * targetRadius, targetRadius * 0.35, targetRadius * 2.2)
+  // Principal semi-axes of the uniform ellipsoid with this inertia tensor.
+  // eigenvectors already carries the ENU to Three.js rotation.
+  const trace = eigenvalues.reduce((sum, moment) => sum + moment, 0)
+  const mass = Math.max(.001, robot.mass_kg + robot.payload_kg)
+  const [rx, ry, rz] = eigenvalues.map(moment =>
+    Math.sqrt(Math.max(1e-8, 2.5 * (trace - 2 * moment) / mass)))
 
   const inertiaGizmo = new THREE.Group()
   inertiaGizmo.position.copy(comPos)
@@ -1445,7 +1476,7 @@ function buildDebugGizmos(robot: RobotSpec) {
     new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.11,
+      opacity: 0.045,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -1459,7 +1490,7 @@ function buildDebugGizmos(robot: RobotSpec) {
       color: 0x38bdf8,
       wireframe: true,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.18,
       depthWrite: false,
     }),
   )
@@ -1610,7 +1641,8 @@ export function buildRobotRig(
   const allocatedHighlightMats: THREE.Material[] = []
 
   const syncModelVisibility = () => {
-    const showParametric = !loadedAsset || forceParametric || selectedComponentId !== null
+    const mountsEdited = robot.structure_profile?.rotor_plane_mounts && getMergedOverrides(robot).arms
+    const showParametric = !loadedAsset || forceParametric || selectedComponentId !== null || Boolean(mountsEdited)
     procedural.visible = showParametric
     propulsion.visible = showParametric || robot.model_asset_source?.has_baked_rotors === false
     if (loadedAsset) {

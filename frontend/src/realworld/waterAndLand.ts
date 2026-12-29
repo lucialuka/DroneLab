@@ -4,12 +4,14 @@
  */
 
 import * as THREE from 'three'
+import { waveVector, waveShader } from './oceanWave'
+import type { PhysicsParams } from '@/types/dronelab'
 import type { RealWorldWater } from '@/types/realworld'
 import { triangulateFootprintWithHoles } from './buildingBuilder'
 
 export interface RealWorldWaterRig {
   group: THREE.Group
-  update: (elapsed: number, camPos: THREE.Vector3) => void
+  update: (elapsed: number, camPos: THREE.Vector3, physics: PhysicsParams) => void
   setSunDir: (dir: THREE.Vector3) => void
   setNightFactor: (night: number) => void
   dispose: () => void
@@ -33,6 +35,7 @@ export function buildRealWorldWater(
   if (depthGrid) depthGrid.needsUpdate = true
 
   for (const w of waterList) {
+    if (seabed && (w.id === 'global_ocean_surface' || w.kind === 'sea')) continue
     const z = w.level_z ?? 0
 
     // 1. Polygon water bodies (lakes, ponds, sea)
@@ -47,8 +50,7 @@ export function buildRealWorldWater(
           // Reverse winding for +Y normal in Three.js [x, z, -y]
           positions.push(a[0], z, -a[1], c[0], z, -c[1], b[0], z, -b[1])
           uvs.push(a[0] * 0.05, a[1] * 0.05, c[0] * 0.05, c[1] * 0.05, b[0] * 0.05, b[1] * 0.05)
-          const mask = depthGrid && (w.id === 'global_ocean_surface' || w.kind === 'sea') ? 1 : 0
-          oceanMask.push(mask, mask, mask)
+          oceanMask.push(0, 0, 0)
         }
       }
     }
@@ -93,6 +95,7 @@ export function buildRealWorldWater(
 
   const uniforms = {
     uTime: { value: 0 },
+    uWave: { value: new THREE.Vector4() },
     uSunDir: { value: new THREE.Vector3(0.5, 0.75, 0.4).normalize() },
     uCamPos: { value: new THREE.Vector3() },
     uNightFactor: { value: 0.0 },
@@ -113,6 +116,8 @@ export function buildRealWorldWater(
     polygonOffsetUnits: -1,
     uniforms,
     vertexShader: /* glsl */ `
+      uniform float uTime;
+      ${waveShader}
       attribute float oceanMask;
       varying vec3 vWorldPos;
       varying vec2 vUv;
@@ -121,12 +126,14 @@ export function buildRealWorldWater(
         vUv = uv;
         vOceanMask = oceanMask;
         vec4 wp = modelMatrix * vec4(position, 1.0);
+        wp.y += oceanMask * elevation(wp.xz);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      ${waveShader}
       uniform vec3 uSunDir;
       uniform vec3 uCamPos;
       uniform float uNightFactor;
@@ -150,14 +157,19 @@ export function buildRealWorldWater(
       }
 
       void main() {
-        if (vOceanMask > 0.5 && heightAt(vec2(vWorldPos.x, -vWorldPos.z)) >= uSeaLevelZ - 0.05) discard;
+        float column = vOceanMask > 0.5 ? uSeaLevelZ - heightAt(vec2(vWorldPos.x, -vWorldPos.z)) : 0.0;
+        if (vOceanMask > 0.5 && column <= 0.05) discard;
         vec2 p = vWorldPos.xz;
         float nx = cos(p.x * 0.25 + uTime * 1.4) * 0.09 + cos(p.y * 0.48 - uTime * 1.9) * 0.05 + cos((p.x + p.y) * 0.85 + uTime * 2.6) * 0.025;
         float nz = sin(p.y * 0.31 - uTime * 1.3) * 0.09 + sin(p.x * 0.55 + uTime * 2.1) * 0.05 + sin((p.x - p.y) * 0.78 - uTime * 2.4) * 0.025;
-        vec3 N = normalize(vec3(nx, 1.0, nz));
+        vec2 slope = waveNormal(p) * vOceanMask;
+        float detail = (1. - smoothstep(8., 85., length(vWorldPos-uCamPos))) * vOceanMask;
+        slope += detail * vec2(.09*sin(p.x*8.7+p.y*14.+uTime*2.8) + .035*sin(p.y*42.+uTime*4.),
+                               .07*cos(p.y*11.-p.x*6.+uTime*3.3) + .028*sin(p.x*31.-uTime*4.));
+        vec3 N = normalize(vec3(nx + slope.x, 1.0, nz + slope.y));
         vec3 L = normalize(uSunDir);
 
-        bool isUnderWater = (!gl_FrontFacing) || (uCamPos.y < vWorldPos.y);
+        bool isUnderWater = uCamPos.y < vWorldPos.y;
         if (isUnderWater) {
           // Snell's window looking up through the ocean surface (critical angle ~48.6 deg, cos ≈ 0.661)
           vec3 rayUp = normalize(vWorldPos - uCamPos);
@@ -213,17 +225,31 @@ export function buildRealWorldWater(
         vec3 shallow = mix(shallowDay, shallowNight, uNightFactor);
         vec3 sky = mix(skyDay, skyNight, uNightFactor);
 
-        float depthMix = 0.35 + 0.3 * sin(p.x * 0.03 + p.y * 0.04);
+        float depthMix = vOceanMask > .5 ? .30 + .7*exp(-column*.12) : .35 + .3*sin(p.x*.03+p.y*.04);
         vec3 col = mix(deep, shallow, depthMix);
         col += vec3(0.06, 0.32, 0.38) * scatter * (1.0 - uNightFactor);
         col = mix(col, sky, clamp(fresnel * 0.82, 0.0, 0.92));
         col += mix(vec3(1.0, 0.96, 0.88), vec3(0.55, 0.7, 0.95), uNightFactor) * spec * mix(1.45, 0.4, uNightFactor);
 
-        float alpha = mix(uHasMarine > 0.5 ? 0.58 : 0.72, 0.94, fresnel);
+        float alpha = mix(0.72, 0.94, fresnel);
+        if (vOceanMask > .5) alpha = mix(alpha, .995, smoothstep(2., 34., column));
         gl_FragColor = vec4(col, alpha);
       }
     `,
   })
+
+  let surface: THREE.PlaneGeometry | undefined
+  if (seabed) {
+    const [sx, sy] = seabed.size
+    surface = new THREE.PlaneGeometry(sx, sy, Math.min(320, Math.ceil(sx / 2)), Math.min(320, Math.ceil(sy / 2)))
+    surface.rotateX(-Math.PI / 2)
+    surface.translate(0, seaLevelZ ?? 0, 0)
+    const mask = new Float32Array(surface.attributes.position.count).fill(1)
+    surface.setAttribute('oceanMask', new THREE.BufferAttribute(mask, 1))
+    const sea = new THREE.Mesh(surface, waterMat)
+    sea.name = 'OceanSurface'
+    group.add(sea)
+  }
 
   let geo: THREE.BufferGeometry | null = null
   if (positions.length > 0) {
@@ -239,7 +265,8 @@ export function buildRealWorldWater(
 
   return {
     group,
-    update: (elapsed: number, camPos: THREE.Vector3) => {
+    update: (elapsed: number, camPos: THREE.Vector3, physics: PhysicsParams) => {
+      waveVector(physics, uniforms.uWave.value)
       uniforms.uTime.value = elapsed
       uniforms.uCamPos.value.copy(camPos)
     },
@@ -250,6 +277,7 @@ export function buildRealWorldWater(
       uniforms.uNightFactor.value = night
     },
     dispose: () => {
+      surface?.dispose()
       geo?.dispose()
       depthGrid?.dispose()
       waterMat.dispose()

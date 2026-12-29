@@ -14,7 +14,7 @@
 <p>
   <a href="https://lucaf.me/DroneLab/"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: lucaf.me/DroneLab/" /></a>
   <a href="https://lucaf.me/DroneLab/download/"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
-  <img src="docs/assets/badges/robots-en.svg" alt="Robots: 92 designs" />
+  <img src="docs/assets/badges/robots-en.svg" alt="Robots: 104 designs" />
   <img src="docs/assets/badges/earth-en.svg" alt="Worlds: 3D Real Earth" />
   <img src="docs/assets/badges/lucia-en.svg" alt="AI Co-Pilot: Lucia" />
 </p>
@@ -39,11 +39,11 @@
 
 ## 🔥 Why You'll Love DroneLab
 
-- **92 Drone/Robot Classes** — Start with the **Holybro X500 V2** or browse the stock designs in **Device → Warehouse**. The full catalog includes 36 sourced 3D meshes. And if you have your own design or customized from those **92** classes, you can bring your own design or adjust those existing drones/robots right in the app!
+- **104 robots and aircraft** — Start with the **Holybro X500 V2** or browse 57 families in **Device → Warehouse**. The catalog includes 36 sourced 3D meshes. Select parts in the viewport to adjust a design or import your own.
 <br>
-- **Real-World 3D Playgrounds** — Fly through 6 handcrafted arenas or load real terrain and local atmospheric conditions. The engine models rotor response throughout each integration step and checks swept contact with thin obstacles.
+- **Real-World 3D Playgrounds** — Fly through 8 handcrafted arenas or load real terrain and local atmospheric conditions. The engine models rotor response throughout each integration step and checks swept contact with thin obstacles.
 <br>
-- **Marine Surveys and Underwater Training** — Build a seabed from GMRT multibeam coverage or try the offline canyon. Inspect the relief in **Seafloor** view and train an AUV with pressure depth, DVL, and sonar observations. [Marine simulator guide](docs/MARINE.md)
+- **Marine surveys and training** — Choose from 6 surface vessels and 9 underwater vehicles. Pick a site and season on the globe to set currents and fish encounters. Inspect Monterey Canyon in **Seafloor** view, then switch to **Orbit** to follow the vehicle. [Marine simulator guide](docs/MARINE.md)
 <br>
 - **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
 <br>
@@ -63,7 +63,7 @@
       <img src="docs/assets/studio-device.png" alt="Device Studio and Lucia AI" width="100%" />
       <br />
       <strong>1. Customize Your Machine</strong><br />
-      <sub>Choose from 92 designs, click a part in the 3D Device Stage to customize it, or ask Lucia to edit your airframe.</sub>
+      <sub>Choose from 104 designs, click a part in the 3D Device Stage to customize it, or ask Lucia to edit your airframe.</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D Interactive Earth Globe" width="100%" />
@@ -101,25 +101,16 @@ Head straight to **[lucaf.me/DroneLab/](https://lucaf.me/DroneLab/)** and start 
 
 ### Option 2: Native Mac App *(Recommended for Local Power)*
 
-Runs natively on macOS 12+ with its own built-in simulation engine — download, drag to **Applications**, and launch.
+The Mac app includes its own simulation engine and runs on Apple silicon and Intel Macs with macOS 12 or later.
 
-Source version **v1.4.0** · [Release notes](docs/releases/v1.4.0.md)
+Source version **v1.4.1** · [Release notes](docs/releases/v1.4.1.md)
 
-[Download the latest macOS installer](https://lucaf.me/DroneLab/download/) for Apple silicon and Intel.
-
-| Mac Architecture | Latest Published Installer |
-| :--- | :--- |
-| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [Download arm64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
-| **Universal** | [Download universal](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg) |
-| **Intel** (`x64`) | [Download x64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
-
+[Check for a macOS installer](https://lucaf.me/DroneLab/download/). The download page offers universal and architecture-specific installers once a release passes the signing checks. If a build is pending, use Web Studio in the meantime.
 
 <details>
-<summary><strong>macOS first launch</strong></summary>
+<summary><strong>Installation and updates</strong></summary>
 
-The release notes describe the installer signatures. If macOS asks you to approve the first launch, review the release and checksum before confirming in Privacy & Security.
-
-See [`docs/DESKTOP.md`](docs/DESKTOP.md) for full Mac app details and release checksums.
+Open the DMG and drag DroneLab into Applications. For subsequent updates, choose **Check for Updates** and then **Update and Restart** in the app. See the [macOS installation and verification guide](docs/DESKTOP.md).
 </details>
 
 

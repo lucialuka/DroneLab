@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, median_filter, rank_filter, zoom as nd_zoom
 
-from backend.gis.realworld.bathymetry import GMRT_SOURCE, fetch_gmrt_grid
+from backend.gis.realworld.bathymetry import GMRT_SOURCE, fetch_gmrt_grid, in_bundled_survey
 from backend.gis.realworld.geo import (
     bbox_center,
     bbox_size_m,
@@ -500,6 +500,23 @@ async def build_terrain(
             if progress_cb:
                 progress_cb(0.05, "Checking GMRT multibeam coverage...")
             regional_grid = await fetch_gmrt_grid(client, (south, west, north, east), (rows, cols))
+            if in_bundled_survey(south, west, north, east) and regional_grid is not None:
+                survey = regional_grid[0]
+                if np.all(np.isfinite(survey) & (survey < -0.25)):
+                    # Only a complete wet survey can replace the land/sea fusion.
+                    fused, bathy = fuse_topobathymetry(
+                        survey, None, center_lat=clat, center_lon=clon,
+                        cell_m=(dx, dy), regional_grid=regional_grid,
+                    )
+                    origin = _center_height_bilinear(fused)
+                    sampler = TerrainSampler(fused - origin, (width_m, height_m))
+                    bathy["regional_status"] = "used"
+                    return sampler, origin, {
+                        "cols": cols, "rows": rows, "cell_m": [round(dx, 4), round(dy, 4)],
+                        "min_z": round(sampler.min_z, 3), "max_z": round(sampler.max_z, 3),
+                        "source": "GMRT multibeam (Monterey)", "sample_grid": "linear_latitude",
+                        "bathymetry": bathy,
+                    }, "cache"
         for zoom in zoom_candidates:
             tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, zoom)
             nx = tx1 - tx0 + 1

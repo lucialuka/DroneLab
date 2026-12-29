@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -58,10 +59,20 @@ def sample_gmrt_grid(
     return sampled, [round(native_dx, 2), round(native_dy, 2)]
 
 
+def in_bundled_survey(south: float, west: float, north: float, east: float) -> bool:
+    # Within the pixel centres of the bundled open-ocean survey.
+    return south >= 36.750 and west >= -122.000 and north <= 36.790 and east <= -121.960
+
+
 async def fetch_gmrt_grid(
     client: httpx.AsyncClient, bbox: tuple[float, float, float, float], shape: tuple[int, int],
 ) -> tuple[np.ndarray, list[float]] | None:
     south, west, north, east = bbox
+    # Local copy of this GMRT survey supports repeatable Monterey builds
+    # even when GridServer returns empty files. Preserve the GeoTIFF mask.
+    if in_bundled_survey(*bbox):
+        raw = Path(__file__).with_name("monterey-gmrt.tif").read_bytes()
+        return await asyncio.to_thread(sample_gmrt_grid, raw, bbox, shape)
     query = {
         "south": south, "west": west, "north": north, "east": east,
         "layer": "topo-mask", "format": "geotiff", "resolution": "max",

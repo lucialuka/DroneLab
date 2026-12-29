@@ -16,6 +16,8 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from backend import config as _cfg
+from backend.gis.ocean import apply_ocean_season, marine_incidents, ocean_conditions
+from backend.schemas.battery_thermal import SeasonType
 from backend.gis.realworld.collision import RealWorldCollisionWorld
 from backend.gis.realworld.geo import (
     MAX_AREA_KM2,
@@ -25,7 +27,8 @@ from backend.gis.realworld.geo import (
     bbox_size_m,
     validate_bbox,
 )
-from backend.gis.realworld.imagery import build_imagery, build_ocean_imagery
+from backend.gis.realworld.bathymetry import in_bundled_survey
+from backend.gis.realworld.imagery import build_imagery, build_ocean_imagery, survey_imagery
 from backend.gis.realworld.terrain import TerrainSampler, build_terrain
 from backend.gis.realworld.vector import (
     build_combined_query,
@@ -72,6 +75,7 @@ class BuildRealWorldRequest(BaseModel):
     terrain_cell_m: float = Field(default=2.0, gt=0.2, le=50.0)
     imagery_zoom: Optional[int] = Field(default=None, ge=10, le=19)
     prefer_marine: bool = False
+    season: SeasonType = "summer"
     features: FeatureFlags = Field(default_factory=FeatureFlags)
 
 
@@ -171,7 +175,7 @@ def get_job(job_id: str) -> Optional[BuildJob]:
 
 def _make_scene_id(req: BuildRealWorldRequest) -> str:
     raw = req.model_dump_json(exclude={"name"})
-    h = hashlib.sha256(f"grid-v4:{raw}".encode("utf-8")).hexdigest()[:16]
+    h = hashlib.sha256(f"grid-v5:{raw}".encode("utf-8")).hexdigest()[:16]
     return f"rw_{h}"
 
 
@@ -241,10 +245,10 @@ def list_realworld_scenes(base_dir: Optional[Path] = None) -> List[Dict[str, Any
     return out
 
 
-def realworld_default_waypoints(size_m: List[float]) -> List[List[float]]:
+def realworld_default_waypoints(size_m: List[float], level: float = 0.) -> List[List[float]]:
     wp_dx = round(min(80.0, float(size_m[0]) * 0.22), 1)
     wp_dy = round(min(80.0, float(size_m[1]) * 0.22), 1)
-    return [[0.0, 0.0, 30.0], [wp_dx, wp_dy, 40.0], [-wp_dx, wp_dy, 40.0]]
+    return [[0.0, 0.0, level+30.0], [wp_dx, wp_dy, level+40.0], [-wp_dx, wp_dy, level+40.0]]
 
 
 def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
@@ -282,10 +286,13 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
     )
     max_z = max(120.0, float(ter.get("max_z", 0.0)) + 80.0, max_bldg_z + 60.0, sea_level_z + 60.0)
 
-    # Spawn default at origin, 30 m above terrain (contract)
-    spawn_z = 30.0
+    # The local ENU origin can be hundreds of metres below the waterline.
+    flight_datum = max(0., water_level_m)
+    spawn_z = flight_datum + 30.0
 
-    return EnvironmentSpec(
+    conditions = ocean_conditions(origin["lat"], origin["lon"], bathy.get("season", "summer"),
+                                   bathy.get("domain") == "coastal") if has_marine else None
+    env = EnvironmentSpec(
         id=str(scene["id"]),
         name=str(scene.get("name") or "Real-World Region"),
         source="real_world_map",
@@ -323,9 +330,9 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
         buildings=[],
         trees=[],
         water_zones=[],
-        waypoints=realworld_default_waypoints(size_m),
+        waypoints=realworld_default_waypoints(size_m, flight_datum),
         spawn_position=[0.0, 0.0, spawn_z],
-        incidents=[
+        incidents=marine_incidents(conditions) if conditions else [
             IncidentSpec(
                 id="rw_gust",
                 name="Regional Crosswind Gust",
@@ -357,6 +364,9 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
             "urban_profile": urban_profile,
         },
     )
+    if conditions:
+        apply_ocean_season(env, conditions["season"])
+    return env
 
 
 async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None:
@@ -374,7 +384,8 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         need_water = feat.water
         need_landcover = feat.landcover or feat.vegetation
         need_veg_furn = feat.vegetation or feat.furniture
-        need_any_vector = need_buildings or need_roads or need_water or need_landcover or need_veg_furn
+        local_survey = req.prefer_marine and in_bundled_survey(req.south, req.west, req.north, req.east)
+        need_any_vector = not local_survey and (need_buildings or need_roads or need_water or need_landcover or need_veg_furn)
 
         # Fetch terrain + vector concurrently first so ocean_fraction drives ocean_base imagery & Overpass tolerance
         async def _fetch_terrain_task():
@@ -416,12 +427,16 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
             _fetch_vector_task(),
         )
 
+        clat, clon = bbox_center(req.south, req.west, req.north, req.east)
         sampler, origin_alt_m, terrain_meta, terrain_src = terrain_res
         bathy_meta = dict(terrain_meta.get("bathymetry") or {})
         ocean_fraction = float(bathy_meta.get("ocean_fraction", 0.0))
         has_marine = bool(bathy_meta.get("has_marine"))
         sea_level_z = float(bathy_meta.get("sea_level_z", 0.0))
 
+        if has_marine:
+            bathy_meta.update(ocean_conditions(clat, clon, req.season, bathy_meta.get("domain") == "coastal"))
+            terrain_meta["bathymetry"] = bathy_meta
         osm_payload_opt, vec_src_raw, vec_err = vec_res
         if vec_err is not None:
             if ocean_fraction >= 0.90:
@@ -440,7 +455,12 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
             vector_src = vec_src_raw or "cache"
 
         imagery_progress = lambda p, m: job.update(stage="imagery", progress=max(job.progress, 0.28 + 0.16 * p), message=m)
-        if ocean_fraction >= 0.85:
+        if local_survey and bathy_meta.get("regional_coverage") == 1 and ocean_fraction == 1:
+            imagery_bytes, img_w, img_h = await asyncio.to_thread(survey_imagery, sampler.heights)
+            img_zoom, imagery_src = 13, "cache"
+            imagery_source_label = "GMRT depth relief"
+            vector_src = "ocean_empty_osm"
+        elif ocean_fraction >= 0.85:
             try:
                 imagery_bytes, img_w, img_h, img_zoom, imagery_src = await build_ocean_imagery(
                     req.south,
@@ -479,7 +499,6 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         lc_ovp = (osm_payload, vec_src_raw)
         vf_ovp = (osm_payload, vec_src_raw)
 
-        clat, clon = bbox_center(req.south, req.west, req.north, req.east)
         width_m, height_m = bbox_size_m(req.south, req.west, req.north, req.east)
         half_w, half_h = 0.5 * width_m, 0.5 * height_m
         enu = LocalENU(clat, clon, origin_alt_m)
@@ -586,7 +605,9 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
             "trees": trees,
             "furniture": furniture,
             "attribution": [
-                *ATTRIBUTION_LINES,
+                *([] if local_survey else ATTRIBUTION_LINES),
+                *(["Ocean climatology · NOAA/AOML & University of Miami, Global Drifter Program (CC BY 4.0)"]
+                  if has_marine and bathy_meta["water_conditions_source"].startswith("NOAA") else []),
                 *(
                     ["Bathymetry: Global Multi-Resolution Topography (GMRT) Synthesis"]
                     if bathy_meta.get("source") == "gmrt_multibeam" else []

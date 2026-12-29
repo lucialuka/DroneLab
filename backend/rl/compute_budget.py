@@ -308,7 +308,7 @@ def derive_onboard_compute_budget(
         * max(0.05, float(batt.capacity_mah) / 1000.0)
         * max(1.0, float(batt.c_rating))
     )
-    is_aerial = robot.category not in ("ugv_rover", "quadruped", "humanoid", "auv_underwater")
+    is_aerial = robot.category not in ("ugv_rover", "quadruped", "humanoid", "auv_underwater", "usv_surface")
     mass_power_cap_w = max(1.5, float(robot.mass_kg) * (35.0 if is_aerial else 50.0))
     power_budget_w = round(min(batt_max_power_w * 0.45, mass_power_cap_w), 2)
 

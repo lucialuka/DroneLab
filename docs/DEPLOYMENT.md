@@ -78,9 +78,9 @@ After deploying, verify:
 
 ---
 
-## Desktop App (macOS — v1.4.0)
+## Desktop App (macOS — v1.4.1)
 
-Get the latest published `.dmg` for [Apple Silicon (`arm64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) or [Mac Intel (`x64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg). The macOS app starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
+Use the [Mac download page](https://lucaf.me/DroneLab/download/) to check availability for Apple silicon and Intel. The application starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
 
 Companion computers use the standalone Python package and a vehicle-specific adapter. [Onboard installation and integration](ONBOARD.md)
 

@@ -144,7 +144,7 @@ def _eval_neural_or_decision_model(
     class_name = type(getattr(policy, "backbone", policy)).__name__
 
     reward_cfg = reward_config or _default_reward_for_task(task)
-    is_marine = engine.robot.category == "auv_underwater"
+    is_marine = engine.robot.category in ("auv_underwater", "usv_surface")
     if is_marine:
         reward_cfg = marine_reward_default(reward_config)
         engine.marine_randomization = marine_episode_conditions(DomainRandomizationConfig(), seed, 0, 0, evaluation=True)

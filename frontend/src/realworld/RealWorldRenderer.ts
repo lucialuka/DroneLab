@@ -11,6 +11,7 @@
  */
 
 import * as THREE from 'three'
+import type { PhysicsParams } from '@/types/dronelab'
 import type { ShaderMode } from '@/types/dronelab'
 import type {
   RealWorldQuality,
@@ -209,7 +210,7 @@ export class RealWorldRenderer {
   }
 
   public getMarineBackdrop(): THREE.Color | null {
-    return this.underwaterBlend > 0.01 ? this.activeFogColor : null
+    return this.hasMarine && !this.surveyView && (this.underwaterBlend > 0.01 || this.camera.position.y - this.seaLevelZ < 40) ? this.activeFogColor : null
   }
 
   public setSurveyView(enabled: boolean): void {
@@ -326,7 +327,7 @@ export class RealWorldRenderer {
     this.tilesRig?.setResolution(width, height)
   }
 
-  public update(dt: number, elapsed: number, camPos: THREE.Vector3, focusPos: THREE.Vector3): void {
+  public update(dt: number, elapsed: number, camPos: THREE.Vector3, focusPos: THREE.Vector3, physics: PhysicsParams): void {
     // Keep directional shadow frustum centered near the camera/focus for crisp shadows across 5 km scenes
     const sunDist = 420
     const sunPosDir = this.sunDir.y > 0.08 ? this.sunDir : new THREE.Vector3(this.sunDir.x, 0.35, this.sunDir.z).normalize()
@@ -337,7 +338,9 @@ export class RealWorldRenderer {
     this.terrainRig.setCameraPos(camPos)
     this.terrainRig.setTime(elapsed)
     this.buildingsRig.setCameraPos(camPos)
-    this.waterRig.update(elapsed, camPos)
+    const [east,north,up] = physics.water_current_mps
+    this.currentVelThree.set(east,up,-north)
+    this.waterRig.update(elapsed, camPos, physics)
     this.vegRig.update(dt, elapsed, this.nightFactor)
 
     // Smooth underwater transition (deep teal-navy fog + lightweight marine snow particles)

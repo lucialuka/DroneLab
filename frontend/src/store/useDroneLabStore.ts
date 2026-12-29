@@ -425,8 +425,8 @@ export const DEFAULT_MANUAL_CONTROL: ManualControlState = {
 }
 
 export const DEFAULT_GIZMOS: DebugGizmos = {
-  com: true,
-  inertia: true,
+  com: false,
+  inertia: false,
   thrust: true,
   velocity: true,
   lidar: true,
@@ -743,8 +743,11 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   setActiveStage: (activeStage) => set((state) => ({
     activeStage,
     mapPickerOpen: false,
-    cameraMode: activeStage === 'world' && (state.cameraMode === 'chase' || state.cameraMode === 'fpv')
-      ? 'orbit' : state.cameraMode,
+    cameraMode: activeStage === 'world' && state.realWorldScene?.bathymetry?.has_marine
+      ? 'seafloor'
+      : (activeStage === 'world' && (state.cameraMode === 'chase' || state.cameraMode === 'fpv')) ||
+          (activeStage === 'train' && state.cameraMode === 'seafloor')
+        ? 'orbit' : state.cameraMode,
   })),
   setMapPickerOpen: (mapPickerOpen) => set({ mapPickerOpen }),
   setPickerInitialQuery: (pickerInitialQuery) => set({ pickerInitialQuery }),
@@ -783,13 +786,15 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     }
     if (!isFixtureModeEnabled()) {
       const env = activate
-        ? await api.updateActiveEnv({ real_world_scene_id: sceneId })
+        ? await api.updateActiveEnv({ real_world_scene_id: sceneId, ocean_season: get().earthThermal.season })
         : get().env
       if (env.real_world_scene_id !== sceneId) {
         throw new Error(`Could not activate ${scene.name} in the simulator.`)
       }
       set({
         realWorldScene: scene,
+        cameraMode: scene.bathymetry?.has_marine && get().activeStage === 'world'
+          ? 'seafloor' : get().cameraMode === 'seafloor' ? 'orbit' : get().cameraMode,
         realWorldTerrain: heights,
         realWorldRenderMode: 'reconstructed',
         plannedRoadRoute: [],
@@ -860,6 +865,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
 
   clearRealWorldScene: () =>
     set({
+      cameraMode: get().cameraMode === 'seafloor' ? 'orbit' : get().cameraMode,
       realWorldScene: null,
       realWorldTerrain: null,
       plannedRoadRoute: [],
@@ -891,6 +897,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         east: bbox.east,
         name: name.trim() || 'Real-World Area',
         prefer_marine: preferMarine,
+        season: get().earthThermal.season,
       })
 
       set({

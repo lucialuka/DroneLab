@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from backend.schemas.models import RobotSpec
+from backend.schemas.models import PhysicsParams, RobotSpec
 
 
 def _coefficients(profile: dict, key: str, default: list[float]) -> np.ndarray:
@@ -20,6 +20,8 @@ def _coefficients(profile: dict, key: str, default: list[float]) -> np.ndarray:
         values = np.asarray(profile.get(key, default), dtype=np.float64)
     except (ValueError, TypeError):
         values = np.asarray(default)
+    if values.ndim == 0 and key in ("added_mass_ratio", "added_inertia_ratio"):
+        values = np.repeat(values, 3)
     if values.shape != (3,) or not np.all(np.isfinite(values)):
         values = np.asarray(default)
     return values
@@ -33,6 +35,8 @@ class WaterSample:
     density: float
     current: np.ndarray
     fraction: float
+    normal: np.ndarray | None = None
+    temperature_c: float = 12.0
 
 
 class MarineCraft:
@@ -40,8 +44,13 @@ class MarineCraft:
         self.mass = robot.mass_kg + robot.payload_kg
         self.half_axes = 0.5 * np.maximum(0.02, robot.dimensions_m)
         profile = robot.structure_profile or {}
+        self.surface = robot.category == "usv_surface"
+        self.kind = profile.get("hull_type", "rov")
+        self.metacentric_height = float(profile.get("metacentric_height_m", self.half_axes[1]*.5))
+        self.ballast_m3 = float(profile.get("ballast_range_l", .5)) * .001
+        self.span = float(profile.get("wing_span_m", 1.0))
         self.cb_relative = _coefficients(profile, "cb_offset_m", [0.0, 0.0, 0.025]) - robot.com_offset_m
-        self.depth_rating_m = float(profile.get("depth_rating_m", 100.0) or 100.0)
+        self.depth_rating_m = 0.0 if self.surface else float(profile.get("depth_rating_m", 100.0) or 100.0)
         self.volume = float(robot.buoyancy_volume_m3)
         self.mass_ratio = np.clip(_coefficients(profile, "added_mass_ratio", [0.25, 0.55, 0.75]), 0, 3)
         self.inertia_ratio = np.clip(_coefficients(profile, "added_inertia_ratio", [0.35, 0.60, 0.50]), 0, 3)
@@ -55,16 +64,47 @@ class MarineCraft:
         axes[lengths < 1e-9] = [0, 0, 1]
         self.axes = axes / np.linalg.norm(axes, axis=1)[:, None]
 
+    def waterline_offset(self, density: float) -> float:
+        """Solve the same ellipsoidal cap equation used by the force model."""
+        fraction = self.mass / max(1e-8, self.volume * density)
+        lo, hi = -1., 1.
+        for _ in range(24):
+            mid = (lo + hi) / 2
+            if .5 + .75 * mid - .25 * mid**3 < fraction:
+                lo = mid
+            else:
+                hi = mid
+        return -self.half_axes[2] * (lo + hi) / 2
+
     def sample_water(
         self, pos: np.ndarray, rotation: np.ndarray, wet: bool, level: float, current: np.ndarray,
         reference_density: float, gravity: float, time_s: float, variation: dict,
+        physics: PhysicsParams | None = None,
     ) -> WaterSample:
+        normal = None
+        orbital = np.zeros(3)
+        if wet and physics and physics.wave_height_m:
+            # Linear deep-water wave, ENU heading from east. The phase and
+            # elevation also drive the tessellated water surface in Three.js.
+            w = math.tau / physics.wave_period_s
+            k = w*w / max(.1, gravity)
+            theta = math.radians(physics.wave_heading_deg)
+            dx, dy = math.cos(theta), math.sin(theta)
+            phase = k * (dx*pos[0] + dy*pos[1]) - w*time_s
+            a = .5*physics.wave_height_m
+            speed = a*w*math.exp(-k*max(0., level-pos[2]))
+            orbital[:] = [speed*math.cos(phase)*dx, speed*math.cos(phase)*dy, speed*math.sin(phase)]
+            slope = k*a*math.sin(phase)
+            normal = np.array([slope*dx, slope*dy, 1.]) / math.hypot(1., slope)
+            level += a*math.cos(phase)
         depth = max(0.0, level - pos[2]) if wet else 0.0
         half_height = float(np.linalg.norm(rotation[2] * self.half_axes))
         # The fraction of an ellipsoid below a plane follows a cubic cap curve.
         ratio = float(np.clip((level - pos[2]) / half_height, -1.0, 1.0)) if wet else -1.0
         fraction = 0.5 + 0.75 * ratio - 0.25 * ratio ** 3
-        density = reference_density / (1.0 - min(0.08, reference_density * gravity * depth / 2.2e9))
+        surface_temp = physics.water_temperature_c if physics else 12.
+        temperature = 2.5 + (surface_temp - 2.5)*math.exp(-depth/350)
+        density = (reference_density + .2*(surface_temp - temperature)) / (1.0 - min(0.08, reference_density * gravity * depth / 2.2e9))
         flow = np.asarray(current, dtype=np.float64).copy()
         # A prescribed depth shear with small time-varying cross-current.
         # Still water remains still unless the episode supplies a disturbance.
@@ -74,7 +114,8 @@ class MarineCraft:
             flow[0] += 0.1 * surface_flow * math.sin(pos[1] / 45.0 + time_s / 24.0)
             flow[1] += 0.1 * surface_flow * math.cos(pos[0] / 50.0 - time_s / 31.0)
             flow += variation.get("current_delta_mps", [0.0, 0.0, 0.0])
-        return WaterSample(wet, level, depth, float(density), flow, fraction)
+        return WaterSample(bool(wet), float(level), float(depth), float(density), flow + orbital,
+                           float(fraction), normal, float(temperature))
 
     def passive_loads(
         self, rotation: np.ndarray, velocity: np.ndarray, omega: np.ndarray, water: WaterSample,
@@ -86,9 +127,41 @@ class MarineCraft:
         force = (buoyancy - self.mass * gravity) * vertical_body
         drag_scale = water.fraction * variation.get("drag_scale", 1.0)
         force -= drag_scale * (self.linear_drag + 0.5 * water.density * self.drag_area * np.abs(relative)) * relative
-        torque = np.cross(self.cb_relative, buoyancy * vertical_body)
+        if self.surface:
+            # The waterplane's centre of buoyancy migrates with heel.
+            normal_b = rotation.T @ water.normal if water.normal is not None else vertical_body
+            torque = self.metacentric_height * buoyancy * np.array([-normal_b[1], normal_b[0], 0.])
+        else:
+            torque = np.cross(self.cb_relative, buoyancy * vertical_body)
         torque -= drag_scale * (self.angular_drag + self.angular_quadratic * np.abs(omega)) * omega
         return force, torque, relative
+
+    def control_loads(self, speeds, relative, water, gravity, rotation, force, torque) -> float:
+        """Stern planes and buoyancy controls. Servo states are normalized."""
+        if self.kind not in ("glider", "torpedo") or len(speeds) != 3:
+            return 0.
+        surge, _, heave = relative
+        pump, trim, rudder = speeds
+        arm = self.half_axes[0] * .82
+        # Foil lift is perpendicular to the incident flow and vanishes at rest.
+        dynamic = .5 * water.density * water.fraction * surge * abs(surge)
+        fin_area = .38 * self.half_axes[2] * arm
+        side = -dynamic * fin_area * rudder
+        force[1] += side
+        torque[2] -= arm * side
+        if self.kind == "torpedo":
+            lift = dynamic * fin_area * trim
+            force[2] += lift
+            torque[1] += arm * lift
+            return 1.5 * (abs(trim) + abs(rudder))
+        ballast = pump * self.ballast_m3 * water.density * gravity * water.fraction
+        force += rotation[2] * ballast
+        torque[1] += trim * self.mass * gravity * .006
+        chord = .15 * arm
+        factor = .5 * water.density * self.span * chord * water.fraction * 3.2 * heave
+        force[0] += factor * heave
+        force[2] -= factor * surge
+        return 12*abs(pump) + 2*abs(trim) + abs(rudder)
 
     def acceleration(
         self, rotation: np.ndarray, force_b: np.ndarray, torque_b: np.ndarray, relative: np.ndarray,

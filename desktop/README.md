@@ -1,8 +1,8 @@
-# DroneLab Desktop (`v1.4.0` — Developer Docs)
+# DroneLab Desktop (`v1.4.1` — Developer Docs)
 
 Native macOS desktop shell for **Apple Silicon (`arm64`)** and **Mac Intel (`x64`)** using unified **Anthropic series typography** (`Anthropic Serif`, `Anthropic Sans`, `Anthropic Mono`) matching the local DroneLab server studio.
 
-Latest published downloads for [Apple Silicon (`arm64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg), [Mac Intel (`x64`)](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg), and [universal](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg). See the [desktop guide](../docs/DESKTOP.md) and [v1.4.0 release notes](../docs/releases/v1.4.0.md).
+Use the [Mac download page](https://lucaf.me/DroneLab/download/) to check for a release that passed the signing checks. See the [desktop guide](../docs/DESKTOP.md) and [v1.4.1 release notes](../docs/releases/v1.4.1.md).
 
 ```bash
 npm install

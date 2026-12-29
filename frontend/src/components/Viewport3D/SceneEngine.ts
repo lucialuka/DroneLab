@@ -14,6 +14,7 @@ import type {
   RealWorldRenderMode,
   RealWorldScene,
 } from '@/types/realworld'
+import { waveVector } from '@/realworld/oceanWave'
 import { RealWorldRenderer } from '@/realworld/RealWorldRenderer'
 import { buildRobotRig, type RobotRig } from './RobotBuilder3D'
 import { buildWorldRig, type WorldRig } from './WorldBuilder3D'
@@ -594,6 +595,7 @@ export class SceneEngine {
       this.scene.remove(this.robotRig.root)
       this.robotRig.dispose()
     }
+    this.previewSpawn = null
     this.robotSpec = spec
     this.robotRig = buildRobotRig(spec, this.debugGizmos, {
       selectedComponentId: this.selectedComponentId,
@@ -616,6 +618,7 @@ export class SceneEngine {
       this.scene.remove(this.worldRig.root)
       this.worldRig.dispose()
     }
+    this.previewSpawn = null
     this.envSpec = env
     this.worldRig = buildWorldRig(env, this.shaderMode, this.rwCollisionOverlay)
     this.scene.add(this.worldRig.root)
@@ -630,21 +633,53 @@ export class SceneEngine {
   private getMarineLevel(): number | null {
     const bathy = this.rwSceneData?.bathymetry
     if (bathy?.has_marine) return bathy.sea_level_z
-    if (this.envSpec.source_metadata?.domain === 'marine') return this.envSpec.physics.water_level_m ?? 0
+    const metadata = this.envSpec.source_metadata?.bathymetry as { has_marine?: boolean } | undefined
+    if (metadata?.has_marine || this.envSpec.id === 'deep_sea_trench' || this.envSpec.source_metadata?.domain === 'marine') return this.envSpec.physics.water_level_m ?? 0
     return null
   }
 
+  private previewWave = new THREE.Vector4()
+  private previewSpawn: THREE.Vector3 | null = null
+
   private getPreviewSpawn(): THREE.Vector3 {
+    if (this.previewSpawn) return this.previewSpawn
     const spawn = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5])
     const level = this.getMarineLevel()
-    if (this.robotSpec.category !== 'auv_underwater' || level === null) return spawn
-    const floor = this.sampleGroundHeightAtThree(spawn.x, spawn.z)
-    const rating = Number(this.robotSpec.structure_profile?.depth_rating_m) || 100
-    const minY = Math.max(floor + 1.5, level - rating * 0.9)
-    if (minY <= level - 1) {
-      spawn.y = THREE.MathUtils.clamp(this.rwSceneData || spawn.y >= level ? floor + 5 : spawn.y, minY, level - 1)
+    if (this.robotSpec.control_mode !== 'auv_wrench' || level === null) return spawn
+    const robot = this.robotSpec
+    const halfHeight = robot.dimensions_m[2] * .5
+    const rating = Number(robot.structure_profile?.depth_rating_m) || 100
+    const point = (x: number, z: number) => {
+      const floor = this.sampleGroundHeightAtThree(x, z)
+      if (robot.category === 'usv_surface') {
+        if (level - floor < halfHeight + .2) return null
+        const density = this.envSpec.physics.water_density_kgm3
+        const f = (robot.mass_kg + robot.payload_kg) / (density * robot.buoyancy_volume_m3)
+        // Invert the same submerged ellipsoid fraction as MarineCraft.waterline_offset.
+        const ratio = 2 * Math.sin(Math.asin(THREE.MathUtils.clamp(2*f-1,-1,1))/3)
+        return new THREE.Vector3(x, level - ratio*halfHeight, z)
+      }
+      const low = Math.max(floor + Math.max(1.5,halfHeight+1), level - rating*.9)
+      const high = level - Math.max(1,2*halfHeight)
+      if (low > high) return null
+      return new THREE.Vector3(x, THREE.MathUtils.clamp(this.rwSceneData || spawn.y >= level ? floor + 5 : spawn.y, low, high), z)
     }
-    return spawn
+    this.previewSpawn = point(spawn.x, spawn.z)
+    if (!this.previewSpawn && this.rwSceneData) {
+      const [w,h] = this.rwSceneData.size_m
+      let best = Infinity
+      for (let i=-9; i<=9; i++) for (let j=-9; j<=9; j++) {
+        const x=i*.42*w/9, z=-j*.42*h/9
+        const dist = x*x+z*z
+        if (dist >= best) continue
+        const candidate = point(x,z)
+        if (candidate) {
+          best = dist
+          this.previewSpawn = candidate
+        }
+      }
+    }
+    return this.previewSpawn ??= spawn
   }
 
   private syncTheme(): void {
@@ -727,9 +762,9 @@ export class SceneEngine {
       this.controls.maxDistance = 40
     } else if (rwActive && this.rwSceneData) {
       const span = Math.max(this.rwSceneData.size_m[0], this.rwSceneData.size_m[1], 1000)
-      this.camera.near = 0.25
+      this.camera.near = this.robotSpec.control_mode === 'auv_wrench' ? .08 : .25
       this.camera.far = Math.max(12000, span * 4.5)
-      this.controls.maxDistance = Math.max(2500, span * 1.8)
+      this.controls.maxDistance = Math.max(2500, span * 3.5)
     } else {
       this.camera.near = 0.08
       this.camera.far = 2500
@@ -756,7 +791,7 @@ export class SceneEngine {
     this.controls.touches.ONE = topView ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE
     this.controls.enableRotate = !topView
     this.controls.minPolarAngle = topView ? 0.001 : isDevice ? 0.05 : 0.02
-    this.controls.maxPolarAngle = topView ? 0.001 : isDevice ? Math.PI * 0.92 : Math.PI * 0.492
+    this.controls.maxPolarAngle = topView ? 0.001 : isDevice || this.getMarineLevel() !== null ? Math.PI * 0.92 : Math.PI * 0.492
   }
 
   private sampleGroundHeightAtThree(x: number, z: number): number {
@@ -846,12 +881,12 @@ export class SceneEngine {
     if (stage !== 'device' && this.cameraMode === 'seafloor' && marineLevel !== null) {
       const terrain = this.rwSceneData?.terrain
       const minZ = terrain?.min_z ?? this.envSpec.terrain?.min_height_m ?? 0
-      const maxZ = Math.min(marineLevel, terrain?.max_z ?? this.envSpec.terrain?.max_height_m ?? marineLevel)
+      const maxZ = Math.max(marineLevel, terrain?.max_z ?? this.envSpec.terrain?.max_height_m ?? marineLevel)
       const presetSpan = this.envSpec.terrain?.size_m ?? 200
       const [width, height] = this.rwSceneData?.size_m ?? [presetSpan, presetSpan]
       const halfFov = THREE.MathUtils.degToRad(this.camera.fov * 0.5)
       const limitingFov = Math.min(halfFov, Math.atan(Math.tan(halfFov) * this.camera.aspect))
-      const distance = 0.54 * Math.hypot(width, height, maxZ - minZ) / Math.sin(limitingFov)
+      const distance = 0.50 * Math.hypot(width, height, maxZ - minZ) / Math.sin(limitingFov)
       this.controls.target.set(0, (minZ + maxZ) * 0.5, 0)
       this.camera.position.copy(this.controls.target).addScaledVector(this.tmpOffset.set(0.64, 0.55, 0.70).normalize(), distance)
       this.camera.lookAt(this.controls.target)
@@ -863,14 +898,16 @@ export class SceneEngine {
         ...this.robotSpec.dimensions_m.map(Math.abs),
         this.robotSpec.wheelbase_m || 0.25,
       )
-      const dist = THREE.MathUtils.clamp(span * 2.55, 0.2, 6.2)
-      this.camera.position.set(dist * 0.88, dist * 0.56, dist * 0.92)
+      const dist = THREE.MathUtils.clamp(span * 2.55, 0.2, 12)
+      this.camera.position.set(dist * 0.57, dist * 0.65, dist * 0.94)
       this.controls.target.set(0, Math.min(0.08, span * 0.14), 0)
       this.camera.lookAt(this.controls.target)
       this.controls.update()
-    } else if (this.robotSpec.category === 'auv_underwater' && marineLevel !== null && this.cameraMode !== 'topdown') {
+    } else if (this.robotSpec.control_mode === 'auv_wrench' && marineLevel !== null && this.cameraMode !== 'topdown') {
       const p = stage === 'train' && this.hasTelemetryPose ? this.currentPos : this.getPreviewSpawn()
-      this.camera.position.set(p.x - 4.5, Math.min(p.y + 1.1, marineLevel - 0.22), p.z + 3.5)
+      const d = Math.max(1.55, this.robotSpec.dimensions_m[0] * 1.9)
+      const above = this.robotSpec.category === 'usv_surface'
+      this.camera.position.set(p.x - d, above ? p.y + d*.75 : Math.min(p.y + d*.79, marineLevel - .22), p.z + d*.9)
       this.controls.target.copy(p)
       this.camera.lookAt(p)
       this.controls.update()
@@ -925,6 +962,7 @@ export class SceneEngine {
       this.realWorldRenderer = null
     }
 
+    this.previewSpawn = null
     this.rwSceneData = sceneData
     this.rwHeights = heights
 
@@ -1049,7 +1087,7 @@ export class SceneEngine {
 
   public setRobot(robot: RobotSpec): void {
     const sameId = robot.id === this.robotSpec.id && robot.category === this.robotSpec.category
-    const changeDomain = (this.robotSpec.category === 'auv_underwater') !== (robot.category === 'auv_underwater')
+    const changeDomain = !sameId && (this.robotSpec.control_mode === 'auv_wrench' || robot.control_mode === 'auv_wrench')
     this.rebuildRobot(robot, !sameId)
     if (changeDomain && this.stage !== 'device') {
       this.hasTelemetryPose = false
@@ -1069,7 +1107,10 @@ export class SceneEngine {
   }
 
   public setEnv(env: EnvironmentSpec): void {
+    const changed = env.id !== this.envSpec.id
+    const previous = this.getMarineLevel()
     this.rebuildWorld(env)
+    if (this.stage !== 'device' && (changed || previous !== this.getMarineLevel())) this.resetCameraForStage(this.stage)
   }
 
   public setShaderMode(mode: ShaderMode): void {
@@ -1296,6 +1337,7 @@ export class SceneEngine {
       this.updateCamera(dt)
     } else {
       const f = this.latestFrame
+      const simTime = this.stage === 'train' && f?.state ? f.state.t : this.elapsed
       if (this.stage === 'train' && this.hasTelemetryPose && f?.state) {
         const alpha = 1 - Math.exp(-dt * 18)
         this.currentPos.lerp(this.targetPos, alpha)
@@ -1314,7 +1356,11 @@ export class SceneEngine {
       } else if (this.robotRig) {
         const sp = this.getPreviewSpawn()
         this.currentPos.copy(sp)
-        this.robotRig.root.position.set(sp.x, sp.y + (animateIdle ? Math.sin(this.elapsed * 2.0) * 0.14 : 0), sp.z)
+        const wave = waveVector(this.envSpec.physics, this.previewWave)
+        const bob = this.robotSpec.category === 'usv_surface'
+          ? wave.x*Math.cos(wave.y*sp.x + wave.z*sp.z - wave.w*simTime)
+          : animateIdle && this.robotSpec.control_mode !== 'auv_wrench' ? Math.sin(this.elapsed * 2) * .14 : 0
+        this.robotRig.root.position.set(sp.x, sp.y + bob, sp.z)
         this.robotRig.root.quaternion.identity()
         this.robotRig.update(dt, this.elapsed, { previewSpin: animateIdle })
       }
@@ -1323,7 +1369,7 @@ export class SceneEngine {
 
       if (this.realWorldRenderer) {
         this.realWorldRenderer.setSurveyView(this.cameraMode === 'seafloor')
-        this.realWorldRenderer.update(dt, this.elapsed, this.camera.position, this.controls.target)
+        this.realWorldRenderer.update(dt, simTime, this.camera.position, this.controls.target, this.envSpec.physics)
         const waterBackdrop = this.realWorldRenderer.getMarineBackdrop()
         const fog = this.scene.fog
         if (fog instanceof THREE.FogExp2) {
@@ -1335,10 +1381,11 @@ export class SceneEngine {
       }
 
       const marineRoute = f?.state?.domain_context?.marine_route
-      this.worldRig?.setMissionWaypoints(this.robotSpec.category === 'auv_underwater'
-        ? (Array.isArray(marineRoute) ? marineRoute : this.rwSceneData ? [] : this.envSpec.waypoints)
-        : undefined)
-      this.worldRig?.update(dt, this.elapsed, this.camera.position, {
+      this.worldRig?.setMissionWaypoints(this.robotSpec.control_mode === 'auv_wrench'
+        ? (this.stage === 'train' && Array.isArray(marineRoute) ? marineRoute :
+            this.rwSceneData || this.robotSpec.category === 'usv_surface' ? [] : this.envSpec.waypoints)
+        : this.cameraMode === 'seafloor' ? [] : undefined)
+      this.worldRig?.update(dt, simTime, this.camera.position, {
         goalIndex: f?.state?.goal_index ?? 0,
         activeIncidents: this.stage === 'train' ? f?.active_incidents : [],
         dronePosEnu: this.stage === 'train' ? f?.state?.position : this.envSpec.spawn_position,

@@ -377,7 +377,7 @@ export function evaluateTrainingReadiness(
   }
 
   const { hasWater, oceanFraction } = extractWaterProfile(env, realWorldScene)
-  if (robot.category === 'auv_underwater') {
+  if ((robot.category === 'auv_underwater' || robot.category === 'usv_surface')) {
     if (!hasWater) {
       add(
         'environment',

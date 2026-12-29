@@ -201,7 +201,7 @@ class _EnvSlot:
                 "env_id": self.env_id,
                 "episode_idx": self.episode_idx,
             }
-        if self.base_robot.category == "auv_underwater":
+        if self.base_robot.category in ("auv_underwater", "usv_surface"):
             conditions = marine_episode_conditions(self.dr_cfg, int(self.dr_cfg.seed) ^ self.base_seed, self.env_id, self.episode_idx)
             self.engine.marine_randomization = conditions
             self.dr_params["marine"] = dict(conditions)
@@ -443,7 +443,7 @@ class VectorizedDroneEnv:
         self.num_envs = max(1, int(num_envs))
         self.max_episode_steps = max(1, int(max_episode_steps))
         self.task = str(task or "obstacle_avoidance")
-        if robot.category == "auv_underwater":
+        if robot.category in ("auv_underwater", "usv_surface"):
             self.reward_cfg = marine_reward_default(reward_cfg)
         else:
             self.reward_cfg = reward_cfg.model_copy(deep=True) if reward_cfg is not None else _default_reward_for_task(self.task)

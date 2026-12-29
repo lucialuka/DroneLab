@@ -13,6 +13,7 @@ import math
 from typing import Any, Dict, List, Optional
 
 from backend.catalog.mesh_airframes import OMNICOPTER_LAYOUT, ROTOR_AIRFRAMES, ROTOR_LAYOUTS, WING_AIRFRAMES
+from backend.catalog.marine_fleet import additional_vehicles
 from backend.catalog.mesh_sources import MESH_ASSET_SPECS
 from backend.physics.control_mixer import compute_derived_metrics
 from backend.schemas.models import (
@@ -1840,6 +1841,7 @@ def _build_warehouse_catalog() -> List[RobotSpec]:
             flight_stack="ArduSub",
         ),
     ]
+    items.extend(additional_vehicles(_make_auv))
     return [robot.model_copy(update={"in_warehouse": True}) for robot in items]
 
 
@@ -1861,7 +1863,12 @@ def _build_mesh_rotorcraft(mesh: Dict[str, Any]) -> RobotSpec:
         phase_offset=airframe.phase_deg, batt_chem=battery_chemistry,
         tau_m=0.012 if micro else 0.032, flight_stack=airframe.manufacturer,
         acro=mesh_id == "cvar_racing_quad",
+        structure_profile={"rotor_plane_mounts": True} if "meters_per_unit" in mesh else None,
+        reverse_rotor_reaction="meters_per_unit" in mesh and mesh_id != "skydio_x2",
     )
+    if mesh_id == "skydio_x2":
+        # The two aft propellers sit below the booms. Thrust is still upward.
+        robot.structure_profile["underslung_rotors"] = [a.id for a in robot.actuators[:2]]
     rotor_positions = ROTOR_LAYOUTS.get(mesh_id)
     for i, actuator in enumerate(robot.actuators):
         if rotor_positions:

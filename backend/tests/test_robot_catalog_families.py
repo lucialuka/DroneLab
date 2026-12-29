@@ -74,7 +74,7 @@ EXPECTED_FAMILIES = {
     "turtlebot_ros2",
     "clearpath_ugv",
     "rover_fleet",
-    "marine_rov",
+    "marine_rov", "marine_catamaran", "marine_monohull", "marine_torpedo", "marine_glider", "marine_inspection",
 }
 
 REQUIRED_CONTROL_KEYS = {
@@ -128,8 +128,8 @@ def _make_test_env(water_enabled: bool = False) -> EnvironmentSpec:
 
 def test_catalog_size_uniqueness_and_legacy_ids():
     robots = list_robots()
-    assert len(robots) == 92
-    assert len(list_robots(warehouse_only=True)) == 63
+    assert len(robots) == 104
+    assert len(list_robots(warehouse_only=True)) == 75
 
     ids = [r.id for r in robots]
     assert len(ids) == len(set(ids)), "Duplicate robot IDs detected"
@@ -159,7 +159,7 @@ def test_families_grouping_sorting_and_filtering():
         assert all(v["family_name"] == fam["family_name"] for v in fam["variants"])
         total_variants += fam["variant_count"]
 
-    assert total_variants == 63
+    assert total_variants == 75
 
     filtered = list_robot_families("agras")
     assert len(filtered) == 1
@@ -199,7 +199,7 @@ def test_profiles_and_propulsion_physics():
             assert "wheel_radius_m" in sp and "track_width_m" in sp
         elif r.category in ("quadruped", "humanoid"):
             assert "leg_dof" in sp and "track_width_m" in sp
-        elif r.category == "auv_underwater":
+        elif r.category in ("auv_underwater", "usv_surface"):
             assert "cb_offset_m" in sp and "added_mass_ratio" in sp
         else:
             assert "arm_count" in sp and "wind_rating_mps" in sp
@@ -247,7 +247,7 @@ def test_profiles_and_propulsion_physics():
 
 @pytest.mark.parametrize("robot", list_robots(), ids=lambda r: r.id)
 def test_every_robot_simulates_30_steps_cleanly(robot):
-    is_auv = robot.category == "auv_underwater"
+    is_auv = robot.category in ("auv_underwater", "usv_surface")
     env = _make_test_env(water_enabled=is_auv)
     eng = PhysicsEngine(robot, env)
     act_dim = eng.mixer.action_dim()

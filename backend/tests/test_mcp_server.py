@@ -27,7 +27,7 @@ async def test_mcp_warehouse_selection_and_simulation():
         await server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"})
         assert any(tool["name"] == "list_robots" for tool in (await rpc("tools/list"))["tools"])
         warehouse = await call("list_robots", {"collection": "warehouse"})
-        assert warehouse["count"] == 63
+        assert warehouse["count"] == 75
         data = await rpc("resources/read", {"uri": "dronelab://warehouse"})
         assert json.loads(data["contents"][0]["text"]) == warehouse
 

@@ -325,7 +325,7 @@ export const api = {
 
   getActiveEnv: () => requestJson<EnvironmentSpec>('/api/environments/active'),
 
-  updateActiveEnv: (env: EnvironmentSpec | { real_world_scene_id: string }) =>
+  updateActiveEnv: (env: EnvironmentSpec | { real_world_scene_id: string; ocean_season?: EarthSeason }) =>
     requestJson<EnvironmentSpec>('/api/environments/active', {
       method: 'PUT',
       body: JSON.stringify(env),

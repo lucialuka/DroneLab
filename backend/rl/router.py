@@ -449,6 +449,8 @@ async def update_rl_config(cfg: RLConfig) -> Any:
 async def start_rl(payload: Optional[Dict[str, Any]] = None) -> Any:
     # Req #10: never reject Start Online RL (sanitizer handles clamps/fallbacks/waypoints)
     mgr = get_rl_manager()
+    if getattr(mgr.engine, "spawn_issue", None):
+        raise HTTPException(status_code=422, detail=mgr.engine.spawn_issue)
     mgr.register_cancel_jobs_callback(_cancel_all_active_jobs)
     return mgr.start(override_cfg=payload or None)
 

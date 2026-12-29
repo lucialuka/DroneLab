@@ -98,7 +98,7 @@ def get_category_group(robot: RobotSpec) -> CategoryGroup:
     cat = robot.category
     if cat in ("fixed_wing", "vtol_tiltrotor"):
         return "fixed_wing_vtol"
-    if cat == "auv_underwater":
+    if cat in ("auv_underwater", "usv_surface"):
         return "marine_auv"
     if cat == "ugv_rover":
         return "ugv_rover"

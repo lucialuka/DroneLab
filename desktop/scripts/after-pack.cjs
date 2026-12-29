@@ -1,6 +1,7 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
+const { copyPath } = require('./mac-package-lib.cjs');
 const path = require('path');
 
 exports.default = async function afterPack(context) {
@@ -30,7 +31,7 @@ exports.default = async function afterPack(context) {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-sign-'));
   const staged = path.join(stage, path.basename(appPath));
   try {
-    execFileSync('ditto', [appPath, staged], { stdio: 'inherit' });
+    copyPath(appPath, staged);
     // HFS+ disk images convert hidden file flags into FinderInfo attributes.
     execFileSync('chflags', ['-R', 'nohidden', staged], { stdio: 'inherit' });
     execFileSync('xattr', ['-cr', staged], { stdio: 'inherit' });
@@ -39,7 +40,13 @@ exports.default = async function afterPack(context) {
     execFileSync('codesign', ['--force', '--deep', '--sign', '-', staged], { stdio: 'inherit' });
     execFileSync('codesign', ['--verify', '--deep', '--strict', staged], { stdio: 'inherit' });
     fs.rmSync(appPath, { recursive: true, force: true });
-    execFileSync('ditto', [staged, appPath], { stdio: 'inherit' });
+    // Avoid a third full-sized copy on the temporary build volume.
+    try {
+      fs.renameSync(staged, appPath);
+    } catch (err) {
+      if (err.code !== 'EXDEV') throw err;
+      execFileSync('ditto', [staged, appPath], { stdio: 'inherit' });
+    }
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

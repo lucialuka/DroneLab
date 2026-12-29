@@ -182,7 +182,7 @@ def evaluate_policy(
     n_eps = max(1, int(num_episodes))
     max_steps = max(1, int(max_episode_steps))
     r_cfg = reward_cfg.model_copy(deep=True) if reward_cfg is not None else _default_reward_for_task(task)
-    is_marine = robot_spec.category == "auv_underwater"
+    is_marine = robot_spec.category in ("auv_underwater", "usv_surface")
     if is_marine:
         r_cfg = marine_reward_default(reward_cfg)
     eval_dr = domain_randomization or DomainRandomizationConfig()
@@ -440,7 +440,7 @@ class HeadlessRLTrainer:
         num_envs = max(1, int(self.config.num_envs))
         max_ep_steps = max(16, int(self.config.max_episode_steps))
         task = str(self.config.task or "obstacle_avoidance")
-        is_marine = self.robot.category == "auv_underwater"
+        is_marine = self.robot.category in ("auv_underwater", "usv_surface")
         reward_cfg = marine_reward_default(self.config.reward) if is_marine else _resolve_reward_config(self.config)
         dr_cfg = (
             self.config.domain_randomization.model_copy(deep=True)

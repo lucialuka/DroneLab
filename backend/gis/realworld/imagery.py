@@ -7,6 +7,7 @@ import io
 from typing import Callable, Optional, Tuple
 
 import httpx
+import numpy as np
 from PIL import Image
 
 from backend.gis.realworld.geo import latlon_to_tile_float, tile_bounds_for_bbox
@@ -17,6 +18,15 @@ MAX_IMAGERY_TILES = 256
 DEFAULT_IMAGERY_ZOOM = 18
 OCEAN_BASE_MAX_ZOOM = 13
 JPEG_QUALITY = 88
+
+
+def survey_imagery(heights: np.ndarray) -> tuple[bytes, int, int]:
+    """Encode a north-up depth ramp for the map preview of an offshore survey."""
+    t = (heights[::-1] - heights.min()) / max(1.0, float(np.ptp(heights)))
+    rgb = np.array([12, 35, 80]) + t[..., None] * np.array([50, 147, 118])
+    out = io.BytesIO()
+    Image.fromarray(rgb.astype(np.uint8)).save(out, "JPEG", quality=JPEG_QUALITY)
+    return out.getvalue(), heights.shape[1], heights.shape[0]
 
 
 def choose_imagery_zoom(

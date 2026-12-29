@@ -3,8 +3,6 @@
 DroneLab Desktop runs the Studio and its simulation engine on Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
 
 - [Download for this device](https://lucaf.me/DroneLab/download/)
-- [Download for Apple Silicon](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg)
-- [Download for Intel](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg)
 - [Browse releases and checksums](https://github.com/lucialuka/DroneLab/releases)
 
 ## Install and launch
@@ -73,7 +71,7 @@ bash desktop/scripts/release.sh patch  # alternatively minor, major, or an expli
 git push --follow-tags
 ```
 
-The push triggers `.github/workflows/release-desktop.yml`. The workflow verifies the packaged app in the Apple Silicon, Intel, and universal DMGs and both updater ZIPs before publishing them with aliases and checksums. Build and check the companion wheel and source archive separately. After publishing, compare the files in `desktop/release/` with the GitHub release and remove superseded packages from the local release directory. [v1.4.0 release notes](releases/v1.4.0.md) · [Onboard package guide](ONBOARD.md)
+The push triggers `.github/workflows/release-desktop.yml`. The workflow verifies the packaged app in the Apple Silicon, Intel, and universal DMGs and both updater ZIPs before publishing them with aliases and checksums. The same workflow builds the matching Onboard wheel and source archive, checks the import, and publishes both with the desktop checksums. After publishing, compare the files in `desktop/release/` with the GitHub release and remove superseded packages from the local release directory. [v1.4.1 release notes](releases/v1.4.1.md) · [Onboard package guide](ONBOARD.md)
 
 ### Signing and notarization
 

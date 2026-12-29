@@ -170,6 +170,20 @@ jobs:
             verify_app "$scratch/$arch/DroneLab.app"
           done
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and verify the matching Onboard distribution
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          python -m pip install build
+          python -m build --outdir "$PWD/release" ../backend/onboard
+          python -m pip install --no-deps "release/dronelab_onboard-${RELEASE_VERSION}-py3-none-any.whl"
+          python -c 'import dronelab_onboard'
+          test -s "release/dronelab_onboard-${RELEASE_VERSION}.tar.gz"
+
       - name: Create stable download aliases & SHA256SUMS.txt
         run: |
           VERSION=$(node -p "require('./package.json').version")
@@ -177,7 +191,7 @@ jobs:
           cp "DroneLab-${VERSION}-arm64.dmg" "DroneLab-macOS-arm64.dmg"
           cp "DroneLab-${VERSION}-x64.dmg" "DroneLab-macOS-x64.dmg"
           cmp "DroneLab-${VERSION}-universal.dmg" "DroneLab-macOS-universal.dmg"
-          shasum -a 256 *.dmg *.zip > SHA256SUMS.txt
+          shasum -a 256 *.dmg *.zip *.whl *.tar.gz > SHA256SUMS.txt
 
       - name: Locate release notes
         id: notes
@@ -201,6 +215,8 @@ jobs:
           files: |
             desktop/release/*.dmg
             desktop/release/*.zip
+            desktop/release/*.whl
+            desktop/release/*.tar.gz
             desktop/release/*.blockmap
             desktop/release/latest-mac.yml
             desktop/release/SHA256SUMS.txt

@@ -96,7 +96,7 @@ export const FEATURED_PLACES: FeaturedPlace[] = [
   { id: 'victoria-falls', name: 'Victoria Falls Gorge', region: 'Africa', country: 'Zambia/Zimbabwe', lat: -17.9243, lon: 25.8572, defaultSpanM: 2500, tag: 'Canyon' },
 
   // Marine & Underwater (10)
-  { id: 'monterey-canyon', name: 'Monterey Submarine Canyon', region: 'Marine', country: 'Pacific / USA', lat: 36.7700, lon: -121.9800, defaultSpanM: 3600, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench', 'Canyon'] },
+  { id: 'monterey-canyon', name: 'Monterey Submarine Canyon', region: 'Marine', country: 'Pacific / USA', lat: 36.7700, lon: -121.9800, defaultSpanM: 3200, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench', 'Canyon'] },
   { id: 'mariana-challenger', name: 'Mariana Trench Challenger Deep', region: 'Marine', country: 'Western Pacific', lat: 11.3493, lon: 142.1996, defaultSpanM: 4000, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench'] },
   { id: 'great-barrier-reef', name: 'Great Barrier Reef Outer Shelf', region: 'Marine', country: 'Coral Sea / Australia', lat: -16.8200, lon: 146.2200, defaultSpanM: 3000, tag: 'Reef', tags: ['Marine', 'Ocean', 'Reef'] },
   { id: 'mid-atlantic-azores', name: 'Mid-Atlantic Ridge Azores', region: 'Marine', country: 'North Atlantic', lat: 38.5200, lon: -28.6300, defaultSpanM: 4000, tag: 'Ridge', tags: ['Marine', 'Ocean', 'Ridge'] },

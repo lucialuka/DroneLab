@@ -14,7 +14,7 @@
 <p>
   <a href="https://lucaf.me/DroneLab/"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: lucaf.me/DroneLab/" /></a>
   <a href="https://lucaf.me/DroneLab/download/"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
-  <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：92 款仿真机型" />
+  <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：104 款仿真机型" />
   <img src="docs/assets/badges/earth-zh.svg" alt="真实世界: 3D 地球取景" />
   <img src="docs/assets/badges/lucia-zh.svg" alt="AI 副驾驶: Lucia" />
 </p>
@@ -39,11 +39,11 @@
 
 ## 🔥 为什么你会爱上 DroneLab
 
-- **92 款可直接仿真的机型** — 从 **Holybro X500 V2** 开始，或在 **Device → Warehouse** 中浏览预设机型。完整目录包含 36 个来自上游项目的 3D 网格模型。如果你有自己的设计，或者在这92个类别的基础上做了定制，都可以直接在这个 App 里导入你的设计，或者直接调整现有的无人机/机器人！
+- **104 款机器人与无人机** — 在 **Device → Warehouse** 中浏览 57 个系列，或从默认的 **Holybro X500 V2** 开始。目录包含 36 个来自上游项目的 3D 网格模型。可在视口中调整部件，也可导入自己的设计。
 <br>
-- **真实地球 3D 飞行场** — 在 6 个预设场景中试飞，或加载真实地形及当地大气条件。引擎在积分子步内计算电机响应，并沿机体移动路径检测与薄障碍物的接触。
+- **真实地球 3D 飞行场** — 在 8 个预设场景中试飞，或加载真实地形及当地大气条件。引擎在积分子步内计算电机响应，并沿机体移动路径检测与薄障碍物的接触。
 <br>
-- **海洋勘测与水下训练** — 加载 GMRT 多波束覆盖，或运行离线峡谷场景。在 **Seafloor** 视图查看海底地形，再用压力深度、DVL 和声呐观测训练水下航行器。[海洋仿真指南](docs/MARINE.md)
+- **海洋勘测与训练** — 选择 6 款水面艇或 9 款潜航器之一。在地球仪上选择海域和季节，查看洋流和鱼群。在 **Seafloor** 中查看蒙特雷海底峡谷的立体剖面，切回 **Orbit** 跟随航行器。[海洋仿真指南](docs/MARINE.md)
 <br>
 - **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
 <br>
@@ -63,7 +63,7 @@
       <img src="docs/assets/studio-device.png" alt="机型配置与 Lucia AI 面板" width="100%" />
       <br />
       <strong>1. 自由定制你的机型</strong><br />
-      <sub>从 92 款机型中选择，在 3D 机型界面点击部件进行定制，或让 Lucia 修改机体。</sub>
+      <sub>从 104 款机型中选择，在 3D 机型界面点击部件进行定制，或让 Lucia 修改机体。</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D 互动地球选点" width="100%" />
@@ -101,24 +101,16 @@
 
 ### 方式二：原生 Mac 桌面应用 *（本地高性能推荐）*
 
-支持 macOS 12 及以上系统，内置独立仿真引擎。下载后拖入**应用程序**文件夹即可启动。
+适用于 macOS 12 及以上系统，支持 Apple 芯片和 Intel 芯片。应用内置仿真引擎。
 
-源码版本 **v1.4.0** · [发布说明](docs/releases/v1.4.0.md)
+源码版本 **v1.4.1** · [发布说明](docs/releases/v1.4.1.md)
 
-[下载最新版 macOS 安装包](https://lucaf.me/DroneLab/download/)，支持 Apple 芯片和 Intel 芯片。
-
-| Mac 芯片架构 | 最新已发布安装包 |
-| :--- | :--- |
-| **Apple Silicon** (`M1 / M2 / M3 / M4`) | [下载 arm64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg) |
-| **通用版** | [下载通用版](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg) |
-| **Intel** (`x64`) | [下载 x64](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-x64.dmg) |
+[检查可用的 macOS 安装包](https://lucaf.me/DroneLab/download/)。下载页会在通过签名检查的版本发布后提供通用版及分架构安装包。若页面仍提示等待发布，可先使用网页版。
 
 <details>
-<summary><strong>macOS 首次启动</strong></summary>
+<summary><strong>安装与更新</strong></summary>
 
-发布说明列出了安装包的签名信息。如果 macOS 要求确认首次启动，请核对发布版本及校验值，然后在「隐私与安全性」中确认。
-
-更多桌面端说明与安装包校验信息见 [`docs/DESKTOP.md`](docs/DESKTOP.md)。
+打开 DMG 并将 DroneLab 拖入「应用程序」。之后在应用内选择 **Check for Updates**，再选择 **Update and Restart**。详见 [macOS 安装与验证指南](docs/DESKTOP.md)。
 </details>
 
 

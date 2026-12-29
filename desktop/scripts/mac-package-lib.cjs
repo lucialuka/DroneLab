@@ -7,7 +7,14 @@ function copyPath(src, dest) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   // ditto keeps the code signature, resource forks, and executable bits.
   if (process.platform === 'darwin') {
-    execFileSync('ditto', [src, dest], { stdio: 'inherit' });
+    // APFS clones share unmodified blocks for the two Python runtimes.
+    // Keep ditto for destinations that do not support copy-on-write.
+    try {
+      execFileSync('/bin/cp', ['-cR', src, dest], { stdio: 'pipe' });
+    } catch {
+      fs.rmSync(dest, { recursive: true, force: true });
+      execFileSync('ditto', [src, dest], { stdio: 'inherit' });
+    }
     return;
   }
   fs.cpSync(src, dest, { recursive: true });

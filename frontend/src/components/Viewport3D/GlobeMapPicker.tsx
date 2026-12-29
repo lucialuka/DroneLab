@@ -639,7 +639,9 @@ export function GlobeMapPicker({
     loading: boolean
   } | null>(null)
   const [showOsmLabels, setShowOsmLabels] = useState(true)
-  const [preferMarine, setPreferMarine] = useState(false)
+  const marineRobot = useDroneLabStore(s => s.robot.control_mode === 'auv_wrench')
+  const earth = useDroneLabStore(s => s.earthThermal)
+  const [preferMarine, setPreferMarine] = useState(marineRobot)
   const [showOceanBathymetry, setShowOceanBathymetry] = useState(false)
   const [drawTool, setDrawTool] = useState<'select' | 'rectangle'>('select')
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number } | null>(null)
@@ -737,7 +739,7 @@ export function GlobeMapPicker({
       enableBathymetry?: boolean,
     ) => {
       setPlaceName(name)
-      setPreferMarine(enableBathymetry === true)
+      setPreferMarine(enableBathymetry ?? marineRobot)
       setDrawTool('select')
       setCenterLat(lat)
       setCenterLon(lon)
@@ -748,7 +750,7 @@ export function GlobeMapPicker({
       setViewMode('map')
       setDropdownOpen(false)
     },
-    [],
+    [marineRobot],
   )
 
   const handleSelectSearchResult = useCallback(
@@ -1306,6 +1308,17 @@ export function GlobeMapPicker({
                     />
                     Use marine survey data
                   </label>
+                  {preferMarine && (
+                    <label className="flex items-center gap-2 text-neutral-200">Local season
+                      <select className="rounded-md border border-white/20 bg-neutral-900 px-2 py-1"
+                        value={earth.season} onChange={e => useDroneLabStore.setState({
+                          earthThermal: { ...earth, season: e.target.value as typeof earth.season },
+                        })}>
+                        <option value="spring">Spring</option><option value="summer">Summer</option>
+                        <option value="autumn">Autumn</option><option value="winter">Winter</option>
+                      </select>
+                    </label>
+                  )}
                   {inlineError && !buildError && (
                     <div role="status" className="rounded border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-300">
                       {inlineError}

@@ -18,6 +18,7 @@ export type RobotCategory =
   | 'quadruped'
   | 'humanoid'
   | 'auv_underwater'
+  | 'usv_surface'
   | 'custom'
 
 export type ControlMode =
@@ -31,6 +32,8 @@ export type ControlMode =
 export type IncidentType =
   | 'dropped_object'
   | 'bird_strike'
+  | 'fish_school'
+  | 'current_surge'
   | 'projectile_bullet'
   | 'wind_gust'
   | 'moving_obstacle'
@@ -403,6 +406,11 @@ export interface PhysicsParams {
   ground_friction_static: number
   ground_friction_dynamic: number
   ground_material: string
+  wave_height_m?: number
+  wave_period_s?: number
+  wave_heading_deg?: number
+  water_temperature_c?: number
+  salinity_psu?: number
   water_enabled: boolean
   water_level_m: number
   water_density_kgm3: number
@@ -724,8 +732,11 @@ export interface SimSensorData {
   min_lidar_m?: number
   pressure_depth_m?: number | null
   pressure_kpa?: number | null
+  sounder_depth_m?: number | null
   dvl_bottom_lock?: boolean
   dvl_altitude_m?: number | null
+  radar_ranges_m?: number[]
+  speed_over_ground_mps?: number[]
   sonar_ranges_m?: number[]
   [key: string]: unknown
 }

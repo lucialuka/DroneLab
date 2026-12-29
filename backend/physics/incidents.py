@@ -45,7 +45,7 @@ class ActiveIncident:
             "duration_s": round(self.duration_s, 3),
             "collided": self.collided,
             "motor_index": self.motor_index,
-            "gust_mps": [round(float(x), 3) for x in self.gust_vec] if self.spec.type == "wind_gust" else None,
+            "gust_mps": [round(float(x), 3) for x in self.gust_vec] if self.spec.type in ("wind_gust", "current_surge") else None,
             "trail": self.trail[-12:],
             "flap_phase": round(self.flap_phase, 3),
         }
@@ -60,11 +60,13 @@ class IncidentManager:
         self.active: List[ActiveIncident] = []
         self._fired_time_ids: set[str] = set()
         self._next_random_t: Dict[str, float] = {}
+        self.current_surge = np.zeros(3)
         self._seq: int = 0
         self._rng = np.random.default_rng(42)
 
     def reset(self, seed: Optional[int] = None) -> None:
         self._rng = np.random.default_rng(seed if seed is not None else 42)
+        self.current_surge = np.zeros(3)
         self.active.clear()
         self._fired_time_ids.clear()
         self._next_random_t.clear()
@@ -114,6 +116,12 @@ class IncidentManager:
         }
 
     def _make_default_spec(self, incident_type: str) -> IncidentSpec:
+        if incident_type == "fish_school":
+            return IncidentSpec(id="school", type="fish_school", name="School of fish", radius_m=.5,
+                                spawn_offset_m=[3, -4, -.6], velocity_mps=[-.45, 1.1, 0],
+                                randomize=False, target_drone=False, duration_s=10.)
+        if incident_type == "current_surge":
+            return IncidentSpec(id="surge", type="current_surge", name="Current surge", gust_mps=[.55, .15, 0])
         if incident_type == "dropped_object":
             return IncidentSpec(
                 id="dyn_drop",
@@ -204,7 +212,8 @@ class IncidentManager:
                 offset[1] = math.sin(angle) * horiz
 
         pos = drone_pos + offset
-        pos[2] = max(0.3, pos[2])
+        if spec.type not in ("fish_school", "current_surge", "moving_obstacle"):
+            pos[2] = max(0.3, pos[2])
 
         if spec.target_drone and spec.type in ("bird_strike", "projectile_bullet"):
             speed = max(8.0 if spec.type == "bird_strike" else 38.0, float(np.linalg.norm(vel)))
@@ -223,12 +232,12 @@ class IncidentManager:
                 motor_idx = int(self._rng.integers(0, self.num_motors))
 
         gust = np.zeros(3, dtype=np.float64)
-        if spec.type == "wind_gust":
+        if spec.type in ("wind_gust", "current_surge"):
             if spec.gust_mps and len(spec.gust_mps) >= 3:
                 gust = np.array(spec.gust_mps[:3], dtype=np.float64)
             else:
-                gust = np.array([8.0, -3.0, -1.5], dtype=np.float64)
-            if spec.randomize:
+                gust = np.array([.5, -.25, 0.] if spec.type == "current_surge" else [8.0, -3.0, -1.5])
+            if spec.randomize and spec.type == "wind_gust":
                 rot = float(self._rng.uniform(0.0, 2.0 * math.pi))
                 mag = max(4.0, float(np.linalg.norm(gust[:2])))
                 gust[0] = math.cos(rot) * mag
@@ -335,13 +344,14 @@ class IncidentManager:
                             }
                         )
 
+        self.current_surge.fill(0.)
         gust_add = np.zeros(3, dtype=np.float64)
         gps_jammed = False
         failed_motors: List[int] = []
 
         for inst in self.active:
             s = inst.spec
-            if s.type not in ("wind_gust", "motor_failure", "gps_jamming"):
+            if s.type not in ("wind_gust", "current_surge", "motor_failure", "gps_jamming"):
                 continue
             inst.age_s += dt
             t_frac = inst.age_s / max(0.01, inst.duration_s)
@@ -358,7 +368,9 @@ class IncidentManager:
                 )
                 continue
 
-            if s.type == "wind_gust":
+            if s.type == "current_surge":
+                self.current_surge += inst.gust_vec * math.sin(math.pi*t_frac)
+            elif s.type == "wind_gust":
                 # Smooth bell envelope over duration
                 env = math.sin(math.pi * min(1.0, max(0.0, t_frac)))
                 gust_add += inst.gust_vec * env
@@ -383,6 +395,7 @@ class IncidentManager:
         air_density: float = 1.225,
         obstacle_radius: Optional[float] = None,
         gravity_mps2: float = G0,
+        water_at: Optional[Callable] = None,
     ) -> Tuple[np.ndarray, np.ndarray, List[Dict[str, Any]], float]:
         """Advance physical hazards and resolve swept relative-motion collision boundaries."""
         events: List[Dict[str, Any]] = []
@@ -392,7 +405,7 @@ class IncidentManager:
 
         for inst in self.active:
             s = inst.spec
-            if s.type in ("wind_gust", "motor_failure", "gps_jamming"):
+            if s.type in ("wind_gust", "current_surge", "motor_failure", "gps_jamming"):
                 continue
 
             inst.age_s += dt
@@ -444,6 +457,32 @@ class IncidentManager:
                 inst.velocity += np.array([0.0, 0.0, -G0]) * dt
                 inst.position += inst.velocity * dt
 
+            elif s.type == "fish_school":
+                # Swim across the track, advect with flow and turn away from
+                # nearby hulls. Treat the school as a sonar/avoidance volume.
+                if water_at is None:
+                    inst.alive = False
+                    continue
+                wet, level, flow = water_at(*inst.position[:2])
+                clearance = max(.2, s.radius_m)
+                floor = terrain_height_fn(*inst.position[:2]) + clearance
+                if not wet or floor >= level-clearance:
+                    inst.alive = False
+                    continue
+                separation = inst.position - drone_pos
+                dist = max(.01, float(np.linalg.norm(separation)))
+                swim = np.array(s.velocity_mps, dtype=float)
+                swim[2] += .09 * math.sin(2*inst.age_s)
+                swim += separation * max(0, 2.2 - dist) / dist
+                inst.velocity = swim + flow + self.current_surge
+                inst.position += inst.velocity*dt
+                inst.position[2] = np.clip(inst.position[2], floor, level-clearance)
+                miss = dist - clearance - drone_radius
+                min_inc_dist = min(min_inc_dist, max(0., miss))
+                if miss < .75 and not inst.near_miss_logged:
+                    events.append({"kind": "fish_encounter", "name": s.name, "id": inst.instance_id})
+                    inst.near_miss_logged = True
+                continue
             elif s.type == "moving_obstacle":
                 amp = max(3.0, float(np.linalg.norm(s.velocity_mps)) * 1.5)
                 dir_v = np.array(s.velocity_mps[:3], dtype=np.float64)

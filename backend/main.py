@@ -50,6 +50,7 @@ from backend.gis import (
     get_preset_by_id,
     list_presets,
 )
+from backend.gis.ocean import apply_ocean_season
 from backend.gis.realworld.builder import load_realworld_scene, scene_to_environment_spec
 from backend.physics.constants import FIXED_CONTROL_DT
 from backend.physics.control_mixer import compute_derived_metrics
@@ -635,6 +636,12 @@ async def set_active_environment(payload: Dict[str, Any]) -> Dict[str, Any]:
         env = scene_to_environment_spec(scene)
     else:
         env = EnvironmentSpec(**payload)
+    profile = (env.source_metadata or {}).get("bathymetry") or {}
+    season = payload.get("ocean_season") or (env.earth_thermal.season if env.earth_thermal else None)
+    if "ocean_season" in payload and season not in ("winter", "spring", "summer", "autumn"):
+        raise HTTPException(status_code=422, detail="Unknown ocean season")
+    if season and isinstance(profile, dict) and season != profile.get("season"):
+        apply_ocean_season(env, season)
     try:
         app.state.physics_engine.set_environment(env)
     except ValueError as exc:

@@ -250,6 +250,9 @@ def _tailored_reward(
             # Legal deep targets still need an attainable depth envelope.
             max_depth_m = max(max_depth_m, float(level) - float(goal[2]) + 1.0)
     min_seabed_clearance_m = shaping.get("min_seabed_clearance_m", 2.5)
+    if domain_ctx.get("surface_craft"):
+        min_depth_m, max_depth_m = 0.0, float(domain_ctx.get("hull_height_m", 0.5))
+        min_seabed_clearance_m = max_depth_m
     max_lane_offset_m = shaping.get("max_lane_offset_m", 1.75)
     dist = values["dist_goal"]
     progress = values["progress"]
@@ -413,7 +416,7 @@ def compute_reward_with_objectives(
     ev_list = events if events is not None else state_dict.get("events", [])
     goal_reached = any(e.get("kind") == "waypoint_reached" for e in ev_list if isinstance(e, dict))
     task_done = any(e.get("kind") == "task_completed" for e in ev_list if isinstance(e, dict))
-    if goal_reached and robot_category == "auv_underwater":
+    if goal_reached and robot_category in ("auv_underwater", "usv_surface"):
         reached = next(e for e in ev_list if isinstance(e, dict) and e.get("kind") == "waypoint_reached")
         if "distance_to_reached_m" in reached:
             progress = max(-3.0, min(3.0, prev_dist_goal - float(reached["distance_to_reached_m"])))
@@ -422,7 +425,7 @@ def compute_reward_with_objectives(
     # Strict crash penalty: always <= -35.0 across both legacy and tailored/multi-goal paths
     effective_crash_penalty = min(float(reward_cfg.crash_penalty), -35.0)
     r_crash = effective_crash_penalty if crashed_flag else 0.0
-    if in_water > 0.5 and robot_category not in ("auv_underwater", "custom"):
+    if in_water > 0.5 and robot_category not in ("auv_underwater", "usv_surface", "custom"):
         r_crash += 0.5 * reward_cfg.out_of_bounds_penalty
 
     r_oob = 0.0
