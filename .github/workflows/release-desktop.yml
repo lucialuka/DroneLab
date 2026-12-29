@@ -18,8 +18,13 @@ on:
         type: boolean
         required: false
         default: false
+      stage:
+        description: "Build notarized installers for an existing release draft"
+        type: boolean
+        required: false
+        default: false
       release_tag:
-        description: "Existing desktop release tag to publish"
+        description: "Existing release tag to build"
         required: false
         default: ""
       prerelease:
@@ -37,6 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      commit: ${{ steps.meta.outputs.commit }}
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     defaults:
@@ -46,7 +52,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.publish && inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+          ref: ${{ (inputs.publish || inputs.stage) && inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -71,11 +77,14 @@ jobs:
           node --test tests/buildingMeshes.test.mjs
 
       - name: Check release tag and signing credentials
-        if: github.ref_type == 'tag' || inputs.publish
+        if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.publish || inputs.stage
         id: meta
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          STAGE: ${{ inputs.stage }}
+          PUBLISH: ${{ inputs.publish }}
           PRERELEASE: ${{ inputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
           CSC_LINK: ${{ secrets.MAC_CERTS }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -83,8 +92,16 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           version=$(node -p "require('./package.json').version")
-          if [[ "$RELEASE_TAG" != "desktop-v$version" ]]; then
-            echo "::error::Release tag must match the desktop package version, desktop-v$version."
+          if [[ "$STAGE" == true && "$PUBLISH" == true ]]; then
+            echo "::error::Select either staging or publishing."
+            exit 1
+          fi
+          if [[ "$RELEASE_TAG" != "desktop-v$version" && !( "$STAGE" == true && "$RELEASE_TAG" == "v$version" ) ]]; then
+            echo "::error::Use desktop-v$version to publish or stage. Use v$version to stage against the existing draft."
+            exit 1
+          fi
+          if [[ "$STAGE" == true && "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != true ]]; then
+            echo "::error::Staging requires an existing draft release for $RELEASE_TAG."
             exit 1
           fi
 
@@ -101,14 +118,17 @@ jobs:
           fi
           {
             echo "tag=$RELEASE_TAG"
+            echo "commit=$(git rev-parse HEAD)"
             echo "version=$version"
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
 
   build-macos:
-    name: Build and publish notarized macOS installers
+    name: Build and verify notarized macOS installers
     needs: verify
-    if: github.ref_type == 'tag' || inputs.publish
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.publish || inputs.stage
+    concurrency:
+      group: macos-release-${{ needs.verify.outputs.tag }}
     runs-on: macos-26
     timeout-minutes: 75
     permissions:
@@ -120,7 +140,7 @@ jobs:
       - name: Checkout release source
         uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ needs.verify.outputs.tag }}
+          ref: ${{ needs.verify.outputs.commit }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -205,6 +225,7 @@ jobs:
           shasum -a 256 *.dmg *.zip *.whl *.tar.gz > SHA256SUMS.txt
 
       - name: Locate release notes
+        if: ${{ !inputs.stage }}
         id: notes
         env:
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
@@ -215,6 +236,7 @@ jobs:
           fi
 
       - name: Publish GitHub Release
+        if: ${{ !inputs.stage }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
@@ -231,3 +253,25 @@ jobs:
             desktop/release/*.blockmap
             desktop/release/latest-mac.yml
             desktop/release/SHA256SUMS.txt
+
+      - name: Upload notarized files to the draft
+        if: inputs.stage
+        working-directory: desktop/release
+        env:
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != true ]]; then
+            echo "::error::Expected an unpublished draft for $RELEASE_TAG."
+            exit 1
+          fi
+          shasum -a 256 --check SHA256SUMS.txt
+          directory=$(mktemp -d "$PWD/.notarized.XXXXXXXX")
+          trap 'rm -rf "$directory"' EXIT
+          uploads=()
+          for file in *.dmg *.zip *.whl *.tar.gz *.blockmap latest-mac.yml SHA256SUMS.txt; do
+            target="$directory/notarized-$file"
+            ln "$file" "$target"
+            uploads+=("$target")
+          done
+          gh release upload "$RELEASE_TAG" --clobber "${uploads[@]}"

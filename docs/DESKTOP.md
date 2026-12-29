@@ -91,11 +91,13 @@ The push triggers `.github/workflows/release-desktop.yml`. The workflow verifies
 
 The `v1.4.2` community release contains ad-hoc signed installers. The [release notes](releases/v1.4.2.md) disclose the Gatekeeper result. The cask and curl installer pin the native DMG hashes from `SHA256SUMS.txt`. For a new community release, update both sets of hashes, smoke-test each bundled engine, and compare every published asset digest against its local file before replacing the previous packages. Keep the tag and these URLs versioned together.
 
-The separate `desktop-v*` workflow is for **notarized releases**. It requires the following credentials.
+Automatic publication of **notarized releases** uses the `desktop-v*` tag pattern and requires the following credentials.
 
 For notarized GitHub downloads, configure an Apple Developer ID Application certificate and notarization in the repository's Actions secrets. Set `MAC_CERTS` to the exported certificate and private key in a base64-encoded `.p12`, and set its password in `MAC_CERTS_PASSWORD`. Set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` for notarization. Apple notarization supports distribution directly from GitHub. [Apple Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
 
 Use the workflow's default manual run to verify source without signing credentials. To publish, select **Build and publish a notarized GitHub release** and enter a tag that matches the package version. Publication through this workflow requires a stapled notarization ticket and a passed Gatekeeper assessment for the app inside each DMG and ZIP. Local development builds can use ad-hoc signing.
+
+To sign an existing `v*` release draft, run the workflow with `stage=true` and its exact `release_tag`, such as `v1.4.2`. The workflow checks out the verified commit and places the signed files on the draft with `notarized-` filename prefixes. Download those files, strip the prefixes locally, and verify `SHA256SUMS.txt`. Update the cask and curl installer with the verified native DMG hashes and update the release notes and download pages with the signing result before replacing the final assets and publishing the draft.
 
 ## Troubleshooting
 
