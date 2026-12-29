@@ -20,9 +20,9 @@
 </p>
 
 <p>
-  <a href="https://lucaf.me/DroneLab/"><strong>🌐 Project Page</strong></a> &nbsp;·&nbsp;
+  <a href="https://dronelab.lucaf.me/"><strong>🌐 Project Page</strong></a> &nbsp;·&nbsp;
   <a href="https://dronelab-web.lucaf.me/"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
-  <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
+  <a href="https://dronelab.lucaf.me/download/"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
   <a href="docs/assets/dronelab-showcase.gif"><strong>🎬 Watch the Studio Demo</strong></a>
 </p>
 
@@ -40,19 +40,19 @@
 
 ## 🔥 Why You'll Love DroneLab
 
-- **104 robots and aircraft** — Start with the **Holybro X500 V2** or browse 57 families in **Device → Warehouse**. The catalog includes 36 sourced 3D meshes. Select parts in the viewport to adjust a design or import your own.
-<br>
-- **Real-World 3D Playgrounds** — Fly through 8 handcrafted arenas or load real terrain and local atmospheric conditions. The engine models rotor response throughout each integration step and checks swept contact with thin obstacles.
-<br>
-- **Marine surveys and training** — Choose from 6 surface vessels and 9 underwater vehicles. Pick a site and season on the globe to set currents and fish encounters. Inspect Monterey Canyon in **Seafloor** view, then switch to **Orbit** to follow the vehicle. [Marine simulator guide](docs/MARINE.md)
-<br>
-- **Meet Lucia, Your AI Co-Pilot** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
-<br>
-- **Bring Your Own 3D Models** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
-<br>
-- **Local and SSH Training & Export** — Train autonomous flight policies on your Mac or an SSH host. Tune eight reward profiles, take over mid-flight, and export datasets or ONNX models.
-<br>
-- **Onboard Waypoint Missions** — Run a lightweight Python supervisor on a companion computer. It tracks progress, remembers recent failed legs, and offers verified routes around or above obstacles to a local model.
+- ***104 robots and aircraft*** — Start with the **Holybro X500 V2** or browse 57 families in **Device → Warehouse**. The catalog includes 36 sourced 3D meshes. Select parts in the viewport to adjust a design or import your own.
+
+- ***Real-World 3D Playgrounds*** — Fly through 8 handcrafted arenas or load real terrain and local atmospheric conditions. The engine models rotor response throughout each integration step and checks swept contact with thin obstacles.
+
+- ***Marine surveys and training*** — Choose from 6 surface vessels and 9 underwater vehicles. Pick a site and season on the globe to set currents and fish encounters. Inspect Monterey Canyon in **Seafloor** view, then switch to **Orbit** to follow the vehicle. [Marine simulator guide](docs/MARINE.md)
+
+- ***Meet Lucia, Your AI Co-Pilot*** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
+
+- ***Bring Your Own 3D Models*** — Drag and drop URDF, SDF, MJCF, STEP, USD, mesh, or PX4 files straight into the studio to see your own creations come alive.
+
+- ***Local and SSH Training & Export*** — Train autonomous flight policies on your Mac or an SSH host. Tune eight reward profiles, take over mid-flight, and export datasets or ONNX models.
+
+- ***Onboard Waypoint Missions*** — Run a lightweight Python supervisor on a companion computer. It tracks progress, remembers recent failed legs, and offers verified routes around or above obstacles to a local model.
 
 ---
 
@@ -94,13 +94,13 @@
 
 ## 🚀 Get started
 
-[Open Web Studio](https://dronelab-web.lucaf.me/) in your browser, browse the [Project Page](https://lucaf.me/DroneLab/), or install the desktop app for a local simulation engine.
+[Open Web Studio](https://dronelab-web.lucaf.me/) in your browser, browse the [Project Page](https://dronelab.lucaf.me/), or install the desktop app for a local simulation engine.
 
 ### Install DroneLab for Mac
 
 **v1.4.1 community build** · macOS 12 or later · [Release notes](docs/releases/v1.4.1.md)
 
-**Direct download** &nbsp; [Auto-download latest](https://lucaf.me/DroneLab/download/) · [Universal DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
+**Direct download** &nbsp; [Auto-download latest](https://dronelab.lucaf.me/download/) · [Universal DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
 
 Open the DMG, drag **DroneLab** to **Applications**, then open it from Finder. All three installation methods use the same ad-hoc signed app. Apple has not notarized it, so macOS may block first launch. See the [verification and first-launch guide](docs/DESKTOP.md).
 

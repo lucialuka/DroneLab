@@ -8,7 +8,7 @@ cask "dronelab" do
   url "https://github.com/lucialuka/DroneLab/releases/download/v#{version}/DroneLab-#{version}-#{arch}.dmg"
   name "DroneLab"
   desc "3D robotics simulator for flight, ground and marine vehicles"
-  homepage "https://lucaf.me/DroneLab/"
+  homepage "https://dronelab.lucaf.me/"
 
   auto_updates true
   depends_on macos: :monterey

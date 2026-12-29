@@ -4,11 +4,11 @@ DroneLab splits its public showcase site and its live Web Studio across two sepa
 
 | Surface | URL | Source | Host |
 | :--- | :--- | :--- | :--- |
-| **Project Page** | `https://lucaf.me/DroneLab/` | `website/` | GitHub Pages |
+| **Project Page** | `https://dronelab.lucaf.me/` | `lucialuka/dronelab.lucaf.me` repo | GitHub Pages |
 | **Web Studio App** | `https://dronelab-web.lucaf.me/` | `frontend/` + `backend/` | Railway (`Dockerfile`) |
-| **Mac Direct Auto-Download** | `https://lucaf.me/DroneLab/download/` | `website/public/download/` + GitHub Releases | GitHub Pages / Releases |
+| **Mac Direct Auto-Download** | `https://dronelab.lucaf.me/download/` | `public/download/` in `dronelab.lucaf.me` + GitHub Releases | GitHub Pages / Releases |
 
-The Railway container serves both the Vite + React studio UI at `/` and the FastAPI + WebSocket backend at `/api` and `/ws`. GitHub Pages builds only the standalone `website/` project showcase and links visitors to `https://dronelab-web.lucaf.me/` for the live app. The direct latest universal DMG permalink is `https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`.
+The Railway container serves both the Vite + React studio UI at `/` and the FastAPI + WebSocket backend at `/api` and `/ws`. The standalone `lucialuka/dronelab.lucaf.me` repository deploys the project showcase to GitHub Pages and links visitors to `https://dronelab-web.lucaf.me/` for the live app. The direct latest universal DMG permalink is `https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`.
 
 Keep server API keys in the hosting provider's secret store, not in Git or frontend build variables. `GOOGLE_MAPS_API_KEY` is used by the server-side tiles proxy. The example environment also supports LucaGate and optional provider keys; see [`.env.example`](../.env.example).
 
@@ -33,33 +33,24 @@ Because the UI and API share this origin, the production frontend uses relative 
 
 | Type | Name | Target |
 | :--- | :--- | :--- |
+| `CNAME` | `dronelab` | `lucialuka.github.io` |
 | `CNAME` | `dronelab-web` | the Railway hostname for this service |
 
-Keep `dronelab-web.lucaf.me` pointed at Railway. Do **not** add a `CNAME` file to `website/public/` or set `dronelab-web.lucaf.me` as the GitHub Pages custom domain — that would conflict with Railway.
+Keep `dronelab.lucaf.me` pointed at GitHub Pages (`lucialuka/dronelab.lucaf.me`) and `dronelab-web.lucaf.me` pointed at Railway. Do **not** point `dronelab-web.lucaf.me` at GitHub Pages or add `dronelab-web.lucaf.me` to any `CNAME` file.
 
 ---
 
-## 3. GitHub Pages (Project Page from `website/`)
+## 3. GitHub Pages (Project Page in `lucialuka/dronelab.lucaf.me`)
 
-1. In GitHub → `lucialuka/DroneLab` → **Settings → Pages**:
+The project showcase lives in its own repository (`lucialuka/dronelab.lucaf.me`), separate from this repository.
+
+1. In GitHub → `lucialuka/dronelab.lucaf.me` → **Settings → Pages**:
    - **Source**: `GitHub Actions`
-   - **Custom domain**: leave this empty. The project site inherits `lucaf.me` from the account site (`lucialuka/lucialuka.github.io`) and publishes under `/DroneLab/`. Never set it to `dronelab-web.lucaf.me` or a `*.up.railway.app` hostname.
-2. Push changes under `website/**` or `.github/workflows/deploy-pages.yml` to `main`, or run **Actions → Deploy Project Website to GitHub Pages**.
-   - The workflow runs from `website/` with `DRONELAB_SITE_BASE=/DroneLab/`, executes `npm ci`, `npx tsc --noEmit`, and `npm run build`, checks `dist/` for leaked API key prefixes, asserts `dist/CNAME` does not exist, verifies `/DroneLab/assets/` asset paths, `dist/assets/dronelab-showcase.gif`, `dist/download/index.html`, and links to `dronelab-web.lucaf.me`, then deploys `website/dist`.
+   - **Custom domain**: `dronelab.lucaf.me` (matches `public/CNAME` in that repo).
+2. Push to `main` in `lucialuka/dronelab.lucaf.me` or run **Actions → Deploy Project Website to GitHub Pages**.
+   - The workflow builds from the repo root with `DRONELAB_SITE_BASE=/`, executes `npm ci`, `npx tsc --noEmit`, and `npm run build`, checks `dist/` for leaked API key prefixes, asserts `dist/CNAME` equals `dronelab.lucaf.me`, verifies `dist/.nojekyll`, `/assets/` script paths, `dist/assets/dronelab-showcase.gif`, `dist/download/index.html`, and links to `dronelab-web.lucaf.me`, then deploys `dist`.
 
-The static page at `https://lucaf.me/DroneLab/download/` automatically starts the universal Mac DMG download (`https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`) on macOS and lists architecture-specific DMGs, Homebrew tap, curl installer, and checksums. Keep release links and file sizes synced with each release.
-
-### Lowercase `/dronelab` redirect (`lucialuka/lucialuka.github.io`)
-
-GitHub Project Pages paths are case-sensitive to the repository name (`DroneLab`), so `https://lucaf.me/DroneLab/` serves this repo while lowercase `https://lucaf.me/dronelab` resolves to the separate `lucialuka/lucialuka.github.io` user-site repository. To avoid 404s for lowercase links, place this 5-line redirect at `dronelab/index.html` in `lucialuka/lucialuka.github.io`:
-
-```html
-<!doctype html>
-<meta charset="utf-8">
-<meta http-equiv="refresh" content="0; url=/DroneLab/">
-<link rel="canonical" href="https://lucaf.me/DroneLab/">
-<script>location.replace('/DroneLab/' + location.search + location.hash);</script>
-```
+The static page at `https://dronelab.lucaf.me/download/` automatically starts the universal Mac DMG download (`https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`) on macOS and lists architecture-specific DMGs, Homebrew tap, curl installer, and checksums. Keep release links and file sizes synced with each release.
 
 ---
 
@@ -90,19 +81,18 @@ After deploying, verify both surfaces:
 - [ ] The Studio and empty 3D backdrop switch between pure black and light beige.
 - [ ] A newly built real-world area uses the same terrain in the viewport and simulator. See [elevation tiles and bathymetry](REALWORLD_CONTRACT.md#elevation-tiles-and-bathymetry).
 
-**GitHub Pages Project Site (`https://lucaf.me/DroneLab/`)**
-- [ ] The **Deploy Project Website to GitHub Pages** workflow succeeds and uploads `website/dist` without a `CNAME` file.
-- [ ] `curl -I https://lucaf.me/DroneLab/` returns HTTP `200` and references `/DroneLab/assets/...` (not `/assets/...`).
-- [ ] `curl -I https://lucaf.me/DroneLab/assets/dronelab-showcase.gif` returns HTTP `200`.
-- [ ] `curl -I https://lucaf.me/DroneLab/download/` returns HTTP `200` and auto-downloads `DroneLab-macOS-universal.dmg` from `releases/latest/download/`.
-- [ ] Launch/Open Web Studio buttons on `https://lucaf.me/DroneLab/` navigate to `https://dronelab-web.lucaf.me/`.
-- [ ] If configured in `lucialuka/lucialuka.github.io`, `https://lucaf.me/dronelab` redirects cleanly to `https://lucaf.me/DroneLab/`.
+**GitHub Pages Project Site (`https://dronelab.lucaf.me/`)**
+- [ ] The **Deploy Project Website to GitHub Pages** workflow in `lucialuka/dronelab.lucaf.me` succeeds and uploads `dist` with `CNAME` set to `dronelab.lucaf.me`.
+- [ ] `curl -I https://dronelab.lucaf.me/` returns HTTP `200` and references `/assets/...`.
+- [ ] `curl -I https://dronelab.lucaf.me/assets/dronelab-showcase.gif` returns HTTP `200`.
+- [ ] `curl -I https://dronelab.lucaf.me/download/` returns HTTP `200` and auto-downloads `DroneLab-macOS-universal.dmg` from `releases/latest/download/`.
+- [ ] Launch/Open Web Studio buttons on `https://dronelab.lucaf.me/` navigate to `https://dronelab-web.lucaf.me/`.
 
 ---
 
 ## Desktop App (macOS — v1.4.1)
 
-The [Mac download page](https://lucaf.me/DroneLab/download/) offers automatic latest downloads (`https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`) plus Apple silicon, Intel, and universal packages. The v1.4.1 community build is ad-hoc signed and lacks Apple notarization. The application starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
+The [Mac download page](https://dronelab.lucaf.me/download/) offers automatic latest downloads (`https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`) plus Apple silicon, Intel, and universal packages. The v1.4.1 community build is ad-hoc signed and lacks Apple notarization. The application starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
 
 Companion computers use the standalone Python package and a vehicle-specific adapter. [Onboard installation and integration](ONBOARD.md)
 

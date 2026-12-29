@@ -8,7 +8,7 @@ The **community build** uses an ad-hoc signature. Apple has not notarized this v
 
 Choose one installation method.
 
-- **Download the DMG** for [both architectures](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg), [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) or [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg) (or use the [Mac auto-download page](https://lucaf.me/DroneLab/download/) / [latest universal permalink](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg)). Open the image and drag DroneLab to Applications.
+- **Download the DMG** for [both architectures](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg), [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) or [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg) (or use the [Mac auto-download page](https://dronelab.lucaf.me/download/) / [latest universal permalink](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg)). Open the image and drag DroneLab to Applications.
 - **Homebrew** uses the project's [cask](../Casks/dronelab.rb). It checks the architecture-specific DMG against the recorded SHA-256 hash. Review the cask before you install it. The fully qualified name selects just DroneLab from the tap. If Homebrew asks for [tap trust](https://docs.brew.sh/Tap-Trust), approve only this cask with `brew trust --cask lucialuka/dronelab/dronelab`.
 
 ```bash

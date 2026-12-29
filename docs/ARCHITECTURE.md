@@ -10,7 +10,7 @@ This page holds the engine, studio, and runtime map that used to sit in the root
 - **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.4.1`. Minimum macOS version in the packager config: `12.0.0`.
 - **`backend/`** — FastAPI service. Local `./start.sh` binds it to `127.0.0.1:8420`. The desktop app uses `backend.desktop_server` on loopback, preferring port `47821`.
 - **`frontend/`** — Vite + React 19 + TypeScript + Three.js studio. Local `./start.sh` serves it at `127.0.0.1:5173` and proxies `/api` and `/ws` to port `8420`.
-- **`website/`** — Standalone project showcase site deployed to GitHub Pages at `https://lucaf.me/DroneLab/` (with Mac auto-download at `/DroneLab/download/`).
+- **Project Page (`lucialuka/dronelab.lucaf.me`)** — Standalone project showcase site deployed from its own repository to GitHub Pages at `https://dronelab.lucaf.me/` (with Mac auto-download at `/download/`).
 - **Hosted Web Studio** — `https://dronelab-web.lucaf.me/` serves the `frontend/` UI and `backend/` API from the same origin on Railway. See [`DEPLOYMENT.md`](DEPLOYMENT.md).
 - **`backend/onboard/`** — Standalone Python waypoint supervisor. It consumes fresh local ENU telemetry and observed free space from a companion adapter. Optional local-model advice selects among checked routes. [Onboard integration](ONBOARD.md)
 

@@ -17,6 +17,7 @@ __pycache__/
 DroneLab_Workspace/
 warehouse/
 RULES.md
+dronelab.lucaf.me/
 
 # Local agent/skill scratch, not part of the open-source tree
 .gemini-task/

@@ -20,9 +20,9 @@
 </p>
 
 <p>
-  <a href="https://lucaf.me/DroneLab/"><strong>🌐 项目主页</strong></a> &nbsp;·&nbsp;
+  <a href="https://dronelab.lucaf.me/"><strong>🌐 项目主页</strong></a> &nbsp;·&nbsp;
   <a href="https://dronelab-web.lucaf.me/"><strong>🚀 打开在线工作室</strong></a> &nbsp;·&nbsp;
-  <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
+  <a href="https://dronelab.lucaf.me/download/"><strong>🍎 下载 Mac 桌面版</strong></a> &nbsp;·&nbsp;
   <a href="docs/assets/dronelab-showcase.gif"><strong>🎬 观看工作室演示</strong></a>
 </p>
 
@@ -94,13 +94,13 @@
 
 ## 🚀 快速开始
 
-直接[打开在线工作室](https://dronelab-web.lucaf.me/)，浏览[项目主页](https://lucaf.me/DroneLab/)，或安装桌面应用使用本地仿真引擎。
+直接[打开在线工作室](https://dronelab-web.lucaf.me/)，浏览[项目主页](https://dronelab.lucaf.me/)，或安装桌面应用使用本地仿真引擎。
 
 ### 安装 Mac 版 DroneLab
 
 **v1.4.1 社区版** · 适用于 macOS 12 及以上版本 · [发布说明](docs/releases/v1.4.1.md)
 
-**直接下载** &nbsp; [自动下载最新版](https://lucaf.me/DroneLab/download/) · [通用版 DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple 芯片版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel 版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
+**直接下载** &nbsp; [自动下载最新版](https://dronelab.lucaf.me/download/) · [通用版 DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple 芯片版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel 版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
 
 打开 DMG，将 **DroneLab** 拖入「应用程序」，再从访达启动。三种方式安装的应用均使用临时签名，尚未经过 Apple 公证，macOS 可能会阻止首次启动。请参阅[校验与首次启动指南](docs/DESKTOP.md)。
 
