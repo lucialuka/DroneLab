@@ -27,14 +27,6 @@ For installation from source and a first launch, see the [project README](../REA
 4. **Inspect and export evidence.** Use the Dataset view and save the configuration, telemetry, and model checkpoint together. The [dataset article](blog/04-bringing-your-own-data-to-rl.md) explains how external data fits into this workflow.
 5. **Measure transfer separately.** The checked-in [sim-to-real results](SIM2REAL.md) describe their own hardware, input signals, horizon, split, and error metrics. They are examples of validation under those conditions, not a guarantee for another robot.
 
-```mermaid
-flowchart LR
-  Setup["Select a robot and a world"] --> Run["Run simulated trials"]
-  Run --> Evidence["Inspect and export telemetry"]
-  Evidence --> Replay["Compare against recorded flights"]
-  Run --> Mission["Evaluate the onboard waypoint supervisor"]
-```
-
 ## Reading measurements
 
 An RMSE summarizes errors over the samples in a particular evaluation: `RMSE = sqrt(mean(error²))`. Its units match the quantity being measured. When comparing results, check the number of flights or windows, the forecast horizon, what measured inputs were supplied to the simulator, and whether the evaluation data was held out. For example, replaying logged rotor speeds answers a different question from predicting a vehicle's response to control commands.

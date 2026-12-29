@@ -8,13 +8,6 @@ Native macOS desktop wrapper (`.dmg`) for **Apple Silicon (`arm64`)** and **Mac 
 - **Zero-Rebuild Repo Updates**: Pulls new `lucialuka/DroneLab` commits directly from the Launcher (`Pull GitHub Updates`) so future robotics models, shaders, and RL updates appear immediately without rebuilding the `.dmg`.
 - **Automatic Shell Releases**: Configured with `electron-updater` against GitHub Releases (`lucialuka/DroneLab`) with `stable` and `beta` channels and forward-compatible `schemaVersion` config migrations.
 
-```mermaid
-flowchart LR
-  Shell[Electron shell] --> Studio[Local Studio UI]
-  Engine[Local physics engine] --> Studio
-  Release[GitHub Releases] --> Shell
-```
-
 ## Build `.dmg` Locally on macOS
 
 ```bash

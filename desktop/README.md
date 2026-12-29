@@ -12,11 +12,4 @@ npm run dev                      # build + launch Electron
 bash scripts/release.sh patch    # bump version, local commit + desktop-v tag (never pushes)
 ```
 
-```mermaid
-flowchart LR
-  Source[Desktop and Studio source] --> Engine[Bundle the Python engine and UI]
-  Engine --> Package[Package DMG and ZIP]
-  Package --> Launch[Launch DroneLab]
-```
-
 Layout: `src/main` (main process; `services/`, `ipc/`), `src/shared` (IPC channels + types), `src/preload`, `src/renderer` (Anthropic-styled control panel + launcher), `test/` (zero-dependency `node:test`).

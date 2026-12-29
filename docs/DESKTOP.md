@@ -1,6 +1,6 @@
 # DroneLab Desktop for macOS
 
-DroneLab Desktop runs the Studio and its simulation engine on your Mac. The source package currently identifies itself as **v1.4.0**; the version actually available to download depends on the published releases. The app supports Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
+DroneLab Desktop runs the Studio and its simulation engine on Apple Silicon (`arm64`) and Intel (`x64`) Macs running macOS 12 or later.
 
 - [Download for this device](https://lucaf.me/DroneLab/download/)
 - [Download for Apple Silicon](https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-arm64.dmg)
@@ -12,7 +12,8 @@ DroneLab Desktop runs the Studio and its simulation engine on your Mac. The sour
 1. Open the download page for the universal installer. For a smaller download, select the Apple silicon or Intel installer for your Mac.
 2. Open the `.dmg` and drag **DroneLab** to **Applications**.
 3. Open DroneLab from Applications. The app starts its bundled engine; a separate terminal or server is not needed.
-4. If macOS blocks a build, review the release and signature information, then use the macOS security prompt to open it if you trust the download.
+
+The published v1.4.0 installers use ad-hoc signatures. Gatekeeper can reject these builds on macOS. [Apple’s guide to notarizing software for direct distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/)
 
 Release assets include `SHA256SUMS.txt`. To verify an installer, download it and the checksum file from the same release, then run the command from their folder:
 
@@ -30,11 +31,11 @@ Closing the window leaves the macOS app running. Quit the app to stop its engine
 
 ## In-app updates
 
-Choose **Check for Updates** from the DroneLab menu. When an update is available, select **Update and Restart**. DroneLab downloads and verifies the full macOS release for your installed architecture, then replaces the app, Studio, and bundled engine together.
+Choose **DroneLab → Check for Updates**. Select **Update and Restart** when a new version is available. DroneLab downloads the installer from GitHub inside the app, verifies the checksum and app signature, and restarts with the updated Studio and engine. Download and installation progress appear in the menu bar.
 
-Your workspace and app profile stay in place, including datasets, saved run history, trained models, and preferences. DroneLab waits for active training jobs to finish and checkpoints any live online training before restarting. You can monitor progress from the menu bar.
+Your workspace and app profile stay in place, including datasets, saved run history, trained models, and preferences. DroneLab waits for active training jobs to finish and checkpoints any live online training before restarting.
 
-Run DroneLab from a writable Applications folder. The first release that includes this updater requires a one-time install from its DMG. Following releases can be installed from within DroneLab.
+Run DroneLab from a writable Applications folder. Ad-hoc builds of v1.3.0 open GitHub when you choose to update. Moving from those builds to the native updater requires one installation from a verified DMG. After that, use **Update and Restart** for subsequent releases.
 
 ## Appearance and menu bar
 
@@ -72,16 +73,18 @@ bash desktop/scripts/release.sh patch  # alternatively minor, major, or an expli
 git push --follow-tags
 ```
 
-The push triggers `.github/workflows/release-desktop.yml`. The workflow publishes Apple Silicon, Intel, and universal DMGs, auto-update ZIP archives, stable aliases, and checksums. The release also includes the separately built and checked companion wheel and source archive. [v1.4.0 release notes](releases/v1.4.0.md) · [v1.2.4 release notes](releases/v1.2.4.md) · [Onboard package guide](ONBOARD.md)
+The push triggers `.github/workflows/release-desktop.yml`. The workflow verifies the packaged app in the Apple Silicon, Intel, and universal DMGs and both updater ZIPs before publishing them with aliases and checksums. Build and check the companion wheel and source archive separately. After publishing, compare the files in `desktop/release/` with the GitHub release and remove superseded packages from the local release directory. [v1.4.0 release notes](releases/v1.4.0.md) · [Onboard package guide](ONBOARD.md)
 
 ### Signing and notarization
 
-The release workflow accepts `MAC_CERTS`, `MAC_CERTS_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` as repository secrets. Without a certificate, the workflow can produce ad-hoc signed builds; signing and notarization status should be checked for each published release.
+For public GitHub downloads, configure an Apple Developer ID Application certificate and notarization in the repository's Actions secrets. Set `MAC_CERTS` to the exported certificate and private key in a base64-encoded `.p12`, and set its password in `MAC_CERTS_PASSWORD`. Set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` for notarization. Apple notarization supports distribution directly from GitHub. [Apple Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+
+Use the workflow's default manual run to verify source without signing credentials. To publish, select **Build and publish a notarized GitHub release** and enter a tag that matches the package version. Publication requires a stapled notarization ticket and a passed Gatekeeper assessment for the app inside each DMG and ZIP. Local development builds can use ad-hoc signing.
 
 ## Troubleshooting
 
 - **The splash screen does not finish:** choose **Retry**, then open the logs folder to inspect the engine error. If the bundled engine is missing, reinstall the app.
-- **macOS blocks the app:** check the release's signature and macOS security prompt before opening it.
+- **macOS blocks the app:** check the release notes for its signing status and verify your download against the published checksum.
 - **Signature verification fails on a copy in iCloud Desktop:** Finder metadata can affect the copied bundle. Verify the app inside the DMG or a copy in `/tmp` using `codesign --verify --deep --strict`.
 - **Lucia's free service is unavailable:** check the connection settings or use a configured provider. Offline guidance may still be available.
 - **SSH training is running but the Mac is busy:** the remote host runs the training worker, while the local app still renders the Studio and processes telemetry.

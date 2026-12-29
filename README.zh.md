@@ -88,18 +88,6 @@
   </tr>
 </table>
 
-```mermaid
-flowchart LR
-  Robot["在 Warehouse 选择机型"] --> World["在 World 加载地图区域"]
-  World --> Seafloor["查看海洋测深数据"]
-  Seafloor --> Goals
-  World --> Goals["在 Model 设置训练目标和权重"]
-  Goals --> Run["启动在线强化学习"]
-  Run --> Data["在 Dataset 查看并导出数据"]
-  World --> Replay["在仿真中测试航点任务"]
-  Replay --> Onboard["通过适配器运行机载航点管理器"]
-```
-
 
 ---
 

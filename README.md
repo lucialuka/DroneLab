@@ -88,18 +88,6 @@
   </tr>
 </table>
 
-```mermaid
-flowchart LR
-  Robot["Choose a robot in Warehouse"] --> World["Load an area in World"]
-  World --> Seafloor["Inspect marine bathymetry"]
-  Seafloor --> Goals
-  World --> Goals["Choose goals and weights in Model"]
-  Goals --> Run["Start Online RL"]
-  Run --> Data["Inspect and export in Dataset"]
-  World --> Replay["Benchmark waypoint missions in simulation"]
-  Replay --> Onboard["Run the onboard supervisor with an adapter"]
-```
-
 
 ---
 

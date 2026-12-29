@@ -20,9 +20,3 @@ View your app in AI Studio: https://ai.studio/apps/5ad8c1f5-7302-4c69-91f2-bd178
 2. Copy [`.env.example`](.env.example) to `.env.local` and set `GEMINI_API_KEY` to your Gemini API key.
 3. Run the app:
    `npm run dev`
-
-```mermaid
-flowchart LR
-  Install[Install dependencies] --> Configure[Configure the API key]
-  Configure --> Run[Start the development server]
-```

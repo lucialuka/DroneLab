@@ -15,14 +15,6 @@ Whether you are a robotics student building your first quadrotor controller, a c
 
 ## How the four pieces connect
 
-```mermaid
-flowchart LR
-    P1["01 Physics Engine (240 Hz RK4)"] --> P2["02 Control Inside RL (30 Hz Policy)"]
-    P2 --> P3["03 Sim2Real Gap (Noise, Delay, DR, SysID)"]
-    P3 --> P4["04 Your Data & History (BYOD + 5-Run Store)"]
-    P4 --> P3
-```
-
 1. **Start with [Post 01](01-physics-engine-under-the-hood.md)** if you want to know what forces actually push, spin, slow down, and stop a robot inside DroneLab.
 2. **Read [Post 02](02-control-engineering-inside-rl.md)** next to see how a control prior can give a neural policy a structured starting point and what its limitations are.
 3. **Jump to [Post 03](03-narrowing-the-sim2real-gap.md)** when you care about moving a policy from your laptop to a real airframe fighting thin mountain air, vibrating IMUs, and radio latency.
