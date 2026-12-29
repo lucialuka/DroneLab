@@ -644,6 +644,7 @@ class SSHRunner:
             try:
                 targets = (
                     ("remote_policy.pt", MODELS_DIR),
+                    ("remote_deployment.zip", MODELS_DIR),
                     ("metrics.jsonl", RUNS_DIR),
                     ("frames.jsonl", RUNS_DIR),
                     ("dataset_rollout.jsonl", RUNS_DIR),

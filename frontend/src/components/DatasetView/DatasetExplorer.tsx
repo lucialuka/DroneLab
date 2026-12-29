@@ -910,10 +910,11 @@ export function DatasetExplorer() {
     setNotice(null)
     try {
       const res = await api.exportEdgeModel('fp32')
-      pushNotice('success', `Edge model exported · ${res.filename || res.format}`)
-      if (res.filename) {
-        triggerFileDownload(api.downloadModelUrl(res.filename), res.filename)
+      const filename = res.bundle_filename || res.filename
+      if (filename) {
+        triggerFileDownload(api.downloadModelUrl(filename), filename)
       }
+      pushNotice('success', res.bundle_filename ? 'Deployment bundle exported' : `Policy exported. ${res.deployment_issue ?? ''}`)
     } catch (err) {
       pushNotice('error', `Edge export failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {

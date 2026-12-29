@@ -944,7 +944,10 @@ class DifferentiableControlPrior(nn.Module):
         des_roll = torch.maximum(torch.minimum(torch.atan2(-ay_b, az_tot), max_tilt), -max_tilt)
 
         # Gentle heading alignment toward goal XY when far enough away
-        des_yaw = torch.atan2(rel_goal[:, 1], rel_goal[:, 0])
+        goal_east, goal_north = rel_goal[:, 0], rel_goal[:, 1]
+        # ONNX lowers atan2 to atan(y/x), where (0, 0) would produce NaN.
+        at_goal = (goal_east == 0) & (goal_north == 0)
+        des_yaw = torch.atan2(goal_north, torch.where(at_goal, torch.ones_like(goal_east), goal_east))
         yaw_err = torch.atan2(torch.sin(des_yaw - yaw), torch.cos(des_yaw - yaw))
         yaw_gate = torch.clamp((dist_xy - 1.5) / 2.5, 0.0, 1.0)
         yaw_rate = torch.clamp(0.8 * yaw_err * yaw_gate, -1.2, 1.2)

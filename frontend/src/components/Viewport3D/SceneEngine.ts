@@ -80,6 +80,7 @@ export class SceneEngine {
   private height = 600
   private disposed = false
   private pausedRendering = false
+  private contextLost = false
   private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   // Lighting & studio rig
@@ -344,11 +345,16 @@ export class SceneEngine {
     this.handleResize()
 
     this.lastTime = performance.now()
-    this.tick(this.lastTime)
+    this.scheduleFrame()
   }
 
   private handleContextLost = (e: Event) => {
     e.preventDefault()
+    this.contextLost = true
+    this.cancelFrame()
+  }
+
+  private cancelFrame(): void {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId)
       this.rafId = null
@@ -356,9 +362,14 @@ export class SceneEngine {
   }
 
   private handleContextRestored = () => {
-    if (!this.disposed && !this.pausedRendering && this.rafId === null) {
-      this.lastTime = performance.now()
-      this.tick(this.lastTime)
+    this.contextLost = false
+    this.lastTime = performance.now()
+    this.scheduleFrame()
+  }
+
+  private scheduleFrame(): void {
+    if (!this.disposed && !this.contextLost && !this.pausedRendering && this.rafId === null) {
+      this.rafId = requestAnimationFrame(this.tick)
     }
   }
 
@@ -1072,17 +1083,24 @@ export class SceneEngine {
     if (this.disposed || this.pausedRendering === paused) return
     this.pausedRendering = paused
     if (paused) {
-      if (this.rafId !== null) {
-        cancelAnimationFrame(this.rafId)
-        this.rafId = null
-      }
+      this.cancelFrame()
+      this.freeflyKeys.clear()
       return
+    }
+    // The WebSocket keeps updating the target pose while Dataset is open.
+    // Move the vehicle and its orbit camera together before the first visible frame.
+    if (this.stage === 'train' && this.hasTelemetryPose) {
+      if (this.cameraMode === 'orbit') {
+        const delta = this.tmpVec.copy(this.targetPos).sub(this.currentPos)
+        this.controls.target.add(delta)
+        this.camera.position.add(delta)
+      }
+      this.currentPos.copy(this.targetPos)
+      this.currentQuat.copy(this.targetQuat)
     }
     this.lastTime = performance.now()
     this.handleResize()
-    if (this.rafId === null) {
-      this.tick(this.lastTime)
-    }
+    this.scheduleFrame()
   }
 
   public setRobot(robot: RobotSpec): void {
@@ -1276,6 +1294,14 @@ export class SceneEngine {
         this.camera.position.add(delta)
       }
       this.controls.update()
+      const waterLevel = this.getMarineLevel()
+      if (this.robotSpec.category === 'auv_underwater' && waterLevel !== null && pos.y < waterLevel) {
+        const floor = this.sampleGroundHeightAtThree(this.camera.position.x, this.camera.position.z)
+        if (floor < waterLevel - 0.36) {
+          this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, floor + 0.18, waterLevel - 0.18)
+          this.camera.lookAt(this.controls.target)
+        }
+      }
     } else if (this.cameraMode === 'chase') {
       this.controls.enabled = false
       this.tmpForward.set(1, 0, 0).applyQuaternion(quat)
@@ -1315,8 +1341,9 @@ export class SceneEngine {
   }
 
   private tick = (now: number): void => {
-    if (this.disposed || this.pausedRendering) return
-    this.rafId = requestAnimationFrame(this.tick)
+    this.rafId = null
+    if (this.disposed || this.contextLost || this.pausedRendering) return
+    this.scheduleFrame()
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000))
     this.lastTime = now
@@ -1441,7 +1468,7 @@ export class SceneEngine {
   public dispose(): void {
     this.disposed = true
     this.unsubscribeTheme()
-    if (this.rafId !== null) cancelAnimationFrame(this.rafId)
+    this.cancelFrame()
     this.resizeObserver.disconnect()
     this.controls.dispose()
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)

@@ -90,9 +90,9 @@ After deploying, verify both surfaces:
 
 ---
 
-## Desktop App (macOS — v1.4.1)
+## Desktop App (macOS — v1.4.2)
 
-The [Mac download page](https://dronelab.lucaf.me/download/) offers automatic latest downloads (`https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`) plus Apple silicon, Intel, and universal packages. The v1.4.1 community build is ad-hoc signed and lacks Apple notarization. The application starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
+The [Mac download page](https://dronelab.lucaf.me/download/) offers automatic latest downloads (`https://github.com/lucialuka/DroneLab/releases/latest/download/DroneLab-macOS-universal.dmg`) plus Apple silicon, Intel, and universal packages. The v1.4.2 community build is ad-hoc signed and lacks Apple notarization. The application starts a bundled engine and opens the Studio in its own window. See [DESKTOP.md](DESKTOP.md).
 
 Companion computers use the standalone Python package and a vehicle-specific adapter. [Onboard installation and integration](ONBOARD.md)
 

@@ -55,6 +55,7 @@ from backend.rl.hardware_selector import (
 from backend.rl.headless_trainer import RunningMeanStd, normalize_obs_with_stats
 from backend.rl.history import SimulationHistoryStore
 from backend.rl.marine_training import marine_episode_conditions, marine_reward_default
+from backend.rl.deployment import policy_deployment, verify_policy_target
 from backend.rl.policies import (
     BaseActorCritic,
     TwinQCritic,
@@ -150,6 +151,9 @@ class OnlineRLManager:
         self.compute_budget_enforcer: Optional[ComputeBudgetEnforcer] = None
         self.local_step_executions: int = 0
         self.local_train_updates: int = 0
+        self._policy_deployment: Optional[Dict[str, Any]] = None
+        self._deployment_start_updates = 0
+        self._deployment_pretrained = False
 
         # Networks & optimizers
         self.obs_dim: int = 50
@@ -487,6 +491,11 @@ class OnlineRLManager:
             control_config=ctrl_cfg_arg,
         ).to(self.device)
         self.control_prior_active = use_cp
+        self._policy_deployment = (
+            policy_deployment(self.engine.robot, self.obs_dim, self.action_dim) if self.engine is not None else None
+        )
+        self._deployment_start_updates = self.local_train_updates
+        self._deployment_pretrained = False
 
         if use_cp:
             self._obs_rms_tracker = RunningMeanStd(shape=(self.obs_dim,), epsilon=64.0)
@@ -1267,6 +1276,9 @@ class OnlineRLManager:
                 self.policy.set_obs_normalization(obs_rms["mean"], obs_rms["std"])
             self.loaded_policy_path = str(Path(artifact_path).expanduser().resolve())
             self.eval_policy_active = True
+            self._policy_deployment = manifest.get("deployment")
+            self._deployment_start_updates = self.local_train_updates
+            self._deployment_pretrained = bool(manifest.get("deployment_trained"))
             self.config.use_control_prior = bool(self.control_prior_active)
             pt = str(manifest.get("policy_type") or manifest.get("architecture") or "").lower()
             if pt in (
@@ -1366,6 +1378,8 @@ class OnlineRLManager:
             "user_data_schemas": self.user_cotrainer.export_metadata(),
             "user_adapter_state_dict": {k: v.detach().cpu() for k, v in self.user_cotrainer.state_dict().items()},
             "config": self.config.model_dump(),
+            "deployment": self._policy_deployment,
+            "deployment_trained": self._deployment_pretrained or self.local_train_updates > self._deployment_start_updates,
         }
         if self._obs_rms is not None:
             ckpt_payload["obs_rms"] = {
@@ -1545,6 +1559,8 @@ class OnlineRLManager:
                 if isinstance(ckpt, dict):
                     self.step_count = int(ckpt.get("step", entry["meta"].get("steps", 0)) or 0)
                     self.episode = int(ckpt.get("episode", entry["meta"].get("episodes", 0)) or 0)
+                    self._policy_deployment = ckpt.get("deployment")
+                    self._deployment_pretrained = bool(ckpt.get("deployment_trained"))
                 self.last_checkpoint = str(ckpt_path)
             else:
                 self.step_count = int(entry["meta"].get("steps", 0) or 0)
@@ -2019,61 +2035,53 @@ class OnlineRLManager:
             "crashed": bool(state.get("crashed", False)),
         }
 
-    def _ensure_export_policy(self) -> None:
-        if self.policy is not None:
-            return
-        ckpt = self._latest_checkpoint_path()
-        if ckpt is None:
-            raise RuntimeError("No trained checkpoint is available to export yet.")
-        policy, obs_rms, manifest = load_edge_policy(str(ckpt))
-        expected_obs = self.engine.obs_dim if self.engine is not None else self.obs_dim
-        expected_act = self.engine.action_dim if self.engine is not None else self.action_dim
-        if policy.obs_dim != expected_obs or policy.action_dim != expected_act:
-            raise RuntimeError(
-                f"Checkpoint dims ({policy.obs_dim}, {policy.action_dim}) "
-                f"do not match active robot ({expected_obs}, {expected_act})"
-            )
-        self.policy = policy.to(self.device).eval()
-        self._obs_rms = obs_rms
-        self.last_checkpoint = str(ckpt)
-        pt = str(manifest.get("policy_type") or manifest.get("architecture") or "").lower()
-        if pt:
-            self.config.policy_type = pt  # type: ignore[assignment]
-
     def export_edge(self, precision: str = "fp32") -> Dict[str, Any]:
-        self._ensure_export_policy()
-        if self.policy is None:
-            raise RuntimeError("No trained checkpoint is available to export yet.")
-        if self.step_count > 0 and not self._checkpoint_file_exists():
-            try:
-                self.save_checkpoint(tag="export")
-            except Exception as exc:
-                logger.warning("Checkpoint save failed before export: %s", exc)
-        assert self.policy is not None
-        target_dev = self.engine.robot.edge_target.device_name if self.engine is not None else "Jetson Orin Nano"
-        prefix = f"{self.engine.robot.id if self.engine else 'dronelab'}_{self.config.policy_type}"
-        fov_deg = (
-            float(self._loaded_lidar_fov_deg)
-            if (self.eval_policy_active and self._loaded_lidar_fov_deg is not None)
-            else (
-                float(self.engine.robot.sensors.lidar_fov_deg)
-                if self.engine is not None
-                else float(getattr(self.policy, "lidar_fov_deg", 360.0))
-            )
-        )
+        with self._lock:
+            robot = self.engine.robot if self.engine is not None else None
+            trained_here = self.local_train_updates > self._deployment_start_updates
+            use_current = self.policy is not None and (trained_here or self.eval_policy_active or self._deployment_pretrained)
+            if use_current:
+                policy = copy.deepcopy(self.policy).to("cpu").eval()
+                obs_rms = copy.deepcopy(self._obs_rms)
+                manifest = {
+                    "policy_type": self.config.policy_type,
+                    "hidden_dims": list(self.config.hidden_dims),
+                    "deployment": self._policy_deployment,
+                    "deployment_trained": trained_here or self._deployment_pretrained,
+                    "control_config": self.adaptive_ctrl.current_config.to_dict(),
+                    "lidar_fov_deg": self._loaded_lidar_fov_deg,
+                }
+            else:
+                checkpoint = self._latest_checkpoint_path()
+                if checkpoint is None:
+                    raise RuntimeError("No trained checkpoint is available to export yet.")
+                policy, obs_rms, manifest = load_edge_policy(str(checkpoint))
+
+            deployment = manifest.get("deployment") if manifest.get("deployment_trained") else None
+            if robot is not None:
+                expected = (self.engine.obs_dim, self.engine.action_dim)
+                if (policy.obs_dim, policy.action_dim) != expected:
+                    raise RuntimeError("The checkpoint input or action size does not match the active vehicle.")
+                if deployment is not None:
+                    verify_policy_target(deployment, policy_deployment(robot, *expected))
+            target_device = robot.edge_target.device_name if robot is not None else "Jetson Orin Nano"
+            prefix = f"{robot.id if robot is not None else 'dronelab'}_{manifest.get('policy_type', 'policy')}"
+            lidar_fov = manifest.get("lidar_fov_deg") or (robot.sensors.lidar_fov_deg if robot is not None else None)
+
         return export_edge_model(
-            self.policy,
-            obs_dim=self.obs_dim,
+            policy,
+            obs_dim=policy.obs_dim,
             output_dir=MODELS_DIR,
             filename_prefix=prefix,
             precision=precision,
-            target_device=target_dev,
-            obs_mean=self._obs_rms["mean"] if self._obs_rms is not None else None,
-            obs_std=self._obs_rms["std"] if self._obs_rms is not None else None,
-            policy_type=self.config.policy_type,
-            hidden_dims=list(self.config.hidden_dims or [128, 128]),
-            control_config=self.adaptive_ctrl.current_config,
-            lidar_fov_deg=fov_deg,
+            target_device=target_device,
+            obs_mean=obs_rms["mean"] if obs_rms is not None else None,
+            obs_std=obs_rms["std"] if obs_rms is not None else None,
+            policy_type=manifest.get("policy_type"),
+            hidden_dims=manifest.get("hidden_dims"),
+            control_config=manifest.get("control_config"),
+            lidar_fov_deg=lidar_fov,
+            deployment=deployment,
         )
 
     # --- Adaptive Control & Model Selection Helpers (for API Router) ---

@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "desktop/**"
+      - "frontend/**"
+      - "backend/**"
       - ".github/workflows/release-desktop.yml"
     tags:
       - "desktop-v*"
@@ -51,13 +53,22 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: |
+            desktop/package-lock.json
+            frontend/package-lock.json
 
       - name: Typecheck and test desktop source
         run: |
           npm ci
           npm run typecheck
           npm test
+
+      - name: Typecheck Studio and verify building geometry
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          node --test tests/buildingMeshes.test.mjs
 
       - name: Check release tag and signing credentials
         if: github.ref_type == 'tag' || inputs.publish

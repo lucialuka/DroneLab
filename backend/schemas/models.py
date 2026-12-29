@@ -188,6 +188,7 @@ class EdgeHardwareTarget(BaseModel):
     vram_mb: int = 8192
     target_hz: int = 50
     precision: PrecisionType = "fp16"
+    deployment_platform: Literal["auto", "linux-arm64", "linux-x86_64", "simulation"] = "auto"
     tdp_w: Optional[float] = None
     cooling_profile: Optional[CoolingProfile] = None
     throttle_temp_c: Optional[float] = None

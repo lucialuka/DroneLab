@@ -35,7 +35,9 @@ import type {
 } from '@/types/dronelab'
 
 type DeviceTab = 'fleet' | 'airframe' | 'power' | 'compute'
-type CategoryFilterId = 'all' | 'multirotor' | 'vtol_wing' | 'legged' | 'rover' | 'marine'
+type DomainFilter = 'All' | 'Air' | 'Land' | 'Marine'
+type CategoryFilterId = 'all' | 'multirotor' | 'vtol_wing' | 'legged' | 'rover' | 'surface' | 'underwater'
+const DOMAIN_FILTERS: DomainFilter[] = ['All', 'Air', 'Land', 'Marine']
 
 const CATEGORY_FILTERS: { id: CategoryFilterId; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -43,7 +45,8 @@ const CATEGORY_FILTERS: { id: CategoryFilterId; label: string }[] = [
   { id: 'vtol_wing', label: 'VTOL & Wing' },
   { id: 'legged', label: 'Legged' },
   { id: 'rover', label: 'Rover' },
-  { id: 'marine', label: 'Marine' },
+  { id: 'surface', label: 'Surface vessels' },
+  { id: 'underwater', label: 'Submersibles' },
 ]
 
 const CONTROL_MODE_OPTIONS = [
@@ -70,7 +73,20 @@ function matchesCategoryFilter(category: RobotCategory, filter: CategoryFilterId
   if (filter === 'vtol_wing') return category === 'fixed_wing' || category === 'vtol_tiltrotor'
   if (filter === 'legged') return category === 'quadruped' || category === 'humanoid'
   if (filter === 'rover') return category === 'ugv_rover'
-  return (category === 'auv_underwater' || category === 'usv_surface')
+  return filter === 'surface' ? category === 'usv_surface' : category === 'auv_underwater'
+}
+
+function matchesDomain(robot: RobotSpec, filter: DomainFilter): boolean {
+  const marine = robot.category === 'usv_surface' || robot.category === 'auv_underwater'
+  const land = matchesCategoryFilter(robot.category, 'legged') || matchesCategoryFilter(robot.category, 'rover')
+  return filter === 'All' ||
+    (filter === 'Air' && !land && !marine) ||
+    (filter === 'Land' && land) ||
+    (filter === 'Marine' && (marine || robot.structure_profile?.amphibious === true))
+}
+
+function propulsionCount(robot: RobotSpec): number {
+  return robot.actuators.filter(({ type }) => type === 'rotor' || type === 'thruster' || type === 'wheel').length
 }
 
 export function DevicePanel() {
@@ -84,7 +100,9 @@ export function DevicePanel() {
 
   const [tab, setTab] = useState<DeviceTab>('fleet')
   const [query, setQuery] = useState('')
+  const [domainFilter, setDomainFilter] = useState<DomainFilter>('All')
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterId>('all')
+  const [motorCount, setMotorCount] = useState('')
   const [saving, setSaving] = useState(false)
   const [importingCad, setImportingCad] = useState(false)
   const [parsingManual, setParsingManual] = useState(false)
@@ -94,9 +112,7 @@ export function DevicePanel() {
   const manualInputRef = useRef<HTMLInputElement>(null)
   const latestSave = useRef(0)
 
-  const filteredFamilies = useMemo<RobotFamily[]>(() => {
-    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    const source: RobotFamily[] =
+  const families = useMemo<RobotFamily[]>(() =>
       robotFamilies.length > 0
         ? robotFamilies
         : (() => {
@@ -121,11 +137,18 @@ export function DevicePanel() {
                 variants: sorted,
               }
             })
-          })()
+          })(), [catalog, robotFamilies])
 
-    return source.flatMap((family) => {
+  const motorCounts = useMemo(() =>
+    Array.from(new Set(families.flatMap((family) => family.variants.map(propulsionCount))))
+      .sort((a, b) => a - b), [families])
+
+  const filteredFamilies = useMemo<RobotFamily[]>(() => {
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return families.flatMap((family) => {
       const variants = family.variants.filter((variant) => {
-        if (!matchesCategoryFilter(variant.category, categoryFilter)) return false
+        if (!matchesDomain(variant, domainFilter) || !matchesCategoryFilter(variant.category, categoryFilter)) return false
+        if (motorCount !== '' && propulsionCount(variant) !== Number(motorCount)) return false
         const searchable = [
           variant.id, variant.model_asset_source?.id, variant.name, variant.manufacturer, variant.category,
           family.family_name, variant.size_label, variant.description,
@@ -134,12 +157,19 @@ export function DevicePanel() {
       })
       return variants.length ? [{ ...family, variants, variant_count: variants.length }] : []
     })
-  }, [catalog, robotFamilies, query, categoryFilter])
+  }, [families, query, domainFilter, categoryFilter, motorCount])
 
   const filteredVariantCount = useMemo(
     () => filteredFamilies.reduce((sum, f) => sum + f.variants.length, 0),
     [filteredFamilies],
   )
+  const filtersActive = Boolean(query || domainFilter !== 'All' || categoryFilter !== 'all' || motorCount !== '')
+  const clearFilters = () => {
+    setQuery('')
+    setDomainFilter('All')
+    setCategoryFilter('all')
+    setMotorCount('')
+  }
 
   const commitRobot = async (next: RobotSpec, label?: string, silent = false) => {
     const saveAttempt = ++latestSave.current
@@ -224,7 +254,7 @@ export function DevicePanel() {
   }
 
   const density = useDroneLabStore((s) => s.env.physics.water_density_kgm3)
-  const marine = matchesCategoryFilter(robot.category, 'marine')
+  const marine = robot.category === 'usv_surface' || robot.category === 'auv_underwater'
   const surface = robot.category === 'usv_surface'
   const metrics = robot.derived_metrics
   const hoverTwr = metrics?.hover_twr ?? 0
@@ -326,32 +356,7 @@ export function DevicePanel() {
 
           {/* Catalog Picker */}
           <div className="flex flex-col gap-2">
-            <SectionLabel
-              title="Robot designs"
-              badge={
-                <span className="font-mono text-[10px] text-faint">
-                  {filteredFamilies.length} {filteredFamilies.length === 1 ? 'family' : 'families'} · {filteredVariantCount}
-                </span>
-              }
-            />
-
-            <div className="flex flex-wrap gap-1">
-              {CATEGORY_FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  aria-pressed={categoryFilter === f.id}
-                  onClick={() => setCategoryFilter(f.id)}
-                  className={`min-h-7 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors active:opacity-75 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none ${
-                    categoryFilter === f.id
-                      ? 'border-ink bg-ink text-canvas'
-                      : 'border-white/10 bg-white/[0.03] text-muted hover:text-ink'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
+            <SectionLabel title="Robot designs" />
 
             <div className="relative">
               <HugeiconsIcon
@@ -363,9 +368,59 @@ export function DevicePanel() {
                 aria-label="Search designs"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search Crazyflie, X500, DJI, FPV, VTOL..."
-                className="studio-input h-9 w-full pl-9 text-[12px]"
+                placeholder="Search by name or maker"
+                className="studio-input h-9 w-full pl-9 text-[13px]"
               />
+            </div>
+
+            <div role="group" aria-label="Operating environment" className="grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+              {DOMAIN_FILTERS.map((domain) => (
+                <button
+                  key={domain}
+                  type="button"
+                  aria-pressed={domainFilter === domain}
+                  onClick={() => {
+                    setDomainFilter(domain)
+                    setCategoryFilter('all')
+                  }}
+                  className={`min-h-7 cursor-pointer rounded-lg px-1 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-accent ${
+                    domainFilter === domain ? 'bg-ink text-canvas' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  {domain}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex min-w-0 flex-col gap-1 text-[12px] text-muted">
+                Vehicle type
+                <select
+                  className="studio-input min-h-8 w-full text-[13px] text-ink"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value as CategoryFilterId)}
+                >
+                  {CATEGORY_FILTERS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-[12px] text-muted">
+                Motors / thrusters
+                <select
+                  className="studio-input min-h-8 w-full text-[13px] text-ink"
+                  value={motorCount}
+                  onChange={(e) => setMotorCount(e.target.value)}
+                >
+                  <option value="">Any count</option>
+                  {motorCounts.map((count) => <option key={count} value={count}>{count}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="flex min-h-7 items-center justify-between gap-1 text-[12px] text-muted">
+              <span role="status">{filteredVariantCount} {filteredVariantCount === 1 ? 'design' : 'designs'} · {filteredFamilies.length} {filteredFamilies.length === 1 ? 'family' : 'families'}</span>
+              {filtersActive && (
+                <button type="button" onClick={clearFilters} className="min-h-7 rounded px-1 font-semibold text-ink underline decoration-white/40 underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent">
+                  Clear filters
+                </button>
+              )}
             </div>
 
             <div className="flex max-h-[340px] flex-col gap-1.5 overflow-y-auto pr-0.5">
@@ -401,7 +456,7 @@ export function DevicePanel() {
                         </div>
                         <div className="mt-0.5 truncate text-[10.5px] text-muted">
                           {preview.category === 'usv_surface' ? 'Surface' : preview.category === 'auv_underwater' ? 'Diving' : fam.manufacturer} · {formatNum(preview.mass_kg, 2)} kg ·{' '}
-                          {preview.actuators.length} act
+                          {propulsionCount(preview)} drive
                           {preview.model_asset_url ? ' · 3D mesh' : ''}
                         </div>
                       </div>
@@ -444,7 +499,7 @@ export function DevicePanel() {
               })}
               {filteredFamilies.length === 0 && (
                 <div role="status" className="py-5 text-center text-[11.5px] text-muted">
-                  {query.trim() ? `No designs match “${query.trim()}”.` : 'No designs in this category.'}
+                  No designs match the current filters.
                 </div>
               )}
             </div>
@@ -847,6 +902,40 @@ export function DevicePanel() {
       {/* TAB 4: ONBOARD COMPUTE & THERMAL MODEL (Reqs #8 & #9) */}
       {tab === 'compute' && (
         <div className="flex flex-col gap-3">
+          <div className="studio-section flex flex-col gap-2 rounded-xl p-3">
+            <SectionLabel title="Onboard deployment" />
+            <label className="flex flex-col gap-1 text-[12px] text-muted">
+              Companion computer
+              <select
+                className="studio-input min-h-8 w-full text-[13px] text-ink"
+                value={robot.edge_target.deployment_platform ?? 'auto'}
+                onChange={(e) => setRobot({
+                  ...robot,
+                  edge_target: {
+                    ...robot.edge_target,
+                    deployment_platform: e.target.value as NonNullable<RobotSpec['edge_target']['deployment_platform']>,
+                  },
+                })}
+              >
+                <option value="auto">Detect from onboard hardware</option>
+                <option value="linux-arm64">Linux · ARM64</option>
+                <option value="linux-x86_64">Linux · x86-64</option>
+                <option value="simulation">Simulation only</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[12px] text-muted">
+              Flight stack or controller
+              <input
+                className="studio-input min-h-8 w-full text-[13px] text-ink"
+                value={robot.control_profile?.flight_stack ?? ''}
+                placeholder="Custom controller"
+                onChange={(e) => setRobot({
+                  ...robot,
+                  control_profile: { ...robot.control_profile, flight_stack: e.target.value },
+                })}
+              />
+            </label>
+          </div>
           <ThermalSection
             edgeTarget={robot.edge_target}
             thermal={robot.thermal}

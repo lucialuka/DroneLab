@@ -20,7 +20,6 @@ import type {
   HFModelItem,
   HistoryEntry,
   LocalModelItem,
-  PrecisionType,
   SysIDFitResponse,
   UserDatasetMeta,
 } from '@/types/dronelab'
@@ -31,12 +30,6 @@ const FORMAT_OPTIONS = [
   { value: 'csv', label: 'CSV (Spreadsheet)' },
   { value: 'npz', label: 'NPZ (NumPy Arrays)' },
   { value: 'lerobot_zip', label: 'LeRobot ZIP Bundle' },
-]
-
-const PRECISION_OPTIONS = [
-  { value: 'fp32', label: 'FP32' },
-  { value: 'fp16', label: 'FP16' },
-  { value: 'int8', label: 'INT8' },
 ]
 
 function formatRelativeTime(tsSeconds: number): string {
@@ -78,7 +71,6 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
   const [dlJob, setDlJob] = useState<HFDownloadJob | null>(null)
 
   const [exportFmt, setExportFmt] = useState<DatasetFormat>('jsonl')
-  const [edgePrecision, setEdgePrecision] = useState<PrecisionType>('fp16')
   const [checkpointAvailable, setCheckpointAvailable] = useState(false)
   const [exportingEdge, setExportingEdge] = useState(false)
 
@@ -303,16 +295,8 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
       {/* Edge Policy & Dataset Export */}
       <CollapsibleSection
         title="Export Policy & Dataset"
-        subtitle={checkpointAvailable ? 'Trained checkpoint ready for ONNX export' : 'Export simulation dataset'}
+        subtitle={checkpointAvailable ? 'Export a policy with its recorded vehicle setup' : 'Export simulation dataset'}
       >
-        <div className="flex items-end gap-2">
-          <GlassSelect
-            label="Edge Export"
-            className="flex-1"
-            value={edgePrecision}
-            onValueChange={(v) => v && setEdgePrecision(v as PrecisionType)}
-            options={PRECISION_OPTIONS}
-          />
           <GlassButton
             size="md"
             material="tinted"
@@ -320,22 +304,25 @@ export function RunsAndHubTab({ onNotice }: RunsAndHubTabProps) {
             onClick={async () => {
               setExportingEdge(true)
               try {
-                const res = await api.exportEdgeModel(edgePrecision)
-                if (res.filename) triggerFileDownload(api.downloadModelUrl(res.filename), res.filename)
-                onNotice({ kind: 'success', text: `Exported ${res.filename || 'edge policy'}` })
+                const res = await api.exportEdgeModel()
+                const filename = res.bundle_filename || res.filename
+                if (filename) triggerFileDownload(api.downloadModelUrl(filename), filename)
+                onNotice({
+                  kind: 'success',
+                  text: res.bundle_filename ? 'Deployment bundle exported' : `Policy exported. ${res.deployment_issue ?? ''}`,
+                })
               } catch (err) {
                 onNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
               } finally {
                 setExportingEdge(false)
               }
             }}
-            className="h-9 bg-go text-go-ink"
+            className="h-9 w-full bg-go text-go-ink"
             icon={<HugeiconsIcon icon={Download01Icon} />}
             iconPosition="start"
           >
-            {checkpointAvailable ? 'ONNX' : 'No Ckpt'}
+            {exportingEdge ? 'Exporting…' : 'Export Policy'}
           </GlassButton>
-        </div>
 
         <div className="flex items-end gap-2">
           <GlassSelect

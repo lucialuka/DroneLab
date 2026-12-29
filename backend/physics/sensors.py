@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
@@ -9,6 +10,26 @@ import numpy as np
 from backend.physics.constants import G0
 from backend.physics.control_mixer import _quat_to_rotmat
 from backend.schemas.models import SensorSuiteSpec
+
+
+def range_ray_count(spec: SensorSuiteSpec) -> int:
+    return int(np.clip(spec.lidar_rays, 16, 64)) if spec.lidar_enabled else 16
+
+
+def range_ray_directions(spec: SensorSuiteSpec) -> np.ndarray:
+    """Ordered forward-left-up unit vectors shared by simulation and deployment."""
+    count = range_ray_count(spec)
+    fov = math.radians(float(np.clip(spec.lidar_fov_deg, 30.0, 360.0)))
+    horizontal = count // 2
+    upper = (count - horizontal) // 2
+    rings = ((count, 0.0),) if count <= 24 else ((horizontal, 0.0), (upper, 22.0), (count - horizontal - upper, -22.0))
+    directions = []
+    for rays, elevation in rings:
+        tilt = math.radians(elevation)
+        for index in range(rays):
+            angle = -0.5 * fov + fov * index / max(1, rays if fov >= 6.2 else rays - 1)
+            directions.append([math.cos(tilt) * math.cos(angle), math.cos(tilt) * math.sin(angle), math.sin(tilt)])
+    return np.asarray(directions, dtype=np.float64)
 
 
 class SensorSuite:

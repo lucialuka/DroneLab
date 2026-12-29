@@ -665,6 +665,8 @@ export const api = {
       path?: string
       size_bytes?: number
       error?: string
+      bundle_filename?: string | null
+      deployment_issue?: string | null
     }>('/api/models/export-edge', {
       method: 'POST',
       body: JSON.stringify({ precision }),

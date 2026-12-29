@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import math
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -16,6 +18,8 @@ import torch.nn.functional as F
 from safetensors.torch import load_file as safetensors_load_file
 from safetensors.torch import save_file as safetensors_save_file
 from torch.distributions import Normal
+
+from backend.rl.deployment import write_deployment_bundle
 
 # Approximate effective TOPS/throughput table for edge deployment latency estimates
 _EDGE_DEVICE_SPEED = {
@@ -590,12 +594,14 @@ def export_edge_model(
     hidden_dims: Optional[List[int]] = None,
     control_config: Optional[Any] = None,
     lidar_fov_deg: Optional[float] = None,
+    deployment: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Export trained policy to ONNX, TorchScript .pt, .safetensors, and .manifest.json."""
     output_dir.mkdir(parents=True, exist_ok=True)
     ts = int(time.time())
     safe_prefix = "".join(c for c in filename_prefix if c.isalnum() or c in ("_", "-")) or "dronelab_edge_policy"
-    stem = f"{safe_prefix}_{precision}_{ts}"
+    # All current exporters write FP32 weights. Keep the request for diagnostics.
+    stem = f"{safe_prefix}_fp32_{ts}_{uuid.uuid4().hex[:8]}"
 
     # Work on a clean CPU eval copy so MPS/CUDA device tensors never break export
     cpu_policy = copy.deepcopy(policy).to("cpu").eval()
@@ -615,6 +621,8 @@ def export_edge_model(
     pt_ok = False
 
     try:
+        # Intel's bundled PyTorch uses the legacy exporter and predates this keyword.
+        exporter_options = {"dynamo": False} if "dynamo" in inspect.signature(torch.onnx.export).parameters else {}
         torch.onnx.export(
             wrapper,
             dummy_obs,
@@ -625,7 +633,7 @@ def export_edge_model(
             input_names=["obs"],
             output_names=["action"],
             dynamic_axes={"obs": {0: "batch"}, "action": {0: "batch"}},
-            dynamo=False,
+            **exporter_options,
         )
         if not onnx_path.exists() or onnx_path.stat().st_size == 0:
             raise RuntimeError("ONNX export produced empty file")
@@ -657,8 +665,8 @@ def export_edge_model(
         std_arr = np.maximum(np.asarray(obs_std, dtype=np.float32).reshape(-1), 1e-6)
         st_tensors["obs_mean"] = torch.from_numpy(mean_arr.copy()).contiguous()
         st_tensors["obs_std"] = torch.from_numpy(std_arr.copy()).contiguous()
-        obs_mean_list = [round(float(x), 6) for x in mean_arr.tolist()]
-        obs_std_list = [round(float(x), 6) for x in std_arr.tolist()]
+        obs_mean_list = mean_arr.tolist()
+        obs_std_list = std_arr.tolist()
     safetensors_save_file(st_tensors, str(safetensors_path))
 
     arch = (policy_type or infer_policy_type(cpu_policy)).lower()
@@ -677,7 +685,7 @@ def export_edge_model(
         )
     )
     ctrl_cfg_dict = _extract_control_config_dict(cpu_policy, control_config=control_config)
-    profile = estimate_edge_profile(cpu_policy, device_name=target_device, precision=precision)
+    profile = estimate_edge_profile(cpu_policy, device_name=target_device, precision="fp32")
     artifacts = {
         "onnx": str(onnx_path) if onnx_ok else None,
         "torchscript": str(pt_path) if pt_ok else None,
@@ -692,7 +700,8 @@ def export_edge_model(
         "hidden_dims": h_dims,
         "obs_dim": int(obs_dim),
         "action_dim": int(cpu_policy.action_dim),
-        "precision": precision,
+        "precision": "fp32",
+        "requested_precision": precision,
         "created_at": ts,
         "use_control_prior": has_cp,
         "control_mode": cp_mode,
@@ -707,6 +716,36 @@ def export_edge_model(
         "metrics": metrics or {},
         "note": error_note,
     }
+    deployment_path = None
+    deployment_issue = "This checkpoint has no recorded training target."
+    if deployment is not None:
+        deployment_issue = deployment.get("blocking_issue")
+        if not deployment_issue and not onnx_ok:
+            deployment_issue = "This policy could not be exported to ONNX."
+        if not deployment_issue:
+            import onnx
+            onnx.checker.check_model(str(onnx_path))
+            observation = np.zeros(obs_dim, dtype=np.float32)
+            observation[15] = 0.9  # State of charge
+            for i, field in enumerate(deployment["observations"]):
+                if field["name"].startswith("range_"):
+                    observation[i] = 1.0
+            policy_input = observation
+            normalization = None
+            if obs_mean_list is not None and obs_std_list is not None:
+                policy_input = np.clip((observation - mean_arr) / std_arr, -10.0, 10.0)
+                normalization = {"mean": obs_mean_list, "std": obs_std_list, "clip": 10.0}
+            with torch.no_grad():
+                action = wrapper(torch.from_numpy(policy_input[np.newaxis, :]))[0].tolist()
+            runtime_profile = {
+                **deployment, "normalization": normalization, "control_config": ctrl_cfg_dict,
+            }
+            deployment_path = write_deployment_bundle(
+                onnx_path, runtime_profile, {"observation": observation.tolist(), "action": action},
+            )
+        manifest["deployment"] = deployment
+        manifest["deployment_trained"] = True
+    manifest["deployment_issue"] = deployment_issue
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     return {
@@ -723,6 +762,8 @@ def export_edge_model(
         "artifacts": artifacts,
         "manifest": manifest,
         "edge_profile": profile,
+        "bundle_filename": deployment_path.name if deployment_path is not None else None,
+        "deployment_issue": deployment_issue,
         "error": error_note,
     }
 
@@ -1087,6 +1128,9 @@ def load_edge_policy(
             merged_manifest.setdefault("hidden_dims", hidden_dims)
             merged_manifest.setdefault("use_control_prior", use_cp)
             merged_manifest.setdefault("control_mode", cp_mode)
+            if "deployment" in loaded_obj:
+                merged_manifest.setdefault("deployment", loaded_obj["deployment"])
+                merged_manifest.setdefault("deployment_trained", loaded_obj.get("deployment_trained", False))
             return policy, obs_rms, merged_manifest
 
         # TorchScript archive: check if sibling .safetensors exists for full BaseActorCritic fidelity

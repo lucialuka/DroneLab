@@ -137,13 +137,14 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   }, [])
 
   useEffect(() => {
-    if (activeStage !== 'dataset') {
-      engineRef.current?.setStage(activeStage)
+    const engine = engineRef.current
+    if (!engine) return
+    if (activeStage === 'dataset') {
+      engine.setPausedRendering(true)
+      return
     }
-  }, [activeStage])
-
-  useEffect(() => {
-    engineRef.current?.setPausedRendering(activeStage === 'dataset')
+    engine.setStage(activeStage)
+    engine.setPausedRendering(false)
   }, [activeStage])
 
   useEffect(() => {
@@ -242,11 +243,13 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
           <div className="max-w-sm text-xs text-white/60">{initError}</div>
         </div>
       )}
-      <HudOverlay
-        onResetCamera={handleResetCamera}
-        studioOpen={studioOpen && selectedComponentId !== null}
-        onOpenStudio={handleOpenStudio}
-      />
+      {activeStage !== 'dataset' && (
+        <HudOverlay
+          onResetCamera={handleResetCamera}
+          studioOpen={studioOpen && selectedComponentId !== null}
+          onOpenStudio={handleOpenStudio}
+        />
+      )}
       {activeStage === 'device' && (
         <DeviceStageCustomizer
           studioOpen={studioOpen}

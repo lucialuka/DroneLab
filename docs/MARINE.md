@@ -3,12 +3,12 @@
 ## Run a survey
 
 1. In **Device → Warehouse → Marine**, choose **BlueBoat** for a surface survey or **Slocum G3** for a deep dive. Open **Marine** to set displacement, payload, drag, added mass and the controls available to the vehicle. **Apply marine settings** updates the engine.
-2. In **World**, open the 3D globe, choose **Marine → Monterey Submarine Canyon**, select a local season and keep **Use marine survey data** enabled. Load the selection at its default size. **Deep Sea Submarine Canyon & Reef** and **Coastal Harbor** are synthetic alternatives.
+2. In **World**, open the 3D globe, choose **Marine → Monterey Canyon Head**, select a local season and keep **Use marine survey data** enabled. The default 1.4 km selection covers a shelf and canyon wall at roughly 25–96 m depth. Choose **Monterey Submarine Canyon** for a deeper offshore survey.
 3. **Seafloor** opens a cutaway. Drag to rotate and scroll to zoom. The outline marks sea level, the depth scale is in metres and the sides show the edge of the sampled terrain. **Orbit** returns to the vehicle. Camera changes leave the physics unchanged.
 4. In **World → Location**, change the local season to reload regional defaults. To run a controlled experiment, edit east and north flow, upwelling, surface temperature, salinity and wave settings, then choose **Apply sea state**. A later season change recalculates those defaults.
 5. In **World → Hazards**, enable a fish school or trigger a current surge. Start a preview or run **Marine Bathymetry Navigation** in **Model**. Use **M** for manual control.
 
-![Monterey Canyon in Seafloor view, with measured heights, a depth scale and a sea-level outline](assets/monterey-seafloor.png)
+![Monterey Canyon Head in Seafloor view with USGS contours, a depth scale, and the waterline](assets/monterey-canyon-head.png)
 
 ## Vehicles and controls
 
@@ -30,9 +30,9 @@ Platform references include [Blue Robotics](https://bluerobotics.com/store/boat/
 
 ## Terrain, seasons and encounters
 
-The builder checks the WGS84 georeference and mask of each GMRT multibeam GeoTIFF. Outside complete survey coverage it blends measured cells with the existing AWS Terrarium global terrain and bathymetry, preserving land. Coverage, source spacing and any fallback appear in the bathymetry card. An interpolated 2 m cell still carries the source survey's resolution limit. Open-ocean selections without usable depth data report a build error.
+The builder checks the WGS84 georeference and mask of each survey GeoTIFF. The bundled Monterey Canyon Head crop comes from the USGS and California State University, Monterey Bay 2 m survey and has about 2.3 m sample spacing after reprojection. Its elevations remain in NAVD88. The simulator treats 0 m in that datum as a static water level. Outside complete survey coverage it blends measured cells with the existing AWS Terrarium global terrain and bathymetry, preserving land. Coverage, source spacing and any fallback appear in the bathymetry card. An interpolated 2 m cell still carries the source survey's resolution limit. Open-ocean selections without usable depth data report a build error.
 
-The bundled Monterey sample covers the default 3.2 km selection centred on 36.77° N, 121.98° W at roughly 50 m source spacing. A fully covered offshore selection can build its terrain and depth preview offline. The globe's map tiles and other locations can require network access. The renderer, contact solver and acoustic ray queries use the same south-to-north height field. Display quality controls mesh sampling density. The transparent walls and display base have no contact geometry.
+The separate GMRT Monterey sample covers the default 3.2 km selection centred on 36.77° N, 121.98° W at roughly 50 m source spacing. A fully covered offshore selection can build its terrain and depth preview offline. The globe's map tiles and other locations can require network access. The renderer, contact solver and acoustic ray queries use the same south-to-north height field. Display quality controls mesh sampling density. The transparent walls and display base have no contact geometry.
 
 Surface flow and temperature come from monthly drifter climatology. Local winter, spring, summer and autumn use January, April, July and October in the northern hemisphere and shift by six months in the south. Longitude wraps at the date line. The sampler weights nearby valid cells by distance. Where data is missing, **Seasonal estimate** identifies an analytic fallback. These are representative seasonal conditions. Live tide, surf and weather forecasts require additional observations.
 
@@ -54,6 +54,7 @@ Use held-out seeds for route completion, energy and clearance comparisons. For a
 
 ## Data credits
 
+- Canyon Head elevations from [USGS and the CSUMB Seafloor Mapping Lab, BathymetryA (2 m), Data Series 781](https://cmgds.marine.usgs.gov/data/csmp/MontereyCanyon/data_catalog_MontereyCanyon.html). The [crop script](../backend/scripts/build_monterey_canyon_head.py) resamples the public-domain elevation grid into geographic coordinates.
 - Bathymetry from the [Global Multi-Resolution Topography Synthesis](https://www.gmrt.org/services/gridserverinfo.php), Ryan et al. (2009), [doi:10.1029/2008GC002332](https://doi.org/10.1029/2008GC002332). The bundled GeoTIFF is a regional extract of the masked survey layer. [GMRT terms](https://gmrt.org/about/terms_of_use.php) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - This study used data collected and made freely available by the NOAA Global Drifter Program. [NOAA/AOML and University of Miami monthly means](https://erddap.aoml.noaa.gov/gdp/erddap/griddap/drifter_monthlymeans.html) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [The conversion script](../backend/scripts/build_drifter_grid.py) samples every fourth grid location on each axis, quantizes east/north speed to mm/s and temperature to 0.01 °C, and retains missing samples as a sentinel. Run `python backend/scripts/build_drifter_grid.py` from the repository root to rebuild the bundled climatology.
 - [Real-world scene contract](REALWORLD_CONTRACT.md) describes local coordinates, source metadata and terrain buffers.

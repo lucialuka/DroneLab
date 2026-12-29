@@ -327,72 +327,26 @@ export function buildRealWorldTerrain(
 
         vec3 col = albedo * light * hemiTint;
 
-        // Bathymetric seafloor shading below uSeaLevelZ (1.5 m smooth shoreline band)
+        // The terrain normals come from the surveyed height field. Sediment changes
+        // only the reflectance, so small surface details never alter collision depth.
         if (uHasMarine > 0.5 && h < uSeaLevelZ + 0.75) {
           float depth = uSeaLevelZ - h;
-          float shoreBlend = smoothstep(-0.75, 0.75, depth);
           float d = max(depth, 0.0);
-
-          float nPatch = valueNoise(vWorldPos.xz * 0.045);
-          float nFine = valueNoise(vWorldPos.xz * 0.22 + vec2(4.2, 9.1));
-
-          // 1) Shallow shelf (0-25 m): sunlit warm sand & reef limestone + animated caustics
-          vec3 warmSand = vec3(0.76, 0.69, 0.52);
-          vec3 reefLimestone = vec3(0.34, 0.58, 0.55);
-          vec3 shelfAlbedo = mix(warmSand, reefLimestone, smoothstep(0.32, 0.72, nPatch * 0.7 + nFine * 0.3));
-          shelfAlbedo = mix(shelfAlbedo, vec3(0.46, 0.44, 0.38), smoothstep(0.28, 0.68, slope));
-          float shelfLight = mix(mix(0.42, 1.18, ndotl), 0.20, uNightFactor);
-          vec3 shelfCol = shelfAlbedo * shelfLight * vec3(0.84, 0.99, 1.02);
-
-          if (d < 50.0) {
-            float cFade = (1.0 - smoothstep(14.0, 48.0, d)) * mix(1.0, 0.2, uNightFactor);
-            float vCaustic = voronoiCaustic(vWorldPos.xz * 0.14 + vec2(uTime * 0.12, -uTime * 0.09), uTime * 1.1);
-            float sVal = max(0.0, sin(vWorldPos.x * 0.35 + uTime * 1.25) * cos(vWorldPos.z * 0.29 - uTime * 1.05));
-            float sCaustic = sVal * sVal;
-            float caustic = clamp(vCaustic * 0.75 + sCaustic * 0.45, 0.0, 1.35) * cFade * (0.38 + 0.62 * max(L.y, 0.25));
-            shelfCol += vec3(0.36, 0.88, 0.95) * caustic * 0.52;
+          vec2 bed = vWorldPos.xz;
+          float patches = valueNoise(bed * 0.035);
+          float sediment = valueNoise(bed * 0.72) * 0.6 + valueNoise(bed * 2.9) * 0.4;
+          float strata = 0.5 + 0.5 * sin(h * 0.43 + patches * 4.0);
+          float rock = smoothstep(0.10, 0.52, slope);
+          vec3 sand = mix(vec3(0.27, 0.31, 0.26), vec3(0.53, 0.49, 0.35), patches);
+          vec3 stone = mix(vec3(0.14, 0.19, 0.19), vec3(0.29, 0.33, 0.30), strata);
+          vec3 substrate = mix(sand, stone, rock) * (0.75 + 0.45 * sediment);
+          float daylight = exp(-d / 35.0) * mix(1.0, 0.18, uNightFactor);
+          vec3 reef = substrate * (0.28 + daylight * (0.3 + 0.7 * ndotl));
+          if (d < 38.0 && uSurvey < 0.5) {
+            float caustic = voronoiCaustic(bed * 0.22 + vec2(uTime * 0.09, -uTime * 0.07), uTime * 0.9);
+            reef += vec3(0.36, 0.57, 0.44) * caustic * daylight * (1.0 - smoothstep(5.0, 38.0, d)) * 0.14;
           }
-
-          // 2) Mid continental slope (25-300 m): teal-slate rock strata & subtle bathymetric contours
-          float strataBand = 0.5 + 0.5 * sin(h * 0.42 + nPatch * 3.2);
-          vec3 midTeal = vec3(0.09, 0.28, 0.36);
-          vec3 midSlate = vec3(0.06, 0.15, 0.24);
-          vec3 midAlbedo = mix(midSlate, midTeal, 0.35 + 0.45 * strataBand + 0.2 * nFine);
-          float midLight = mix(0.36, 1.08, pow(max(ndotl, 0.0001), 0.9)) * mix(1.0, 0.35, uNightFactor);
-          vec3 midCol = midAlbedo * midLight + vec3(0.04, 0.14, 0.20) * (1.0 - slope) * 0.35;
-
-          float minor25 = 1.0 - smoothstep(0.018, 0.055, abs(fract(d / 25.0 + 0.5) - 0.5));
-          float major100 = 1.0 - smoothstep(0.012, 0.04, abs(fract(d / 100.0 + 0.5) - 0.5));
-          float midContourFade = smoothstep(8.0, 28.0, d) * (1.0 - smoothstep(260.0, 380.0, d));
-          midCol += vec3(0.18, 0.68, 0.82) * (minor25 * 0.18 + major100 * 0.34) * midContourFade;
-
-          // 3) Deep ocean / abyssal trench (>300 m): deep indigo-slate basaltic ridges with crisp slope shading
-          float ridgeSignal = smoothstep(0.12, 0.62, slope);
-          vec3 abyssBase = vec3(0.032, 0.052, 0.125);
-          vec3 abyssRidge = vec3(0.088, 0.135, 0.245);
-          vec3 deepAlbedo = mix(abyssBase, abyssRidge, ridgeSignal * 0.78 + nPatch * 0.22);
-          float deepRelief = 0.28 + 0.95 * pow(max(dot(N, normalize(vec3(L.x, max(L.y, 0.45), L.z))), 0.0001), 0.85);
-          vec3 deepCol = deepAlbedo * deepRelief;
-          // Subtle rim/crease highlight so submarine canyons & trenches stay vivid
-          deepCol += vec3(0.07, 0.20, 0.38) * smoothstep(0.28, 0.78, slope) * (0.4 + 0.6 * ndotl);
-          float minor100 = 1.0 - smoothstep(0.016, 0.05, abs(fract(d / 100.0 + 0.5) - 0.5));
-          float major500 = 1.0 - smoothstep(0.012, 0.038, abs(fract(d / 500.0 + 0.5) - 0.5));
-          deepCol += vec3(0.22, 0.54, 0.90) * (minor100 * 0.14 + major500 * 0.32) * smoothstep(220.0, 360.0, d);
-
-          // Blend depth bands cleanly
-          vec3 bathyCol = mix(shelfCol, midCol, smoothstep(18.0, 34.0, d));
-          bathyCol = mix(bathyCol, deepCol, smoothstep(240.0, 380.0, d));
-
-          // Retain subtle hint of ocean_base imagery when present so real reefs/shoals add variation
-          if (uHasImagery > 0.5) {
-            float imgInfluence = mix(0.20, 0.08, smoothstep(20.0, 260.0, d));
-            bathyCol = mix(bathyCol, bathyCol * (0.78 + 0.48 * albedo), imgInfluence);
-          }
-
-          // Subtle wet shoreline darkening at 0m transition
-          float wetD = depth / 0.85;
-          float wetBand = exp(-(wetD * wetD)) * 0.22;
-          col = mix(col * (1.0 - wetBand), bathyCol, shoreBlend);
+          col = mix(col, reef, smoothstep(-0.75, 0.75, depth));
         }
 
         if (uMode == 2) {
@@ -414,7 +368,7 @@ export function buildRealWorldTerrain(
           float depthTint = clamp(camDepth / 180.0, 0.0, 1.0);
           vec3 uwFog = mix(vec3(0.036, 0.22, 0.29), vec3(0.015, 0.076, 0.12), depthTint);
           float beam = smoothstep(0.70, 0.96, dot(normalize(vWorldPos - uCamPos), uCameraForward));
-          float headlamp = beam * max(0.0, dot(N, normalize(uCamPos - vWorldPos))) * exp(-dist / 25.0);
+          float headlamp = beam * max(0.12, dot(N, normalize(uCamPos - vWorldPos))) * exp(-dist / 38.0);
           // A work light illuminates the local substrate independently of sunlight.
           float grain = valueNoise(vWorldPos.xz * 4.5) * .58 + valueNoise(vWorldPos.xz * 21.) * .42;
           vec3 sediment = mix(vec3(.16,.24,.26), vec3(.60,.57,.43), grain);
@@ -428,7 +382,10 @@ export function buildRealWorldTerrain(
           float depthBand = clamp((top - h) / max(top - uMinZ, 1.0), 0.0, 1.0);
           vec3 ramp = mix(vec3(.81,.92,.70), vec3(.10,.70,.76), smoothstep(0.,.44,depthBand));
           ramp = mix(ramp, vec3(.09,.22,.47),smoothstep(.34,1.,depthBand));
-          float interval = pow(10., floor(log2(max(top-uMinZ,1.) / 8.) / log2(10.)));
+          float idealInterval = max(0.5, (top - uMinZ) / 8.0);
+          float power = pow(10.0, floor(log(idealInterval) / log(10.0)));
+          float leading = idealInterval / power;
+          float interval = power * (leading < 2.0 ? 1.0 : leading < 5.0 ? 2.0 : 5.0);
           float contour = (uSeaLevelZ - h) / interval;
           float line = abs(fract(contour + .5) - .5) / max(fwidth(contour), .0001);
           float ink = (1. - smoothstep(.1,1.1,line)) * (1.-smoothstep(.15,.46,fwidth(contour)));

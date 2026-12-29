@@ -242,12 +242,9 @@ export function App() {
           ) : (
             <>
               <div
-                className={
-                  activeStage === 'dataset'
-                    ? 'invisible absolute inset-0'
-                    : 'h-full w-full'
-                }
+                className={`absolute inset-0 ${activeStage === 'dataset' ? 'invisible' : ''}`}
                 aria-hidden={activeStage === 'dataset'}
+                inert={activeStage === 'dataset'}
               >
                 <ViewportErrorBoundary>
                   <Viewport3D className="h-full w-full" />

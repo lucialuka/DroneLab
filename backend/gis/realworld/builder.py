@@ -27,7 +27,7 @@ from backend.gis.realworld.geo import (
     bbox_size_m,
     validate_bbox,
 )
-from backend.gis.realworld.bathymetry import in_bundled_survey
+from backend.gis.realworld.bathymetry import SURVEY_CREDITS, bundled_survey
 from backend.gis.realworld.imagery import build_imagery, build_ocean_imagery, survey_imagery
 from backend.gis.realworld.terrain import TerrainSampler, build_terrain
 from backend.gis.realworld.vector import (
@@ -384,7 +384,7 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         need_water = feat.water
         need_landcover = feat.landcover or feat.vegetation
         need_veg_furn = feat.vegetation or feat.furniture
-        local_survey = req.prefer_marine and in_bundled_survey(req.south, req.west, req.north, req.east)
+        local_survey = req.prefer_marine and bundled_survey(req.south, req.west, req.north, req.east)
         need_any_vector = not local_survey and (need_buildings or need_roads or need_water or need_landcover or need_veg_furn)
 
         # Fetch terrain + vector concurrently first so ocean_fraction drives ocean_base imagery & Overpass tolerance
@@ -458,7 +458,7 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         if local_survey and bathy_meta.get("regional_coverage") == 1 and ocean_fraction == 1:
             imagery_bytes, img_w, img_h = await asyncio.to_thread(survey_imagery, sampler.heights)
             img_zoom, imagery_src = 13, "cache"
-            imagery_source_label = "GMRT depth relief"
+            imagery_source_label = f"{bathy_meta['regional_source_label']} depth relief"
             vector_src = "ocean_empty_osm"
         elif ocean_fraction >= 0.85:
             try:
@@ -609,8 +609,7 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
                 *(["Ocean climatology · NOAA/AOML & University of Miami, Global Drifter Program (CC BY 4.0)"]
                   if has_marine and bathy_meta["water_conditions_source"].startswith("NOAA") else []),
                 *(
-                    ["Bathymetry: Global Multi-Resolution Topography (GMRT) Synthesis"]
-                    if bathy_meta.get("source") == "gmrt_multibeam" else []
+                    [SURVEY_CREDITS[bathy_meta["source"]]] if bathy_meta.get("source") in SURVEY_CREDITS else []
                 ),
             ],
             "stats": {

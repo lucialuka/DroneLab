@@ -15,7 +15,7 @@ DroneLab brings a robot, a world, and a controller together in one simulation wo
 | Evaluate simulator-to-hardware agreement | [Sim-to-real validation](SIM2REAL.md) |
 | Run a local model with waypoint supervision | [Onboard supervisor](ONBOARD.md) |
 | Read a guided explanation of the engineering | [Engineering blog](blog/README.md) |
-| See what shipped in a particular version | [v1.4.1 release notes](releases/v1.4.1.md) |
+| See what shipped in a particular version | [v1.4.2 release notes](releases/v1.4.2.md) |
 
 For installation from source and a first launch, see the [project README](../README.md). For contribution and testing conventions, see [CONTRIBUTING](../CONTRIBUTING.md).
 

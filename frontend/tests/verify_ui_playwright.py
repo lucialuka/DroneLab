@@ -802,7 +802,7 @@ def run_suite(base_url: str, mock_api: bool) -> tuple[list[CheckResult], list[st
         left_aside = page.locator("main > aside").first
         try:
             urdf_ok = left_aside.get_by_label("Export URDF").is_visible()
-            search_input = left_aside.get_by_placeholder(re.compile(r"Search Crazyflie", re.I))
+            search_input = left_aside.get_by_role("searchbox", name="Search designs")
             search_input.fill("Crazyflie")
             page.get_by_text("Bitcraze Crazyflie 2.1").click()
             page.wait_for_timeout(120)

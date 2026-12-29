@@ -1,9 +1,9 @@
 cask "dronelab" do
   arch arm: "arm64", intel: "x64"
 
-  version "1.4.1"
-  sha256 arm:   "61de52a56f5e16e26c2d12e286705333a2ee96b9b5a74fc65d3d949e3dd8a556",
-         intel: "78b78987fe5bec4047d721fabb931f7d2093ae12ef70d589a9e3c347c16917d4"
+  version "1.4.2"
+  sha256 arm:   "654726f93fff45670ff8d030ade294c5331c80ca1cb2ff8ffcd39863b9392325",
+         intel: "d4cdb645831b27586936652fad8722bddab62c4243b2f4ad3f415f7d35fbedd2"
 
   url "https://github.com/lucialuka/DroneLab/releases/download/v#{version}/DroneLab-#{version}-#{arch}.dmg"
   name "DroneLab"

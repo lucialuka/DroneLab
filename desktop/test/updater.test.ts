@@ -71,6 +71,44 @@ test('downloads an installer through a GitHub redirect and checks its bytes', as
   }), /outside GitHub/);
 });
 
+test('resumes interrupted bytes with a fresh GitHub redirect and verifies the complete DMG', async t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-resume-test-'));
+  t.after(() => fs.rmSync(temp, { recursive: true }));
+  const bytes = Buffer.from('12345');
+  const release: ReleaseUpdate = {
+    version: '1.4.2',
+    downloadUrl: `${RELEASES_BASE_URL}/download/v1.4.2/DroneLab-1.4.2-arm64.dmg`,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    size: bytes.length,
+  };
+  const file = path.join(temp, 'update.dmg');
+  let attempt = 0;
+  const progress: number[] = [];
+  await downloadUpdate(release, file, value => progress.push(value), new AbortController().signal, async (url, init) => {
+    if (String(url) === release.downloadUrl) {
+      attempt += 1;
+      return Response.redirect(`https://release-assets.githubusercontent.com/asset${attempt}`);
+    }
+    if (attempt === 1) {
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(bytes.subarray(0, 2)); },
+        pull(controller) { controller.error(new Error('socket closed')); },
+      }));
+    }
+    assert.equal(new Headers(init?.headers).get('range'), 'bytes=2-');
+    return new Response(bytes.subarray(2), { status: 206, headers: { 'Content-Range': 'bytes 2-4/5' } });
+  });
+  assert.equal(attempt, 2);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.equal(progress.at(-1), 100);
+
+  const corrupt = path.join(temp, 'bad-range.dmg');
+  await assert.rejects(downloadUpdate(release, corrupt, () => {}, new AbortController().signal, async () =>
+    new Response(bytes, { status: 206, headers: { 'Content-Range': 'bytes 1-5/6' } })
+  ), /invalid range/);
+  assert.equal(fs.existsSync(corrupt), false);
+});
+
 test('macOS helper exchanges both bundles and can restore the previous one', { skip: process.platform !== 'darwin' }, t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dronelab-swap-test-'));
   t.after(() => fs.rmSync(temp, { recursive: true }));

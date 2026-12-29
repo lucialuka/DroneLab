@@ -2,9 +2,24 @@
 
 DroneLab Onboard is a dependency-free Python package for companion computers. It tracks an ordered mission of up to 128 waypoints. It follows a direct route when the map clears the leg, tries verified routes around or over obstacles, and temporarily avoids legs that resulted in contact or a stall. A local model can choose among the proposed alternatives. State and recent failed legs live in memory for the current mission.
 
+## Run a trained policy on a companion computer
+
+1. In **Device → Compute**, configure the onboard hardware, matching flight stack or controller, and 64-bit Linux companion platform. Apply the profile before training. Auto-detection picks ARM64 for Jetson, Raspberry Pi, and RK3588 boards. Select the platform explicitly for another supported host.
+2. In **Model**, check the deployment target and model fit, then train. The checkpoint records the exact vehicle, observation order, range beam directions, action order, and 30 Hz policy rate. Restore the original vehicle from **Runs & Hub** if the active setup has changed.
+3. Use **Export Policy** in **Runs & Hub** or **Export Model** in **Dataset**. A matching ONNX export includes the trained FP32 graph, normalization, vehicle profile, standalone runner, and sample replay in a deployment ZIP. Earlier checkpoints without a recorded target can still export a standalone policy.
+4. Unzip the deployment package on the companion computer and check it against the real host.
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 run_policy.py --check-target
+```
+
+The replay tests the exported graph and measures inference latency. Connect a telemetry and command adapter for your firmware using the inputs and outputs in `deployment.json`. Test with recorded telemetry or software-in-the-loop before connecting actuators. Use the flight controller's own mixer, command limits, and failsafes. The bundled runner performs inference on the CPU. Coral, Hailo, TensorRT, and microcontroller conversion require their own toolchains.
+
+
 ## Install and try it offline
 
-Use Python 3.10 or later. From the v1.4.1 source checkout, run `python3 -m pip install ./backend/onboard`. Alternatively, download the [v1.4.1 wheel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/dronelab_onboard-1.4.1-py3-none-any.whl) and install it with `python3 -m pip install --no-deps ./dronelab_onboard-1.4.1-py3-none-any.whl`.
+Use Python 3.10 or later. From the v1.4.2 source checkout, run `python3 -m pip install ./backend/onboard`. Alternatively, download the [v1.4.2 wheel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/dronelab_onboard-1.4.2-py3-none-any.whl) and install it with `python3 -m pip install --no-deps ./dronelab_onboard-1.4.2-py3-none-any.whl`.
 
 Run `dronelab-onboard` or import `Box`, `Limits`, `MapFrame`, `MissionSupervisor`, and `Telemetry` from `dronelab_onboard`. The command accepts one JSON message per line and responds on standard output. This example uses simulated time and a wall between the start and the goal.
 

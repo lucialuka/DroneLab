@@ -283,6 +283,7 @@ export interface EdgeHardwareTarget {
   vram_mb: number
   target_hz: number
   precision: PrecisionType
+  deployment_platform?: 'auto' | 'linux-arm64' | 'linux-x86_64' | 'simulation'
   tdp_w?: number
   cooling_profile?: CoolingProfile
   throttle_temp_c?: number
@@ -659,6 +660,14 @@ export interface HardwareRealismValidation {
   issues: HardwareRealismIssue[]
   recommended_model_ids: string[]
   budget: ComputeBudgetSummary
+  deployment_target?: {
+    board: string
+    platform: string
+    runtime: string | null
+    flight_stack: string
+    policy_rate_hz: number
+    blocking_issue: string | null
+  }
 }
 
 export interface SSHRemoteStatus {

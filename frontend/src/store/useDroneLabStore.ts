@@ -743,7 +743,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   setActiveStage: (activeStage) => set((state) => ({
     activeStage,
     mapPickerOpen: false,
-    cameraMode: activeStage === 'world' && state.realWorldScene?.bathymetry?.has_marine
+    cameraMode: activeStage === 'world' && state.realWorldScene?.bathymetry?.domain === 'marine'
       ? 'seafloor'
       : (activeStage === 'world' && (state.cameraMode === 'chase' || state.cameraMode === 'fpv')) ||
           (activeStage === 'train' && state.cameraMode === 'seafloor')
@@ -793,7 +793,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       }
       set({
         realWorldScene: scene,
-        cameraMode: scene.bathymetry?.has_marine && get().activeStage === 'world'
+        cameraMode: scene.bathymetry?.domain === 'marine' && get().activeStage === 'world'
           ? 'seafloor' : get().cameraMode === 'seafloor' ? 'orbit' : get().cameraMode,
         realWorldTerrain: heights,
         realWorldRenderMode: 'reconstructed',
@@ -1357,6 +1357,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           robot,
+          edge_target: robot.edge_target,
           rl_config: { ...rlConfig, selected_model_id: modelId },
           model_id: modelId,
           execution_target: computeTarget,
@@ -1463,6 +1464,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
             issues: rawIssues.length ? rawIssues : localVal.issues,
             recommended_model_ids: recIds.length ? recIds : localVal.recommended_model_ids,
             budget: mergedBudget,
+            deployment_target: body.deployment_target as HardwareRealismValidation['deployment_target'],
           }
           set({ hardwareValidation: merged, computeBudget: mergedBudget })
           return merged

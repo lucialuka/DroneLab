@@ -37,6 +37,7 @@ from backend.rl.compute_budget import (
     validate_hardware_model_realism,
 )
 from backend.rl.readiness import TrainingReadinessError, validate_training_readiness
+from backend.rl.deployment import policy_target, target_issue
 from backend.rl.eval_suite import run_multi_model_eval_suite
 from backend.rl.hardware_selector import (
     probe_hardware_capabilities,
@@ -321,6 +322,8 @@ async def validate_rl_config(payload: Optional[ValidateConfigPayload] = None) ->
         execution_mode="remote_ssh" if mgr.is_remote_ssh_active() else "local",
     )
     body = res.to_dict()
+    deployment_robot = robot.model_copy(update={"edge_target": req.edge_target}) if req.edge_target else robot
+    body["deployment_target"] = {**policy_target(deployment_robot), "blocking_issue": target_issue(deployment_robot)}
     if res.fit_level == "not_fit":
         return JSONResponse(status_code=422, content=body)
     return body
@@ -1182,7 +1185,7 @@ async def export_edge_policy(payload: ExportEdgePayload) -> Dict[str, Any]:
     prec = payload.precision.lower() if payload.precision.lower() in ("fp32", "fp16", "int8") else "fp32"
     mgr = get_rl_manager()
     status = mgr.checkpoint_status()
-    trained_live = mgr.policy is not None and int(mgr.step_count) > 0
+    trained_live = mgr.policy is not None and (int(mgr.step_count) > 0 or mgr.eval_policy_active)
     if not status.get("available") and not trained_live:
         raise HTTPException(
             status_code=409,

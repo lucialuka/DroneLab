@@ -297,10 +297,10 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     highlights: ['Any Lat/Lon on Earth', 'Air Density & Solar Load', '3D Cities & Terrain', 'Dynamic Incidents'],
     steps: [
       {
-        title: 'Pick a Preset, Build a Course, or Choose Any Coordinate on Earth',
+        title: 'Choose a Real-World Site or Build a Course',
         badge: 'Global Coverage',
         detail:
-          'In the World tab, load a curated environment preset, generate a procedural Pillars/Slalom/Corridor/Urban Canyon course, or launch the 3D Globe Picker to select any bounding box or latitude/longitude on Earth.',
+          'In World, open the 3D globe to load terrain for a real location. You can also import a 3D world or build an obstacle course.',
       },
       {
         title: 'Hydrate Live Earth Thermal & Atmospheric Conditions',

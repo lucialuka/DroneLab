@@ -48,6 +48,8 @@ interface BathymetrySummaryLike {
   water_temp_c?: number
   regional_status?: 'used' | 'no_coverage' | 'unavailable'
   regional_cell_m?: [number, number]
+  regional_source_label?: string
+  vertical_datum?: string | null
   regional_coverage?: number
 }
 
@@ -140,7 +142,6 @@ const COURSE_TYPE_OPTIONS: { value: CourseType; label: string }[] = [
 
 export function EnvironmentPanel() {
   const env = useDroneLabStore((s) => s.env)
-  const presets = useDroneLabStore((s) => s.presets)
   const setEnv = useDroneLabStore((s) => s.setEnv)
   const saveEnv = useDroneLabStore((s) => s.saveEnv)
   const earthThermal = useDroneLabStore((s) => s.earthThermal)
@@ -485,13 +486,14 @@ export function EnvironmentPanel() {
               {activeBathymetry?.regional_status && (
                 <div className="text-[10px] text-neutral-300">
                   {activeBathymetry.regional_status === 'used'
-                    ? `GMRT multibeam · ${Math.round((activeBathymetry.regional_coverage ?? 0) * 100)}% of wet cells`
+                    ? `${activeBathymetry.regional_source_label ?? 'GMRT multibeam'} · ${Math.round((activeBathymetry.regional_coverage ?? 0) * 100)}% of wet cells`
                     : activeBathymetry.regional_status === 'no_coverage'
                       ? 'Global bathymetry · no GMRT coverage in this area'
                       : 'Global bathymetry · GMRT was unavailable'}
                   {activeBathymetry.regional_cell_m && (
                     <span className="block text-faint">
                       Survey spacing {activeBathymetry.regional_cell_m.map((cell) => formatNum(cell, 0)).join(' × ')} m
+                      {activeBathymetry.vertical_datum && ` · ${activeBathymetry.vertical_datum}`}
                     </span>
                   )}
                 </div>
@@ -597,57 +599,6 @@ export function EnvironmentPanel() {
               </div>
             </CollapsibleSection>
           )}
-
-          <CollapsibleSection
-            title="Synthetic Test Arenas"
-            subtitle={`${presets.length} physics-ready benchmark arenas`}
-            defaultOpen
-          >
-            <div className="flex max-h-[320px] flex-col gap-1.5 overflow-y-auto pr-0.5">
-              {presets.map((p) => {
-                const active = !realWorldScene && p.id === env.id
-                const presetBathy = getEnvBathymetry(p, null)
-                const presetUrban = getEnvUrbanProfile(p, null)
-                const isMarinePreset = Boolean(presetBathy?.has_marine) || p.id === 'deep_sea_trench'
-                const isUrbanAvPreset = Boolean(presetUrban) || p.id === 'metropolis_av_district'
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      clearRealWorldScene()
-                      void commitEnv(p, 'Loaded arena')
-                    }}
-                    className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
-                      active
-                        ? 'border-accent/65 bg-accent/12'
-                        : 'border-white/[0.08] bg-white/[0.02] hover:border-white/20'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-[12px] font-medium text-ink">{p.name}</span>
-                        {isMarinePreset && (
-                          <span className="shrink-0 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-0.2 font-mono text-[8.5px] font-semibold text-cyan-200 uppercase">
-                            Marine
-                          </span>
-                        )}
-                        {isUrbanAvPreset && (
-                          <span className="shrink-0 rounded-full border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.2 font-mono text-[8.5px] font-semibold text-violet-200 uppercase">
-                            Urban AV
-                          </span>
-                        )}
-                      </div>
-                      <span className="shrink-0 font-mono text-[9.5px] text-faint uppercase">
-                        {p.weather}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-[10.5px] text-muted">{p.description}</p>
-                  </button>
-                )
-              })}
-            </div>
-          </CollapsibleSection>
 
           <ImportCadCard
             title="Import 3D Mesh World"

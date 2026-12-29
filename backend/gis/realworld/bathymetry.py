@@ -1,10 +1,11 @@
-"""Regional GMRT multibeam bathymetry on DroneLab's south-to-north raster."""
+"""Measured bathymetry resampled onto DroneLab's south-to-north raster."""
 
 from __future__ import annotations
 
 import asyncio
 import io
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -16,9 +17,33 @@ from backend.gis.realworld.geo import bbox_size_m
 
 GMRT_GRID_URL = "https://www.gmrt.org/services/GridServer"
 GMRT_SOURCE = "gmrt_multibeam"
+USGS_SOURCE = "usgs_canyon_head"
 MAX_RASTER_BYTES = 8 * 1024 * 1024
 MAX_RASTER_PIXELS = 1_000_000
 logger = logging.getLogger(__name__)
+
+SURVEY_LABELS = {
+    GMRT_SOURCE: "GMRT multibeam",
+    USGS_SOURCE: "USGS and CSUMB multibeam",
+}
+SURVEY_CREDITS = {
+    GMRT_SOURCE: "Bathymetry · Global Multi-Resolution Topography (GMRT) Synthesis",
+    USGS_SOURCE: "Bathymetry · USGS and CSUMB Seafloor Mapping Lab, DS 781",
+}
+
+
+@dataclass(frozen=True)
+class BundledSurvey:
+    source: str
+    filename: str
+    bounds: tuple[float, float, float, float]
+    vertical_datum: str
+
+
+BUNDLED_SURVEYS = (
+    BundledSurvey(USGS_SOURCE, "monterey-canyon-head-usgs.tif", (36.8036, -121.8335, 36.8194, -121.8135), "NAVD88"),
+    BundledSurvey(GMRT_SOURCE, "monterey-gmrt.tif", (36.750, -122.000, 36.790, -121.960), "GMRT sea level"),
+)
 
 
 def sample_gmrt_grid(
@@ -59,23 +84,21 @@ def sample_gmrt_grid(
     return sampled, [round(native_dx, 2), round(native_dy, 2)]
 
 
-def in_bundled_survey(south: float, west: float, north: float, east: float) -> bool:
-    # Within the pixel centres of the bundled open-ocean survey.
-    return south >= 36.750 and west >= -122.000 and north <= 36.790 and east <= -121.960
+def bundled_survey(south: float, west: float, north: float, east: float) -> BundledSurvey | None:
+    for survey in BUNDLED_SURVEYS:
+        s, w, n, e = survey.bounds
+        if south >= s and west >= w and north <= n and east <= e:
+            return survey
+    return None
 
 
 async def fetch_gmrt_grid(
     client: httpx.AsyncClient, bbox: tuple[float, float, float, float], shape: tuple[int, int],
 ) -> tuple[np.ndarray, list[float]] | None:
     south, west, north, east = bbox
-    # Local copy of this GMRT survey supports repeatable Monterey builds
-    # even when GridServer returns empty files. Preserve the GeoTIFF mask.
-    if in_bundled_survey(*bbox):
-        raw = Path(__file__).with_name("monterey-gmrt.tif").read_bytes()
-        return await asyncio.to_thread(sample_gmrt_grid, raw, bbox, shape)
     query = {
         "south": south, "west": west, "north": north, "east": east,
-        "layer": "topo-mask", "format": "geotiff", "resolution": "max",
+        "layer": "topo-mask", "format": "geotiff", "resolution": "default",
     }
     try:
         async with client.stream("GET", GMRT_GRID_URL, params=query, timeout=8.0) as response:

@@ -280,33 +280,42 @@ async function checkForUpdates(interactive: boolean): Promise<void> {
 }
 
 async function installUpdate(): Promise<void> {
-  if (quitting || updater.getState().status !== 'available') return;
-  let prepared = false;
-  await updater.installUpdate(dataDir(), path.join(logger.getLogsDir(), 'dronelab-update.log'), async signal => {
-    await session.defaultSession.cookies.flushStore();
-    for (;;) {
-      signal.throwIfAborted();
-      const { state } = engine.getStatus();
-      if (state === 'stopped' || state === 'failed') break;
-      if (state === 'ready') {
-        const { ready } = await engine.request<{ ready: boolean }>(PREPARE_UPDATE, {
-          method: 'POST', timeoutMs: 120_000, signal,
-        });
-        if (ready) {
-          prepared = true;
-          break;
+  while (!quitting && updater.getState().availableVersion) {
+    let prepared = false;
+    await updater.installUpdate(dataDir(), path.join(logger.getLogsDir(), 'dronelab-update.log'), async signal => {
+      await session.defaultSession.cookies.flushStore();
+      for (;;) {
+        signal.throwIfAborted();
+        const { state } = engine.getStatus();
+        if (state === 'stopped' || state === 'failed') break;
+        if (state === 'ready') {
+          const { ready } = await engine.request<{ ready: boolean }>(PREPARE_UPDATE, {
+            method: 'POST', timeoutMs: 120_000, signal,
+          });
+          if (ready) {
+            prepared = true;
+            break;
+          }
         }
+        await delay(3000, undefined, { signal });
       }
-      await delay(3000, undefined, { signal });
+      session.defaultSession.flushStorageData();
+    });
+    const state = updater.getState();
+    if (quitting || state.status !== 'error') return;
+    if (prepared) {
+      await engine.request(PREPARE_UPDATE, { method: 'DELETE' }).catch((err: Error) => log('warn', err.message, 'updater'));
     }
-    session.defaultSession.flushStorageData();
-  });
-  const state = updater.getState();
-  if (quitting || state.status !== 'error') return;
-  if (prepared) {
-    await engine.request(PREPARE_UPDATE, { method: 'DELETE' }).catch((err: Error) => log('warn', err.message, 'updater'));
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      message: 'Could not install the update',
+      detail: state.errorMessage,
+      buttons: ['Try Again', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response !== 0) return;
   }
-  await dialog.showMessageBox({ type: 'warning', message: 'Could not install the update', detail: state.errorMessage });
 }
 
 function setupSessionSecurity(): void {

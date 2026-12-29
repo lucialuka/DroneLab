@@ -247,6 +247,8 @@ export interface RealWorldBathymetry {
   source: string
   regional_cell_m?: [number, number]
   regional_coverage?: number
+  regional_source_label?: string
+  vertical_datum?: string | null
   regional_status?: "used" | "no_coverage" | "unavailable"
   seabed_slope_max_deg: number
   water_temp_c: number

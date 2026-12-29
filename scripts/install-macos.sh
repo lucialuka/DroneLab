@@ -20,7 +20,7 @@ cleanup() {
 }
 
 install_dronelab() {
-  version=1.4.1
+  version=1.4.2
   appdir="$HOME/Applications"
   image=
   custom=0
@@ -49,8 +49,8 @@ install_dronelab() {
   arch=$(uname -m)
   if [[ "$(sysctl -in hw.optional.arm64 2>/dev/null || true)" == 1 ]]; then arch=arm64; fi
   case "$arch" in
-    arm64) expected=61de52a56f5e16e26c2d12e286705333a2ee96b9b5a74fc65d3d949e3dd8a556 ;;
-    x86_64) arch=x64; expected=78b78987fe5bec4047d721fabb931f7d2093ae12ef70d589a9e3c347c16917d4 ;;
+    arm64) expected=654726f93fff45670ff8d030ade294c5331c80ca1cb2ff8ffcd39863b9392325 ;;
+    x86_64) arch=x64; expected=d4cdb645831b27586936652fad8722bddab62c4243b2f4ad3f415f7d35fbedd2 ;;
     *) fail "Unsupported Mac architecture $arch" ;;
   esac
   printf 'DroneLab %s (%s) is a community build. Apple has not notarized it.\n' "$version" "$arch"

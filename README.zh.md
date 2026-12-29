@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://dronelab-web.lucaf.me/"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: dronelab-web.lucaf.me" /></a>
-  <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
+  <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-universal.dmg"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
   <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：104 款仿真机型" />
   <img src="docs/assets/badges/earth-zh.svg" alt="真实世界: 3D 地球取景" />
   <img src="docs/assets/badges/lucia-zh.svg" alt="AI 副驾驶: Lucia" />
@@ -40,18 +40,18 @@
 
 ## 🔥 为什么你会爱上 DroneLab
 
-- **104 款机器人与无人机** — 在 **Device → Warehouse** 中浏览 57 个系列，或从默认的 **Holybro X500 V2** 开始。目录包含 36 个来自上游项目的 3D 网格模型。可在视口中调整部件，也可导入自己的设计。
-<br>
-- **真实地球 3D 飞行场** — 在 8 个预设场景中试飞，或加载真实地形及当地大气条件。引擎在积分子步内计算电机响应，并沿机体移动路径检测与薄障碍物的接触。
-<br>
-- **海洋勘测与训练** — 选择 6 款水面艇或 9 款潜航器之一。在地球仪上选择海域和季节，查看洋流和鱼群。在 **Seafloor** 中查看蒙特雷海底峡谷的立体剖面，切回 **Orbit** 跟随航行器。[海洋仿真指南](docs/MARINE.md)
-<br>
+- **104 款机器人与无人机** — 从默认的 **Holybro X500 V2** 开始，或在 **Device → Warehouse** 中按运行环境、机型和电机或推进器数量筛选 57 个系列。目录包含 36 个来自上游项目的 3D 网格模型。可在视口中调整部件，也可导入自己的设计。
+
+- **真实地球 3D 飞行场** — 加载真实地形、当地大气条件及带屋顶和庭院的立体建筑。引擎在积分子步内计算电机响应，并沿机体移动路径检测与薄障碍物的接触。
+
+- **海洋勘测与训练** — 选择 6 款水面艇或 9 款潜航器之一。在地球仪上选择海域和季节，查看洋流和鱼群。在 **Seafloor** 中查看基于 USGS 测绘数据的蒙特雷峡谷源头，切回 **Orbit** 跟随航行器。[海洋仿真指南](docs/MARINE.md)
+
 - **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
-<br>
+
 - **拖入你自己的 3D 模型** — 支持直接拖入 URDF、SDF、MJCF、STEP、USD、网格模型或 PX4 配置文件，让你的原创作品立刻在 3D 世界里动起来。
-<br>
-- **本地与 SSH 训练及导出** — 在 Mac 或 SSH 主机上训练自主飞行策略。可调整八套奖励配置，在飞行中手动接管，并导出数据集或 ONNX 模型。
-<br>
+
+- **本地与 SSH 训练及导出** — 在 Mac 或 SSH 主机上训练，切换到 **Dataset** 查看指标时训练会继续。可导出数据集，或为已配置的伴随计算机导出 ONNX 部署包。[策略部署](docs/ONBOARD.md#run-a-trained-policy-on-a-companion-computer)
+
 - **机载航点任务** — 在伴随计算机上运行轻量的 Python 航点管理器。它跟踪任务进度，记住近期失败的航段，并向本地模型提供已验证的绕行或越顶路线。
 
 ---
@@ -63,13 +63,13 @@
     <td width="50%">
       <img src="docs/assets/studio-device.png" alt="机型配置与 Lucia AI 面板" width="100%" />
       <br />
-      <strong>1. 自由定制你的机型</strong><br />
+      <strong>自由定制你的机型</strong><br />
       <sub>从 104 款机型中选择，在 3D 机型界面点击部件进行定制，或让 Lucia 修改机体。</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D 互动地球选点" width="100%" />
       <br />
-      <strong>2. 飞越地球任意角落</strong><br />
+      <strong>飞越地球任意角落</strong><br />
       <sub>在 3D 地球仪上选择城市或海洋场景，也可自行选点，加载地形、海底深度和当地环境条件。</sub>
     </td>
   </tr>
@@ -77,13 +77,13 @@
     <td width="50%">
       <img src="docs/assets/studio-flight.png" alt="实时 3D 飞行与在线强化学习" width="100%" />
       <br />
-      <strong>3. 实时试飞与在线训练</strong><br />
+      <strong>实时试飞与在线训练</strong><br />
       <sub>随时手动接管，或通过训练就绪检查，为当前机型和场景选择策略与奖励配置。</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-analytics.png" alt="实时数据集与训练分析" width="100%" />
       <br />
-      <strong>4. 实时追踪与一键导出</strong><br />
+      <strong>实时追踪与一键导出</strong><br />
       <sub>实时查看奖励曲线与每一帧飞行数据，一键导出主流训练数据集或可部署模型。</sub>
     </td>
   </tr>
@@ -98,9 +98,9 @@
 
 ### 安装 Mac 版 DroneLab
 
-**v1.4.1 社区版** · 适用于 macOS 12 及以上版本 · [发布说明](docs/releases/v1.4.1.md)
+**v1.4.2 社区版** · 适用于 macOS 12 及以上版本 · [发布说明](docs/releases/v1.4.2.md)
 
-**直接下载** &nbsp; [自动下载最新版](https://dronelab.lucaf.me/download/) · [通用版 DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple 芯片版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel 版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
+**直接下载** &nbsp; [自动下载最新版](https://dronelab.lucaf.me/download/) · [通用版 DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-universal.dmg) · [Apple 芯片版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-arm64.dmg) · [Intel 版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-x64.dmg)
 
 打开 DMG，将 **DroneLab** 拖入「应用程序」，再从访达启动。三种方式安装的应用均使用临时签名，尚未经过 Apple 公证，macOS 可能会阻止首次启动。请参阅[校验与首次启动指南](docs/DESKTOP.md)。
 
@@ -114,7 +114,7 @@ brew install --cask lucialuka/dronelab/dronelab
 **curl** · 无需管理员权限，安装到 `~/Applications`。[查看安装脚本](scripts/install-macos.sh)。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lucialuka/DroneLab/v1.4.1/scripts/install-macos.sh | /bin/bash
+curl -fsSL https://raw.githubusercontent.com/lucialuka/DroneLab/v1.4.2/scripts/install-macos.sh | /bin/bash
 ```
 
 已安装的用户可以在应用内选择 **DroneLab → Check for Updates → Update and Restart** 完成更新，并保留工作区。

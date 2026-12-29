@@ -23,6 +23,7 @@ from backend.control.dynamic_controller import (
     is_aerial_control_robot,
 )
 from backend.physics.constants import FIXED_CONTROL_DT
+from backend.rl.deployment import policy_deployment
 from backend.physics.engine import PhysicsEngine
 from backend.rl.compute_budget import (
     ComputeBudgetEnforcer,
@@ -477,6 +478,7 @@ class HeadlessRLTrainer:
         try:
             obs_dim = vec_env.obs_dim
             act_dim = vec_env.action_dim
+            deployment = policy_deployment(self.robot, obs_dim, act_dim)
             hidden_dims = list(self.config.hidden_dims or [128, 128])
             self.obs_rms = RunningMeanStd(shape=(obs_dim,), epsilon=64.0)
 
@@ -863,6 +865,8 @@ class HeadlessRLTrainer:
                     "config": self.config.model_dump(),
                     "baseline_metrics": baseline_metrics,
                     "trained_metrics": trained_metrics,
+                    "deployment": deployment,
+                    "deployment_trained": actual_steps > 0,
                 },
                 str(ckpt_path),
             )
@@ -880,6 +884,7 @@ class HeadlessRLTrainer:
                 hidden_dims=hidden_dims,
                 control_config=adapted_ctrl_cfg,
                 lidar_fov_deg=float(self.robot.sensors.lidar_fov_deg),
+                deployment=deployment if actual_steps > 0 else None,
                 metrics={
                     "task": task,
                     "total_steps": actual_steps,

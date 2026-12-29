@@ -41,7 +41,7 @@ from backend.physics.battery import BatteryManagementSystem
 from backend.physics.incidents import IncidentManager
 from backend.physics.marine import MarineCraft, MarineNavigationSensors, WaterSample
 from backend.physics.propulsion import motor_target_speed
-from backend.physics.sensors import SensorSuite
+from backend.physics.sensors import SensorSuite, range_ray_count, range_ray_directions
 from backend.physics.thermal import ThermalModel
 from backend.schemas.battery_thermal import (
     BatteryConfig,
@@ -227,9 +227,7 @@ class PhysicsEngine:
         self.reset(seed=42)
 
     def _lidar_ray_count(self) -> int:
-        if not self.robot.sensors.lidar_enabled:
-            return 16
-        return int(np.clip(self.robot.sensors.lidar_rays, 16, 64))
+        return range_ray_count(self.robot.sensors)
 
     def _lidar_max_range(self) -> float:
         return float(max(2.0, self.robot.sensors.lidar_max_range_m))
@@ -398,26 +396,7 @@ class PhysicsEngine:
                 )
 
     def _build_lidar_directions(self) -> None:
-        n = self._lidar_ray_count()
-        fov_rad = math.radians(float(np.clip(self.robot.sensors.lidar_fov_deg, 30.0, 360.0)))
-        dirs: List[List[float]] = []
-        if n <= 24:
-            # Horizontal ring
-            for i in range(n):
-                ang = -0.5 * fov_rad + (fov_rad * i) / max(1, n if fov_rad >= 6.2 else n - 1)
-                dirs.append([math.cos(ang), math.sin(ang), 0.0])
-        else:
-            # Multi-ring 3D dome (horizontal + slight up + slight down)
-            n_h = n // 2
-            n_u = (n - n_h) // 2
-            n_d = n - n_h - n_u
-            for ring_n, elev_deg in ((n_h, 0.0), (n_u, 22.0), (n_d, -22.0)):
-                el = math.radians(elev_deg)
-                ce, se = math.cos(el), math.sin(el)
-                for i in range(ring_n):
-                    ang = -0.5 * fov_rad + (fov_rad * i) / max(1, ring_n if fov_rad >= 6.2 else ring_n - 1)
-                    dirs.append([ce * math.cos(ang), ce * math.sin(ang), se])
-        self._lidar_dirs_body = np.array(dirs, dtype=np.float64)
+        self._lidar_dirs_body = range_ray_directions(self.robot.sensors)
 
     def set_robot(self, robot: RobotSpec) -> None:
         self.robot = robot

@@ -2,7 +2,7 @@
  * Real-world building geometry & procedural façade renderer:
  * - Earcut triangulation via THREE.ShapeUtils.triangulateShape honoring holes
  * - Extruded walls from base_z + min_height to eaves height
- * - Real roof shapes: flat (with parapet), gabled, hipped, pyramidal, skillion, dome, round, gambrel, mansard
+ * - Capped footprints with sloped, stepped and curved roof profiles
  * - Oriented Minimum Bounding Rectangle (OMBR) ridge heuristics for roof orientation
  * - building:part children supported
  * - Merged spatial chunks by material class for 60 FPS with thousands of buildings
@@ -23,6 +23,19 @@ export interface TriangulatedFootprint {
   triangles: [number, number, number][]
 }
 
+function normalizeRing(ring: [number, number][], clockwise: boolean): [number, number][] {
+  const points: [number, number][] = []
+  const samePoint = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-4
+  for (const point of ring) {
+    if (point.every(Number.isFinite) && (!points.length || !samePoint(point, points[points.length - 1]))) {
+      points.push(point)
+    }
+  }
+  if (points.length > 2 && samePoint(points[0], points[points.length - 1])) points.pop()
+  if (THREE.ShapeUtils.isClockWise(points.map(([x, y]) => new THREE.Vector2(x, y))) !== clockwise) points.reverse()
+  return points
+}
+
 /**
  * Pure footprint triangulation honoring holes using THREE.ShapeUtils.triangulateShape (earcut).
  * Exported so unit self-checks can verify hole triangulation directly.
@@ -31,39 +44,10 @@ export function triangulateFootprintWithHoles(
   outer: [number, number][],
   holes: [number, number][][] = [],
 ): TriangulatedFootprint {
-  const cleanRing = (ring: [number, number][]): THREE.Vector2[] => {
-    const pts: THREE.Vector2[] = []
-    for (const [x, y] of ring) {
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue
-      if (pts.length > 0 && Math.hypot(pts[pts.length - 1].x - x, pts[pts.length - 1].y - y) < 1e-4) {
-        continue
-      }
-      pts.push(new THREE.Vector2(x, y))
-    }
-    if (pts.length > 2 && pts[0].distanceTo(pts[pts.length - 1]) < 1e-4) {
-      pts.pop()
-    }
-    return pts
-  }
-
-  const contour = cleanRing(outer)
+  const contour = normalizeRing(outer, false).map(([x, y]) => new THREE.Vector2(x, y))
   if (contour.length < 3) return { vertices: [], triangles: [] }
-
-  // Ensure outer contour is CCW in 2D (x, y)
-  if (THREE.ShapeUtils.isClockWise(contour)) {
-    contour.reverse()
-  }
-
-  const cleanHoles: THREE.Vector2[][] = []
-  for (const h of holes ?? []) {
-    const ch = cleanRing(h)
-    if (ch.length < 3) continue
-    // Holes should be CW
-    if (!THREE.ShapeUtils.isClockWise(ch)) {
-      ch.reverse()
-    }
-    cleanHoles.push(ch)
-  }
+  const cleanHoles = holes.map((ring) => normalizeRing(ring, true).map(([x, y]) => new THREE.Vector2(x, y)))
+    .filter((ring) => ring.length >= 3)
 
   const faces = THREE.ShapeUtils.triangulateShape(contour, cleanHoles)
   const allPts: [number, number][] = contour.map((p) => [p.x, p.y])
@@ -189,7 +173,8 @@ function pushTri(
   let nx = aby * acz - abz * acy
   let ny = abz * acx - abx * acz
   let nz = abx * acy - aby * acx
-  const nl = Math.hypot(nx, ny, nz) || 1
+  const nl = Math.hypot(nx, ny, nz)
+  if (nl < 1e-10) return
   nx /= nl
   ny /= nl
   nz /= nl
@@ -257,10 +242,44 @@ function defaultRoofColor(shape: string, roofMat?: string | null): string {
   return '#565d66'
 }
 
-/**
- * Append a single building or building:part into wall & roof accumulators.
- * ENU [x, y, z] -> Three.js [x, z, -y].
- */
+type Point2 = [number, number]
+type Point3 = [number, number, number]
+
+const ROOF_PROFILES: Record<string, Point2[]> = {
+  gabled: [[-1, 0], [0, 1], [1, 0]],
+  skillion: [[-1, 0], [1, 1]],
+  gambrel: [[-1, 0], [-0.58, 0.68], [0, 1], [0.58, 0.68], [1, 0]],
+  round: [[-1, 0], [-0.78, 0.62], [-0.42, 0.91], [0, 1], [0.42, 0.91], [0.78, 0.62], [1, 0]],
+}
+
+function interpolate2(a: Point2, b: Point2, fraction: number): Point2 {
+  return [a[0] + fraction * (b[0] - a[0]), a[1] + fraction * (b[1] - a[1])]
+}
+
+function clipRoofBand(
+  polygon: Point2[], coordinate: (p: Point2) => number, threshold: number, direction: number,
+): Point2[] {
+  const output: Point2[] = []
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i]
+    const b = polygon[(i + 1) % polygon.length]
+    const aa = (coordinate(a) - threshold) * direction
+    const bb = (coordinate(b) - threshold) * direction
+    if (aa >= 0) output.push(a)
+    if ((aa < 0 && bb > 0) || (aa > 0 && bb < 0)) output.push(interpolate2(a, b, aa / (aa - bb)))
+  }
+  return output
+}
+
+function isConvexRing(ring: Point2[]): boolean {
+  return ring.every(([x, y], i) => {
+    const [bx, by] = ring[(i + 1) % ring.length]
+    const [cx, cy] = ring[(i + 2) % ring.length]
+    return (bx - x) * (cy - y) - (by - y) * (cx - x) >= -1e-6
+  })
+}
+
+/** Close the walls at both ends and use the footprint itself to trim every roof face. */
 function appendBuildingPart(
   part: RealWorldBuildingPart,
   seed: number,
@@ -268,426 +287,139 @@ function appendBuildingPart(
   roofAcc: GeometryAccumulator,
   collisionEdges: number[],
 ) {
-  const outer = part.footprint
-  if (!outer || outer.length < 3) return
-  const holes = part.holes ?? []
+  const outer = normalizeRing(part.footprint ?? [], false)
+  if (outer.length < 3) return
+  const holes = (part.holes ?? []).map((ring) => normalizeRing(ring, true)).filter((ring) => ring.length >= 3)
+  const { vertices, triangles } = triangulateFootprintWithHoles(outer, holes)
+  if (triangles.length === 0) return
 
+  const roofShape = part.roof?.shape?.toLowerCase() ?? 'flat'
+  const profile = Object.hasOwn(ROOF_PROFILES, roofShape) ? ROOF_PROFILES[roofShape] : undefined
+  // Inset rings need a convex outer shape. Complex roof outlines keep a capped deck.
+  const insetRoof = ['pyramidal', 'hipped', 'dome', 'mansard'].includes(roofShape) &&
+    holes.length === 0 && isConvexRing(outer)
   const minH = Math.max(0, part.min_height ?? 0)
-  const totalH = Math.max(minH + 2.5, part.height ?? 10)
-  const roofShape = (part.roof?.shape ?? 'flat').toLowerCase()
-  const rawRoofH = part.roof?.height ?? (roofShape === 'flat' ? 0.8 : Math.min(5.0, (totalH - minH) * 0.28))
-  const roofH =
-    roofShape === 'flat'
-      ? Math.min(1.4, Math.max(0.3, rawRoofH))
-      : Math.min(Math.max(1.2, rawRoofH), (totalH - minH) * 0.55)
+  const height = Math.max(minH + 0.25, part.height ?? 10)
+  const thickness = height - minH
+  const roofH = profile || insetRoof
+    ? Math.min(Math.max(0, part.roof?.height ?? Math.min(5, thickness * 0.28)), thickness * 0.75)
+    : 0
+  const base = part.base_z + minH
+  const top = part.base_z + height
+  const eaves = top - roofH
 
-  const zBottom = part.base_z + minH
-  const zTop = part.base_z + totalH
-  const zEaves = roofShape === 'flat' ? zTop : Math.max(zBottom + 2.0, zTop - roofH)
-  const levels = Math.max(1, part.levels ?? Math.round((zEaves - zBottom) / 3.2))
-
-  const matClass = classifyMaterial(part.material)
-  const wallCol = new THREE.Color(part.colour || defaultWallColor(part.kind, matClass))
+  const levels = Math.max(1, part.levels ?? Math.round((eaves - base) / 3.2))
+  const wallCol = new THREE.Color(part.colour || defaultWallColor(part.kind, classifyMaterial(part.material)))
   const roofCol = new THREE.Color(part.roof?.colour || defaultRoofColor(roofShape, part.roof?.material))
+  const roofExtra: [number, number, number, number] = [1, seed, 1, 1]
+  const wallBottom: [number, number, number, number] = [levels, seed, 0, 0.62]
+  const wallTop: [number, number, number, number] = [levels, seed, 0, 1]
+  const to3 = ([x, y]: Point2, z: number): Point3 => [x, z, -y]
+  const uv = ([x, y]: Point2): Point2 => [x * 0.1, y * 0.1]
 
-  // Helper: ENU (x, y, z) -> Three.js [x, z, -y]
-  const to3 = (x: number, y: number, z: number): [number, number, number] => [x, z, -y]
+  const axis = profile ? computeOMBR(outer) : null
+  const roofCoordinate = ([x, y]: Point2) => axis
+    ? ((x - axis.cx) * axis.minor[0] + (y - axis.cy) * axis.minor[1]) / axis.halfMinor
+    : 0
+  const roofHeight = (p: Point2): number => {
+    if (!profile || roofH === 0) return eaves
+    const v = THREE.MathUtils.clamp(roofCoordinate(p), -1, 1)
+    for (let i = 1; i < profile.length; i++) {
+      const [end, endH] = profile[i]
+      if (v > end) continue
+      const [start, startH] = profile[i - 1]
+      return eaves + roofH * THREE.MathUtils.lerp(startH, endH, (v - start) / (end - start))
+    }
+    return eaves
+  }
 
-  // 1. Extrude outer ring & hole rings walls
-  const extrudeRing = (ring: [number, number][], isHole: boolean) => {
-    const clean = ring.slice()
-    const vec2s = clean.map(([x, y]) => new THREE.Vector2(x, y))
-    const cw = THREE.ShapeUtils.isClockWise(vec2s)
-    // Outer ring should be CCW so outward normal points out; hole should be CW so normal points into courtyard
-    if (!isHole && cw) clean.reverse()
-    if (isHole && !cw) clean.reverse()
+  const capTriangle = (a: Point2, b: Point2, c: Point2, heightAt: (p: Point2) => number, up: boolean) => {
+    const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    if (Math.abs(cross) < 1e-10) return
+    // ENU east/north maps to +X/-Z. Counterclockwise points toward +Y.
+    if ((cross > 0) !== up) [b, c] = [c, b]
+    pushTri(roofAcc, to3(a, heightAt(a)), to3(b, heightAt(b)), to3(c, heightAt(c)),
+      uv(a), uv(b), uv(c), roofCol, roofExtra, roofExtra, roofExtra)
+  }
 
-    let edgeAccum = 0
-    const wallH = Math.max(0.5, zEaves - zBottom)
-    for (let i = 0; i < clean.length; i++) {
-      const a = clean[i]
-      const b = clean[(i + 1) % clean.length]
-      const edgeLen = Math.hypot(b[0] - a[0], b[1] - a[1])
-      if (edgeLen < 0.05) continue
+  for (const [i, j, k] of triangles) {
+    const [a, b, c] = [vertices[i], vertices[j], vertices[k]]
+    capTriangle(a, b, c, () => base, false)
+    if (insetRoof && roofH > 0) continue
+    if (!profile || roofH === 0) {
+      capTriangle(a, b, c, () => top, true)
+      continue
+    }
+    for (let band = 1; band < profile.length; band++) {
+      const from = band === 1 ? -Infinity : profile[band - 1][0]
+      const to = band === profile.length - 1 ? Infinity : profile[band][0]
+      const face = clipRoofBand(clipRoofBand([a, b, c], roofCoordinate, from, 1), roofCoordinate, to, -1)
+      for (let n = 2; n < face.length; n++) capTriangle(face[0], face[n - 1], face[n], roofHeight, true)
+    }
+  }
 
-      // In Three.js [x, z, -y], CCW in (x,y) becomes CW viewed from +Y, so swap a/b for outward-facing front winding
-      const p0 = to3(a[0], a[1], zBottom)
-      const p1 = to3(b[0], b[1], zBottom)
-      const p2 = to3(b[0], b[1], zEaves)
-      const p3 = to3(a[0], a[1], zEaves)
-
-      const u0 = edgeAccum
-      const u1 = edgeAccum + edgeLen
-      edgeAccum = u1
-
-      pushQuad(
-        wallAcc,
-        p0,
-        p1,
-        p2,
-        p3,
-        [u0, 0],
-        [u1, 0],
-        [u1, wallH],
-        [u0, wallH],
-        wallCol,
-        [levels, seed, 0, 0.55],
-        [levels, seed, 0, 0.55],
-        [levels, seed, 0, 1.0],
-        [levels, seed, 0, 1.0],
-      )
-
-      // Collision prism wireframe edges (only outer ring)
-      if (!isHole) {
-        collisionEdges.push(...p0, ...p1, ...p3, ...p2, ...p0, ...p3)
+  // Walls follow the height profile at every change of slope, including gable ends.
+  for (const ring of [outer, ...holes]) {
+    let u = 0
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]
+      const b = ring[(i + 1) % ring.length]
+      const edgeLength = Math.hypot(b[0] - a[0], b[1] - a[1])
+      const start = roofCoordinate(a)
+      const end = roofCoordinate(b)
+      const cuts = profile && roofH > 0 && Math.abs(start - end) > 1e-9
+        ? profile.slice(1, -1).map(([v]) => (v - start) / (end - start)).filter((t) => t > 0 && t < 1).sort((a, b) => a - b)
+        : []
+      const stops = [0, ...cuts, 1]
+      for (let j = 1; j < stops.length; j++) {
+        const p = interpolate2(a, b, stops[j - 1])
+        const q = interpolate2(a, b, stops[j])
+        const hp = roofHeight(p)
+        const hq = roofHeight(q)
+        const u0 = u + edgeLength * stops[j - 1]
+        const u1 = u + edgeLength * stops[j]
+        pushQuad(wallAcc, to3(p, base), to3(q, base), to3(q, hq), to3(p, hp),
+          [u0, 0], [u1, 0], [u1, hq - base], [u0, hp - base],
+          wallCol, wallBottom, wallBottom, wallTop, wallTop)
       }
-    }
-  }
-
-  extrudeRing(outer, false)
-  for (const h of holes) extrudeRing(h, true)
-
-  // 2. Build Roof Geometry
-  const tri = triangulateFootprintWithHoles(outer, holes)
-  const hasHoles = holes.length > 0
-
-  const addFlatCap = (zCap: number, targetAcc: GeometryAccumulator, col: THREE.Color) => {
-    for (const [i0, i1, i2] of tri.triangles) {
-      const a = tri.vertices[i0]
-      const b = tri.vertices[i1]
-      const c = tri.vertices[i2]
-      // Note: [x, z, -y] mirrors Y->-Z, so reverse triangle winding to point normal +Y
-      pushTri(
-        targetAcc,
-        to3(a[0], a[1], zCap),
-        to3(c[0], c[1], zCap),
-        to3(b[0], b[1], zCap),
-        [a[0] * 0.1, a[1] * 0.1],
-        [c[0] * 0.1, c[1] * 0.1],
-        [b[0] * 0.1, b[1] * 0.1],
-        col,
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-      )
-    }
-  }
-
-  if (roofShape === 'flat' || (hasHoles && roofShape !== 'hipped')) {
-    // Flat roof with subtle perimeter parapet lip
-    addFlatCap(zEaves - 0.15, roofAcc, roofCol)
-    const parapetH = Math.min(0.95, roofH)
-    const parapetCol = wallCol.clone().multiplyScalar(0.88)
-    for (let i = 0; i < outer.length; i++) {
-      const a = outer[i]
-      const b = outer[(i + 1) % outer.length]
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1])
-      if (len < 0.05) continue
-      pushQuad(
-        roofAcc,
-        to3(a[0], a[1], zEaves - 0.15),
-        to3(b[0], b[1], zEaves - 0.15),
-        to3(b[0], b[1], zEaves + parapetH),
-        to3(a[0], a[1], zEaves + parapetH),
-        [0, 0],
-        [len * 0.2, 0],
-        [len * 0.2, 0.2],
-        [0, 0.2],
-        parapetCol,
-        [1, seed, 1, 0.92],
-        [1, seed, 1, 0.92],
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-      )
-    }
-    return
-  }
-
-  const ombr = computeOMBR(outer)
-  const { cx, cy, major, minor, halfMajor, halfMinor } = ombr
-  const zPeak = zEaves + roofH
-
-  if (roofShape === 'pyramidal') {
-    const apex = to3(cx, cy, zPeak)
-    for (let i = 0; i < outer.length; i++) {
-      const a = outer[i]
-      const b = outer[(i + 1) % outer.length]
-      pushTri(
-        roofAcc,
-        to3(a[0], a[1], zEaves),
-        to3(b[0], b[1], zEaves),
-        apex,
-        [0, 0],
-        [1, 0],
-        [0.5, 1],
-        roofCol,
-        [1, seed, 1, 0.9],
-        [1, seed, 1, 0.9],
-        [1, seed, 1, 1.0],
-      )
-    }
-    return
-  }
-
-  if (roofShape === 'dome') {
-    const rings = 5
-    const n = outer.length
-    let prevRing: [number, number, number][] = outer.map(([x, y]) => to3(x, y, zEaves))
-    for (let r = 1; r <= rings; r++) {
-      const frac = r / rings
-      const scale = Math.cos(frac * Math.PI * 0.5)
-      const z = zEaves + Math.sin(frac * Math.PI * 0.5) * roofH
-      const nextRing: [number, number, number][] = outer.map(([x, y]) =>
-        to3(cx + (x - cx) * scale, cy + (y - cy) * scale, z),
-      )
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n
-        if (r === rings) {
-          pushTri(
-            roofAcc,
-            prevRing[i],
-            prevRing[j],
-            to3(cx, cy, zPeak),
-            [0, 0],
-            [1, 0],
-            [0.5, 1],
-            roofCol,
-            [1, seed, 1, 0.95],
-            [1, seed, 1, 0.95],
-            [1, seed, 1, 1.0],
-          )
-        } else {
-          pushQuad(
-            roofAcc,
-            prevRing[i],
-            prevRing[j],
-            nextRing[j],
-            nextRing[i],
-            [0, 0],
-            [1, 0],
-            [1, 1],
-            [0, 1],
-            roofCol,
-            [1, seed, 1, 0.92],
-            [1, seed, 1, 0.92],
-            [1, seed, 1, 1.0],
-            [1, seed, 1, 1.0],
-          )
-        }
+      if (ring === outer) {
+        collisionEdges.push(...to3(a, base), ...to3(b, base),
+          ...to3(a, top), ...to3(b, top), ...to3(a, base), ...to3(a, top))
       }
-      prevRing = nextRing
+      u += edgeLength
     }
-    return
   }
 
-  if (roofShape === 'skillion') {
-    // Sloped shed roof along minor axis
-    const zAtPt = (x: number, y: number) => {
-      const dv = (x - cx) * minor[0] + (y - cy) * minor[1]
-      const t = Math.max(0, Math.min(1, (dv + halfMinor) / (2 * halfMinor)))
-      return zEaves + t * roofH
-    }
-    // Roof cap
-    for (const [i0, i1, i2] of tri.triangles) {
-      const a = tri.vertices[i0]
-      const b = tri.vertices[i1]
-      const c = tri.vertices[i2]
-      pushTri(
-        roofAcc,
-        to3(a[0], a[1], zAtPt(a[0], a[1])),
-        to3(c[0], c[1], zAtPt(c[0], c[1])),
-        to3(b[0], b[1], zAtPt(b[0], b[1])),
-        [0, 0],
-        [1, 0],
-        [0.5, 1],
-        roofCol,
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-      )
-    }
-    // Fill side gable wedges between zEaves and sloped top
-    for (let i = 0; i < outer.length; i++) {
-      const a = outer[i]
-      const b = outer[(i + 1) % outer.length]
-      const za = zAtPt(a[0], a[1])
-      const zb = zAtPt(b[0], b[1])
-      pushQuad(
-        wallAcc,
-        to3(a[0], a[1], zEaves),
-        to3(b[0], b[1], zEaves),
-        to3(b[0], b[1], zb),
-        to3(a[0], a[1], za),
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-        wallCol,
-        [1, seed, 0, 1.0],
-        [1, seed, 0, 1.0],
-        [1, seed, 0, 1.0],
-        [1, seed, 0, 1.0],
-      )
-    }
-    return
+  if (!insetRoof || roofH === 0) return
+  const center: Point2 = [0, 0]
+  for (const [x, y] of outer) {
+    center[0] += x / outer.length
+    center[1] += y / outer.length
   }
-
-  if (roofShape === 'mansard') {
-    // Steep outer skirt stepping inward to a flat top deck
-    const shrink = 0.72
-    const innerRing: [number, number][] = outer.map(([x, y]) => [
-      cx + (x - cx) * shrink,
-      cy + (y - cy) * shrink,
-    ])
+  const rings: Point2[] = roofShape === 'dome'
+    ? [[0.95, 0.31], [0.81, 0.59], [0.59, 0.81], [0.31, 0.95], [0, 1]]
+    : [[roofShape === 'mansard' ? 0.74 : roofShape === 'hipped' ? 0.25 : 0, 1]]
+  let lowerRing = outer
+  let lowerZ = eaves
+  for (const [scale, fraction] of rings) {
+    const upperRing = outer.map((p) => interpolate2(center, p, scale))
+    const upperZ = eaves + roofH * fraction
     for (let i = 0; i < outer.length; i++) {
       const j = (i + 1) % outer.length
-      pushQuad(
-        roofAcc,
-        to3(outer[i][0], outer[i][1], zEaves),
-        to3(outer[j][0], outer[j][1], zEaves),
-        to3(innerRing[j][0], innerRing[j][1], zPeak),
-        to3(innerRing[i][0], innerRing[i][1], zPeak),
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-        roofCol,
-        [1, seed, 1, 0.9],
-        [1, seed, 1, 0.9],
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-      )
+      const a = lowerRing[i]
+      const b = lowerRing[j]
+      const c = upperRing[j]
+      const d = upperRing[i]
+      pushTri(roofAcc, to3(a, lowerZ), to3(b, lowerZ), to3(c, upperZ), uv(a), uv(b), uv(c),
+        roofCol, roofExtra, roofExtra, roofExtra)
+      if (scale > 0) pushTri(roofAcc, to3(a, lowerZ), to3(c, upperZ), to3(d, upperZ), uv(a), uv(c), uv(d),
+        roofCol, roofExtra, roofExtra, roofExtra)
     }
-    const innerTri = triangulateFootprintWithHoles(innerRing)
-    const deckCol = roofCol.clone().multiplyScalar(0.82)
-    for (const [i0, i1, i2] of innerTri.triangles) {
-      const a = innerTri.vertices[i0]
-      const b = innerTri.vertices[i1]
-      const c = innerTri.vertices[i2]
-      pushTri(
-        roofAcc,
-        to3(a[0], a[1], zPeak),
-        to3(c[0], c[1], zPeak),
-        to3(b[0], b[1], zPeak),
-        [0, 0],
-        [1, 0],
-        [0.5, 1],
-        deckCol,
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-        [1, seed, 1, 1.0],
-      )
+    if (fraction === 1 && scale > 0) {
+      for (let i = 2; i < upperRing.length; i++) capTriangle(upperRing[0], upperRing[i - 1], upperRing[i], () => top, true)
     }
-    return
-  }
-
-  // Gabled, Hipped, Gambrel, Round — ridge-based profile along OMBR major axis
-  const isHipped = roofShape === 'hipped'
-  const ridgeInset = isHipped ? Math.min(halfMajor * 0.7, halfMinor * 0.85) : 0
-  const ridgeHalfLen = Math.max(0.2, halfMajor - ridgeInset)
-
-  // Profile cross-section across minor axis (-1..1 -> [offsetRatio, heightRatio])
-  let profile: [number, number][]
-  if (roofShape === 'round') {
-    profile = [
-      [-1.0, 0.0],
-      [-0.78, 0.62],
-      [-0.42, 0.91],
-      [0.0, 1.0],
-      [0.42, 0.91],
-      [0.78, 0.62],
-      [1.0, 0.0],
-    ]
-  } else if (roofShape === 'gambrel') {
-    profile = [
-      [-1.0, 0.0],
-      [-0.58, 0.68],
-      [0.0, 1.0],
-      [0.58, 0.68],
-      [1.0, 0.0],
-    ]
-  } else {
-    profile = [
-      [-1.0, 0.0],
-      [0.0, 1.0],
-      [1.0, 0.0],
-    ]
-  }
-
-  // For courtyard buildings with hipped roofs, use a gentle inset hipped ring
-  if (hasHoles && isHipped) {
-    addFlatCap(zEaves + roofH * 0.35, roofAcc, roofCol)
-    return
-  }
-
-  const ptOnOmbr = (u: number, v: number, z: number): [number, number, number] =>
-    to3(cx + major[0] * u + minor[0] * v, cy + major[1] * u + minor[1] * v, z)
-
-  // Extrude roof profile along major axis
-  for (let p = 0; p < profile.length - 1; p++) {
-    const [v0, h0] = profile[p]
-    const [v1, h1] = profile[p + 1]
-    const uEnd0 = isHipped && h0 > 0.5 ? ridgeHalfLen : halfMajor
-    const uEnd1 = isHipped && h1 > 0.5 ? ridgeHalfLen : halfMajor
-
-    const a = ptOnOmbr(-uEnd0, v0 * halfMinor, zEaves + h0 * roofH)
-    const b = ptOnOmbr(uEnd0, v0 * halfMinor, zEaves + h0 * roofH)
-    const c = ptOnOmbr(uEnd1, v1 * halfMinor, zEaves + h1 * roofH)
-    const d = ptOnOmbr(-uEnd1, v1 * halfMinor, zEaves + h1 * roofH)
-    pushQuad(
-      roofAcc,
-      a,
-      b,
-      c,
-      d,
-      [0, 0],
-      [halfMajor * 0.25, 0],
-      [halfMajor * 0.25, 1],
-      [0, 1],
-      roofCol,
-      [1, seed, 1, 0.92],
-      [1, seed, 1, 0.92],
-      [1, seed, 1, 1.0],
-      [1, seed, 1, 1.0],
-    )
-  }
-
-  // Close the two gable/hipped end caps
-  for (const sign of [-1, 1]) {
-    const ridgeEnd = ptOnOmbr(sign * ridgeHalfLen, 0, zPeak)
-    const leftEave = ptOnOmbr(sign * halfMajor, -halfMinor, zEaves)
-    const rightEave = ptOnOmbr(sign * halfMajor, halfMinor, zEaves)
-    const targetAcc = isHipped ? roofAcc : wallAcc
-    const capCol = isHipped ? roofCol : wallCol
-    if (sign > 0) {
-      pushTri(
-        targetAcc,
-        rightEave,
-        leftEave,
-        ridgeEnd,
-        [0, 0],
-        [1, 0],
-        [0.5, 1],
-        capCol,
-        [1, seed, isHipped ? 1 : 0, 0.95],
-        [1, seed, isHipped ? 1 : 0, 0.95],
-        [1, seed, isHipped ? 1 : 0, 1.0],
-      )
-    } else {
-      pushTri(
-        targetAcc,
-        leftEave,
-        rightEave,
-        ridgeEnd,
-        [0, 0],
-        [1, 0],
-        [0.5, 1],
-        capCol,
-        [1, seed, isHipped ? 1 : 0, 0.95],
-        [1, seed, isHipped ? 1 : 0, 0.95],
-        [1, seed, isHipped ? 1 : 0, 1.0],
-      )
-    }
+    lowerRing = upperRing
+    lowerZ = upperZ
   }
 }
 
@@ -856,6 +588,7 @@ function createFacadeMaterial(
         col = mix(col, uFogColor, clamp(fogAmt, 0.0, 0.92));
 
         gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
       }
     `,
   })

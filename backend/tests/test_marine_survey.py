@@ -64,3 +64,36 @@ def test_fusion_retains_dry_land_and_wet_mask_bounds():
     assert not world.water_level_at(-20, 0)[0]
     assert not world.water_level_at(21, 0)[0]
     assert world.water_level_at(0, 0) == (True, meta["sea_level_z"])
+
+
+def test_canyon_head_build_uses_bundled_usgs_grid_for_soundings(tmp_path, monkeypatch):
+    from backend.gis.realworld import builder, terrain
+
+    async def external_request(*args, **kwargs):
+        raise AssertionError("The bundled selection should build without a provider request")
+
+    monkeypatch.setattr(builder, "query_overpass", external_request)
+    monkeypatch.setattr(terrain, "fetch_gmrt_grid", external_request)
+    monkeypatch.setattr(terrain, "fetch_tile", external_request)
+
+    request = builder.BuildRealWorldRequest(
+        south=36.805205, west=-121.831375, north=36.817795, east=-121.815625,
+        name="Monterey Canyon Head", prefer_marine=True,
+    )
+    job = builder.BuildJob("local_usgs", request)
+    asyncio.run(builder._run_build_job(job, base_dir=tmp_path))
+    assert job.status == "done", job.error
+
+    scene, sampler, collision = builder.load_realworld_sampler_and_collision(job.scene_id, base_dir=tmp_path)
+    bathy = scene["bathymetry"]
+    assert bathy["source"] == "usgs_canyon_head"
+    assert bathy["vertical_datum"] == "NAVD88"
+    assert bathy["regional_coverage"] == 1.0
+    assert max(bathy["regional_cell_m"]) < 3.0
+    assert bathy["max_depth_m"] - bathy["min_depth_m"] > 60
+    assert "USGS" in scene["imagery"]["source"]
+    assert any("CSUMB" in line for line in scene["attribution"])
+    bed_z = sampler.height_at(0.0, 0.0)
+    assert collision.water_level_at(0.0, 0.0) == (True, bathy["sea_level_z"])
+    ray = collision.cast_lidar_rays(np.array([0.0, 0.0, bed_z + 10.0]), np.array([[0.0, 0.0, -1.0]]), 20.0)
+    assert ray[0] == pytest.approx(10.0, abs=1.0)

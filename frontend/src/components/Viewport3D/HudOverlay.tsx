@@ -523,7 +523,7 @@ export function HudOverlay({
   const hydrostaticBar = typeof sensors?.pressure_kpa === 'number'
     ? sensors.pressure_kpa / 100
     : firstFiniteNum(domainCtx?.hydrostatic_pressure_bar) ?? 1.013
-  const survey = activeStage === 'world' && cameraMode === 'seafloor' && marineWorld
+  const survey = activeStage !== 'device' && cameraMode === 'seafloor' && marineWorld
   const glider = robot.structure_profile?.hull_type === 'glider'
   const steering = surface || glider || robot.structure_profile?.hull_type === 'torpedo'
   const showMarineBadge = isAuv && marineDepthM > 0
@@ -1174,7 +1174,8 @@ export function HudOverlay({
               <span>{Math.round(realWorldScene.bathymetry.max_depth_m)} m</span>
               <span className="text-muted">·</span>
             </>}
-            <span>Drag to rotate · Scroll to zoom · Orbit for vehicle view</span>
+            {realWorldScene?.bathymetry?.regional_source_label && <span>{realWorldScene.bathymetry.regional_source_label}</span>}
+            <span className="text-muted">Drag to rotate · Scroll to zoom</span>
           </div>
         ) : (
         <div className="flex w-full items-end justify-between gap-3">

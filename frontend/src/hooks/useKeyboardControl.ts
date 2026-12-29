@@ -112,7 +112,7 @@ export function useKeyboardControl() {
 
       const store = useDroneLabStore.getState()
       // Never intercept keyboard shortcuts while the full-center Globe/Map picker is open
-      if (store.mapPickerOpen) return
+      if (store.mapPickerOpen || store.activeStage === 'dataset') return
 
       const code = e.code
 
@@ -191,6 +191,10 @@ export function useKeyboardControl() {
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
+    const unsubscribe = useDroneLabStore.subscribe((state, previous) => {
+      if ((state.activeStage === 'dataset' && previous.activeStage !== 'dataset') ||
+          (state.mapPickerOpen && !previous.mapPickerOpen)) onBlur()
+    })
 
     // Keep streaming manual control heartbeat at 20Hz while sticky or keys held
     const timer = window.setInterval(() => {
@@ -206,6 +210,7 @@ export function useKeyboardControl() {
     }, 50)
 
     return () => {
+      unsubscribe()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)

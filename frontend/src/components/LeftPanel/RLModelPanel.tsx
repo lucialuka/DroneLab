@@ -15,7 +15,7 @@ import { RewardBuilder } from './RewardBuilder'
 import { RunsAndHubTab } from './RunsAndHubTab'
 import { deduceTrainingDefaults, resolveSelectedCases, VALID_POLICY_TYPES } from './trainingReadiness'
 import { api } from '@/lib/api'
-import { formatNum } from '@/lib/utils'
+import { formatNum, triggerFileDownload } from '@/lib/utils'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type {
   ComputeExecutionTarget,
@@ -65,6 +65,9 @@ export function RLModelPanel() {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error' | 'warning'; text: string } | null>(
     null,
   )
+  const target = hardwareValidation?.deployment_target
+  const jobExport = activeRLJob?.result?.exported as { bundle_filename?: string; filename?: string } | undefined
+  const jobArtifact = jobExport?.bundle_filename || jobExport?.filename
 
   const selectedModelId =
     rlConfig.selected_model_id ||
@@ -95,6 +98,8 @@ export function RLModelPanel() {
     robot.edge_target.vram_mb,
     robot.edge_target.target_hz,
     robot.edge_target.precision,
+    robot.edge_target.deployment_platform,
+    robot.control_profile?.flight_stack,
     robot.battery.compute_power_w,
     selectedModelId,
     rlConfig.num_envs,
@@ -598,6 +603,16 @@ export function RLModelPanel() {
             )}
           </div>
 
+          {target && (
+            <section aria-label="Policy deployment target" className="studio-section flex flex-col gap-1 rounded-xl p-3">
+              <p className="text-[13px] font-semibold text-ink">Deployment target</p>
+              <p className="text-[13px] text-ink">{target.board} · {target.flight_stack}</p>
+              <p className="text-[12px] text-muted">
+                {target.blocking_issue || `${target.platform} · ${target.runtime} · FP32 · ${target.policy_rate_hz} Hz`}
+              </p>
+            </section>
+          )}
+
           {/* 5. Primary Start / Pause / Stop & Reset (ALWAYS enabled) */}
           <div className="flex gap-2">
             {isTraining || isPaused || jobRunning ? (
@@ -659,6 +674,16 @@ export function RLModelPanel() {
                 />
               </div>
               <div className="mt-1 break-words text-[10px] text-muted">{activeRLJob.message}</div>
+              {activeRLJob.status === 'completed' && jobArtifact && (
+                <GlassButton
+                  size="sm"
+                  material="tinted"
+                  className="mt-2 min-h-7 bg-go text-go-ink"
+                  onClick={() => triggerFileDownload(api.downloadModelUrl(jobArtifact), jobArtifact)}
+                >
+                  {jobExport?.bundle_filename ? 'Download deployment bundle' : 'Download policy'}
+                </GlassButton>
+              )}
             </div>
           )}
         </div>

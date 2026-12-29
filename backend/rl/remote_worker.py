@@ -77,6 +77,10 @@ def run_training(run_dir: Path) -> None:
             result = trainer.train(**spec["headless"], stop_event=stopped, progress_cb=progress, rollout_cb=rollout)
             if result.get("checkpoint_path"):
                 shutil.copyfile(result["checkpoint_path"], checkpoint)
+            exported = result.get("exported") or {}
+            if exported.get("bundle_filename") and exported.get("path"):
+                bundle = Path(exported["path"]).with_name(exported["bundle_filename"])
+                shutil.copyfile(bundle, run_dir / "remote_deployment.zip")
         else:
             class StreamingDataset(DatasetPipeline):
                 def record(self, transition: dict[str, Any]) -> None:

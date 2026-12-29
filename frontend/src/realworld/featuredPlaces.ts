@@ -95,7 +95,8 @@ export const FEATURED_PLACES: FeaturedPlace[] = [
   { id: 'nairobi-cbd', name: 'Nairobi Upper Hill', region: 'Africa', country: 'Kenya', lat: -1.2921, lon: 36.8219, defaultSpanM: 1500, tag: 'Urban' },
   { id: 'victoria-falls', name: 'Victoria Falls Gorge', region: 'Africa', country: 'Zambia/Zimbabwe', lat: -17.9243, lon: 25.8572, defaultSpanM: 2500, tag: 'Canyon' },
 
-  // Marine & Underwater (10)
+  // Marine & Underwater
+  { id: 'monterey-canyon-head', name: 'Monterey Canyon Head', region: 'Marine', country: 'Pacific / USA', lat: 36.8115, lon: -121.8235, defaultSpanM: 1400, tag: 'Survey', tags: ['Marine', 'Ocean', 'Canyon', 'USGS'] },
   { id: 'monterey-canyon', name: 'Monterey Submarine Canyon', region: 'Marine', country: 'Pacific / USA', lat: 36.7700, lon: -121.9800, defaultSpanM: 3200, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench', 'Canyon'] },
   { id: 'mariana-challenger', name: 'Mariana Trench Challenger Deep', region: 'Marine', country: 'Western Pacific', lat: 11.3493, lon: 142.1996, defaultSpanM: 4000, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench'] },
   { id: 'great-barrier-reef', name: 'Great Barrier Reef Outer Shelf', region: 'Marine', country: 'Coral Sea / Australia', lat: -16.8200, lon: 146.2200, defaultSpanM: 3000, tag: 'Reef', tags: ['Marine', 'Ocean', 'Reef'] },
