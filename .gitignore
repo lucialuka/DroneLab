@@ -5,6 +5,8 @@
 backend/.venv/
 frontend/node_modules/
 frontend/dist/
+website/node_modules/
+website/dist/
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -14,6 +16,7 @@ __pycache__/
 *.log
 DroneLab_Workspace/
 warehouse/
+RULES.md
 
 # Local agent/skill scratch, not part of the open-source tree
 .gemini-task/

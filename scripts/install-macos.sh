@@ -35,7 +35,7 @@ install_dronelab() {
     esac
   done
 
-  [[ "$(uname -s)" == Darwin ]] || fail "Requires macOS. Web Studio is at https://lucaf.me/DroneLab/."
+  [[ "$(uname -s)" == Darwin ]] || fail "Requires macOS. Web Studio is at https://dronelab-web.lucaf.me/."
   major=$(sw_vers -productVersion | cut -d. -f1)
   [[ "$major" -ge 12 ]] || fail "Requires macOS 12 or later."
   [[ "$appdir" == /* && "$appdir" != / ]] || fail "Choose an absolute application directory."

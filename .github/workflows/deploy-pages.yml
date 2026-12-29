@@ -1,11 +1,11 @@
-name: Deploy Frontend to GitHub Pages
+name: Deploy Project Website to GitHub Pages
 
 on:
   push:
     branches:
       - main
     paths:
-      - 'frontend/**'
+      - 'website/**'
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
 
@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: frontend
+        working-directory: website
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: website/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -43,27 +43,30 @@ jobs:
 
       - name: Build production bundle
         env:
-          # Public non-secret backend URL. GitHub Pages is static, so the studio
-          # must call the Railway host that already serves the API.
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://dronelab-web.lucaf.me' }}
           # Project Pages is published under /DroneLab/ on lucaf.me.
-          DRONELAB_PAGES_BASE: /DroneLab/
+          # The Web Studio app itself stays on Railway at dronelab-web.lucaf.me.
+          DRONELAB_SITE_BASE: /DroneLab/
         run: npm run build
 
-      - name: Verify no API keys leaked into dist
+      - name: Verify build output and no leaked API keys
         run: |
           if grep -rnE "nvapi-[A-Za-z0-9_-]{10,}|sk-or-v1-[A-Za-z0-9]{10,}|sk-ant-[A-Za-z0-9_-]{10,}" dist/; then
-            echo "::error::Potential secret API key pattern found in frontend/dist!"
+            echo "::error::Potential secret API key pattern found in website/dist!"
             exit 1
           fi
-          test -f dist/CNAME && grep -qx "dronelab-web.lucaf.me" dist/CNAME
-          grep -R "dronelab-web.lucaf.me" dist/assets >/dev/null
+          if test -f dist/CNAME; then
+            echo "::error::dist/CNAME must not exist; dronelab-web.lucaf.me belongs exclusively on Railway."
+            exit 1
+          fi
           grep -q 'src="/DroneLab/assets/' dist/index.html
+          test -f dist/assets/dronelab-showcase.gif
+          test -f dist/download/index.html
+          grep -q 'dronelab-web.lucaf.me' dist/assets/*.js
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: frontend/dist
+          path: website/dist
 
   deploy:
     environment:

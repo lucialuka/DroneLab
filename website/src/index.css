@@ -1,0 +1,144 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --font-serif: "Anthropic Serif", "Source Serif 4 Variable", "Source Serif 4", "Iowan Old Style", Georgia, serif;
+  --font-sans: "Anthropic Sans", "Hanken Grotesk Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, monospace;
+
+  --color-canvas: #000000;
+  --color-surface: #0a0a0c;
+  --color-surface-elevated: #141416;
+  --color-ink: #f5f4f0;
+  --color-ink-secondary: #d4d2cc;
+  --color-ink-muted: #a8a59e;
+  --color-accent: #d97757;
+  --color-accent-ink: #000000;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --border-subtle: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.24);
+    --glass-fallback-bg: rgba(20, 20, 22, 0.96);
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  :root[data-theme='light'] {
+    color-scheme: light;
+    --color-canvas: #f3eee3;
+    --color-surface: #ebe4d5;
+    --color-surface-elevated: #faf6ed;
+    --color-ink: #181613;
+    --color-ink-secondary: #3d3932;
+    --color-ink-muted: #5c564c;
+    --color-accent: #b85532;
+    --color-accent-ink: #faf6ed;
+    --border-subtle: rgba(24, 22, 19, 0.14);
+    --border-strong: rgba(24, 22, 19, 0.28);
+    --glass-fallback-bg: rgba(250, 246, 237, 0.96);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-serif);
+    font-size: 19px;
+    line-height: 1.6;
+    overflow-x: hidden;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-serif);
+    letter-spacing: -0.02em;
+  }
+
+  button,
+  a,
+  summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
+    color: var(--color-ink);
+  }
+}
+
+.font-ui {
+  font-family: var(--font-sans);
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-glass-surface],
+  [data-lg-surface],
+  .liquid-glass-surface {
+    background-color: var(--color-surface-elevated) !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-color: var(--border-strong) !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border-subtle: rgba(255, 255, 255, 0.34);
+    --border-strong: rgba(255, 255, 255, 0.56);
+    --color-ink-secondary: #eceae4;
+    --color-ink-muted: #d1cec7;
+  }
+
+  :root[data-theme='light'] {
+    --border-subtle: rgba(24, 22, 19, 0.38);
+    --border-strong: rgba(24, 22, 19, 0.62);
+    --color-ink-secondary: #26231e;
+    --color-ink-muted: #3c3730;
+  }
+
+  [data-glass-surface],
+  [data-lg-surface],
+  .liquid-glass-surface {
+    background-color: var(--color-surface-elevated) !important;
+    border-color: var(--border-strong) !important;
+  }
+}

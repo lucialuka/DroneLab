@@ -12,7 +12,7 @@
 </p>
 
 <p>
-  <a href="https://lucaf.me/DroneLab/"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: lucaf.me/DroneLab/" /></a>
+  <a href="https://dronelab-web.lucaf.me/"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: dronelab-web.lucaf.me" /></a>
   <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
   <img src="docs/assets/badges/robots-en.svg" alt="Robots: 104 designs" />
   <img src="docs/assets/badges/earth-en.svg" alt="Worlds: 3D Real Earth" />
@@ -20,8 +20,9 @@
 </p>
 
 <p>
-  <a href="https://lucaf.me/DroneLab/"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
+  <a href="https://lucaf.me/DroneLab/"><strong>🌐 Project Page</strong></a> &nbsp;·&nbsp;
+  <a href="https://dronelab-web.lucaf.me/"><strong>🚀 Launch Web Studio</strong></a> &nbsp;·&nbsp;
+  <a href="https://lucaf.me/DroneLab/download/"><strong>🍎 Download for Mac</strong></a> &nbsp;·&nbsp;
   <a href="docs/assets/dronelab-showcase.gif"><strong>🎬 Watch the Studio Demo</strong></a>
 </p>
 
@@ -93,13 +94,13 @@
 
 ## 🚀 Get started
 
-[Open Web Studio](https://lucaf.me/DroneLab/) in your browser or install the desktop app for a local simulation engine.
+[Open Web Studio](https://dronelab-web.lucaf.me/) in your browser, browse the [Project Page](https://lucaf.me/DroneLab/), or install the desktop app for a local simulation engine.
 
 ### Install DroneLab for Mac
 
 **v1.4.1 community build** · macOS 12 or later · [Release notes](docs/releases/v1.4.1.md)
 
-**Direct download** &nbsp; [Universal DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
+**Direct download** &nbsp; [Auto-download latest](https://lucaf.me/DroneLab/download/) · [Universal DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-universal.dmg) · [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-arm64.dmg) · [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.1/DroneLab-macOS-x64.dmg)
 
 Open the DMG, drag **DroneLab** to **Applications**, then open it from Finder. All three installation methods use the same ad-hoc signed app. Apple has not notarized it, so macOS may block first launch. See the [verification and first-launch guide](docs/DESKTOP.md).
 

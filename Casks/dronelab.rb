@@ -8,7 +8,7 @@ cask "dronelab" do
   url "https://github.com/lucialuka/DroneLab/releases/download/v#{version}/DroneLab-#{version}-#{arch}.dmg"
   name "DroneLab"
   desc "3D robotics simulator for flight, ground and marine vehicles"
-  homepage "https://github.com/lucialuka/DroneLab"
+  homepage "https://lucaf.me/DroneLab/"
 
   auto_updates true
   depends_on macos: :monterey
@@ -18,6 +18,6 @@ cask "dronelab" do
   caveats <<~EOS
     This community build is ad-hoc signed and has not been notarized by Apple.
     macOS may block it. See https://github.com/lucialuka/DroneLab/blob/main/docs/DESKTOP.md
-    or use Web Studio at https://lucaf.me/DroneLab/.
+    or use Web Studio at https://dronelab-web.lucaf.me/.
   EOS
 end
