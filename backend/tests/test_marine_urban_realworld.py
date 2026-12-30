@@ -92,6 +92,7 @@ def test_ocean_base_layer_and_capabilities():
         assert key in caps
     # Additive marine keys
     assert caps["bathymetry"] == "aws_terrarium_global_bathy"
+    assert {"noaa_challenger_multibeam", "gmrt_multibeam", "noaa_etopo_2022"} <= set(caps["bathymetry_sources"])
     assert caps["ocean_imagery"] == "esri_world_ocean_base"
 
 

@@ -27,32 +27,41 @@ def test_each_profile_produces_its_configured_terms():
             "road_class": "primary",
         },
     }
+    vehicle_categories = {
+        "marine_bathymetry_nav": "auv_underwater",
+        "humanoid_urban_locomotion": "humanoid",
+        "av_urban_driving": "ugv_rover",
+    }
     profiles = list_reward_profiles()
     assert len(profiles) == 11
     for profile in profiles:
         config = build_reward_config_for_case(profile.id)
-        total, breakdown = compute_reward(config, 3.1, state)
+        category = vehicle_categories.get(profile.id, "quadrotor_x")
+        total, breakdown = compute_reward(config, 3.1, state, robot_category=category)
         assert math.isfinite(total)
         assert {component.id for component in profile.components} <= set(breakdown)
         first = profile.components[0].id
         config.component_enabled[first] = False
-        _, toggled = compute_reward(config, 3.1, state)
+        _, toggled = compute_reward(config, 3.1, state, robot_category=category)
         assert toggled[first] == 0
+        if profile.id in vehicle_categories:
+            _, aerial = compute_reward(config, 3.1, state, robot_category="quadrotor_x")
+            assert {component.id for component in profile.components}.isdisjoint(aerial)
     _, avoidance = compute_reward(build_reward_config_for_case("obstacle_avoidance"), 3.1, state)
     assert avoidance["compute_latency_guard"] < 0
     _, endurance = compute_reward(build_reward_config_for_case("endurance_energy"), 3.1, state)
     assert endurance["multi_node_thermal"] < 0
     assert endurance["c_rate_sag"] < 0
-    # Verify 3 new multi-domain profiles respond to domain_context
-    _, marine = compute_reward(build_reward_config_for_case("marine_bathymetry_nav"), 3.1, state)
+    # Verify each domain-specific profile against the appropriate vehicle.
+    _, marine = compute_reward(build_reward_config_for_case("marine_bathymetry_nav"), 3.1, state, robot_category="auv_underwater")
     assert marine["depth_envelope"] == 0.0
     assert marine["seabed_clearance"] < 0.0
-    _, humanoid = compute_reward(build_reward_config_for_case("humanoid_urban_locomotion"), 3.1, state)
+    _, humanoid = compute_reward(build_reward_config_for_case("humanoid_urban_locomotion"), 3.1, state, robot_category="humanoid")
     assert humanoid["upright_balance"] > 0.0
     assert humanoid["pedestrian_clearance"] > 0.0
-    _, av_on_road = compute_reward(build_reward_config_for_case("av_urban_driving"), 3.1, state)
+    _, av_on_road = compute_reward(build_reward_config_for_case("av_urban_driving"), 3.1, state, robot_category="ugv_rover")
     off_road_state = {**state, "domain_context": {**state["domain_context"], "on_road": False, "on_sidewalk": True, "road_offset_m": 3.0}}
-    _, av_off_road = compute_reward(build_reward_config_for_case("av_urban_driving"), 3.1, off_road_state)
+    _, av_off_road = compute_reward(build_reward_config_for_case("av_urban_driving"), 3.1, off_road_state, robot_category="ugv_rover")
     assert av_on_road["lane_adherence"] > av_off_road["lane_adherence"]
     assert av_on_road["urban_clearance"] > av_off_road["urban_clearance"]
 

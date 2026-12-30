@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend import config as _cfg
 from backend.config import get_google_maps_api_key
+from backend.gis.realworld.bathymetry import SURVEY_LABELS
 from backend.gis.realworld.geo import MAX_AREA_KM2
 
 logger = logging.getLogger("dronelab.realworld.tiles")
@@ -69,6 +70,7 @@ def get_capabilities() -> Dict[str, Any]:
         "ocean_imagery": "esri_world_ocean_base",
         "terrain": "aws_terrarium",
         "bathymetry": "aws_terrarium_global_bathy",
+        "bathymetry_sources": [*SURVEY_LABELS, "aws_terrarium_global_bathy"],
         "vector": "openstreetmap_overpass",
         "geocoder": "nominatim",
         "max_area_km2": int(MAX_AREA_KM2),

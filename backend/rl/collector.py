@@ -182,6 +182,10 @@ class HeadlessDataCollector:
                         "crashed": bool(state.get("crashed", False)),
                         "crash_reason": str(state.get("crash_reason", "")),
                         "in_water": bool(state.get("in_water", False)),
+                        "task_completed": bool(state.get("task_completed", False)),
+                        "waypoints_completed": int(state.get("waypoints_completed") or 0),
+                        "total_waypoints": int(state.get("total_waypoints") or 0),
+                        "domain_context": dict(state.get("domain_context") or {}),
                         "sensors": state.get("sensors", {}),
                         "contacts": {
                             "count": int(state.get("contact_count", 0)),

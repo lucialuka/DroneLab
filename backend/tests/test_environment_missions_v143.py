@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import math
 
 import httpx
@@ -11,8 +12,10 @@ from backend.catalog.robot_catalog import get_robot_by_id, list_robots
 from backend.gis.realworld import builder, terrain
 from backend.gis.realworld.bathymetry import fetch_etopo_grid
 from backend.physics.engine import PhysicsEngine
+from backend.rl.collector import HeadlessDataCollector
 from backend.rl.reward import compute_reward
-from backend.schemas.models import EnvironmentSpec, RewardConfig, TerrainData, WaterZoneSpec
+from backend.rl.vec_env import VectorizedDroneEnv
+from backend.schemas.models import DomainRandomizationConfig, EnvironmentSpec, RewardConfig, TerrainData, WaterZoneSpec
 
 
 def test_challenger_deep_builds_offline_with_survey_and_rated_spawn(tmp_path, monkeypatch):
@@ -111,3 +114,24 @@ def test_ground_mission_routes_around_water_and_penalizes_attempted_entry():
     assert "Waypoint 1" in engine.mission_plan()["error"]
     assert engine.mission_plan()["path"] == []
     assert engine.training_issue("obstacle_avoidance")
+
+
+def test_headless_collection_records_ordered_mission_completion(tmp_path):
+    robot = get_robot_by_id("clearpath_jackal")
+    env = EnvironmentSpec(
+        spawn_position=[-4, 0, 1], spawn_user_defined=True,
+        waypoints=[[-3.9, 0, 1], [-4.1, 0, 1]],
+    )
+    path = tmp_path / "mission.jsonl"
+    with VectorizedDroneEnv(
+        robot, env, num_envs=1, task="waypoint_nav", backend="serial",
+        domain_rand=DomainRandomizationConfig(enabled=False), render_vision=False,
+    ) as sim:
+        result = HeadlessDataCollector.collect(sim, None, num_steps_per_env=2, output_path=path, seed=1)
+
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert result["ok"] and result["episodes_completed"] == 1
+    assert [row["waypoints_completed"] for row in rows] == [1, 2]
+    assert all(row["total_waypoints"] == 2 and row["domain_context"] for row in rows)
+    assert not rows[0]["task_completed"]
+    assert rows[1]["task_completed"] and rows[1]["terminated"] and not rows[1]["crashed"]

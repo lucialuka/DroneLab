@@ -11,6 +11,7 @@ export interface GeoCapabilities {
   geocoder: string
   max_area_km2: number
   bathymetry?: string
+  bathymetry_sources?: string[]
   ocean_imagery?: string
 }
 
