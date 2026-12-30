@@ -53,7 +53,7 @@ export class RealWorldRenderer {
   private waterRig: RealWorldWaterRig
   private vegRig: RealWorldVegetationRig
   private tilesRig: PhotorealisticTilesRig | null = null
-  private marineSnow: THREE.Points | null = null
+  private marineSnow: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null
   private marineSnowPositions: Float32Array | null = null
   private marineSnowHalfSpan = 36
 
@@ -345,6 +345,10 @@ export class RealWorldRenderer {
 
     // Smooth underwater transition (deep teal-navy fog + lightweight marine snow particles)
     const [width, height] = this.sceneData.size_m
+    const defaultVisibility = (this.sceneData.bathymetry?.mean_depth_m ?? 0) > 200 ? 26 : 9
+    const clarity = physics.water_visibility_m ?? defaultVisibility
+    const cameraDepth = Math.max(0, this.seaLevelZ - camPos.y)
+    const visibilityM = Math.max(2, clarity * (.35 + .65 * Math.exp(-cameraDepth / 100)))
     const underwaterTarget = this.hasMarine && !this.surveyView &&
       Math.abs(camPos.x) <= width * 0.5 && Math.abs(camPos.z) <= height * 0.5 &&
       camPos.y < this.seaLevelZ && this.sampleTerrainZ(camPos.x, -camPos.z) < this.seaLevelZ - 0.05 ? 1.0 : 0.0
@@ -353,16 +357,18 @@ export class RealWorldRenderer {
     this.activeFogColor.copy(this.fogColor).lerp(this.underwaterFogColor, this.underwaterBlend)
     this.activeFogDensity = THREE.MathUtils.lerp(
       this.fogDensity,
-      this.underwaterFogDensity,
+      Math.max(this.underwaterFogDensity, 0.35 / visibilityM),
       this.underwaterBlend,
     )
     this.terrainRig.setFog(this.activeFogColor, this.activeFogDensity)
-    this.terrainRig.setMarineView(this.surveyView, this.camera.getWorldDirection(this.cameraForward))
+    this.terrainRig.setMarineView(this.surveyView, this.camera.getWorldDirection(this.cameraForward), visibilityM)
     this.buildingsRig.setFog(this.activeFogColor, this.activeFogDensity)
 
     if (this.marineSnow && this.marineSnowPositions) {
       const showSnow = underwaterTarget > 0.5
       this.marineSnow.visible = showSnow
+      const snow = physics.marine_snow ?? (defaultVisibility === 26 ? 0.18 : 0.40)
+      this.marineSnow.material.opacity = 0.62 * snow
       if (showSnow) {
         this.marineSnow.position.set(
           camPos.x,

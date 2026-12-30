@@ -98,7 +98,7 @@ export const FEATURED_PLACES: FeaturedPlace[] = [
   // Marine & Underwater
   { id: 'monterey-canyon-head', name: 'Monterey Canyon Head', region: 'Marine', country: 'Pacific / USA', lat: 36.8115, lon: -121.8235, defaultSpanM: 1400, tag: 'Survey', tags: ['Marine', 'Ocean', 'Canyon', 'USGS'] },
   { id: 'monterey-canyon', name: 'Monterey Submarine Canyon', region: 'Marine', country: 'Pacific / USA', lat: 36.7700, lon: -121.9800, defaultSpanM: 3200, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench', 'Canyon'] },
-  { id: 'mariana-challenger', name: 'Mariana Trench Challenger Deep', region: 'Marine', country: 'Western Pacific', lat: 11.3493, lon: 142.1996, defaultSpanM: 4000, tag: 'Trench', tags: ['Marine', 'Ocean', 'Trench'] },
+  { id: 'mariana-challenger', name: 'Mariana Trench Challenger Deep', region: 'Marine', country: 'Western Pacific', lat: 11.369, lon: 142.587, defaultSpanM: 4400, tag: 'Survey', tags: ['Marine', 'Ocean', 'Trench'] },
   { id: 'great-barrier-reef', name: 'Great Barrier Reef Outer Shelf', region: 'Marine', country: 'Coral Sea / Australia', lat: -16.8200, lon: 146.2200, defaultSpanM: 3000, tag: 'Reef', tags: ['Marine', 'Ocean', 'Reef'] },
   { id: 'mid-atlantic-azores', name: 'Mid-Atlantic Ridge Azores', region: 'Marine', country: 'North Atlantic', lat: 38.5200, lon: -28.6300, defaultSpanM: 4000, tag: 'Ridge', tags: ['Marine', 'Ocean', 'Ridge'] },
   { id: 'great-blue-hole', name: 'Great Blue Hole Belize', region: 'Marine', country: 'Caribbean / Belize', lat: 17.3160, lon: -87.5351, defaultSpanM: 2000, tag: 'Reef', tags: ['Marine', 'Ocean', 'Reef'] },

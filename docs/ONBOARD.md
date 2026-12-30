@@ -19,7 +19,7 @@ The replay tests the exported graph and measures inference latency. Connect a te
 
 ## Install and try it offline
 
-Use Python 3.10 or later. From the v1.4.2 source checkout, run `python3 -m pip install ./backend/onboard`. Alternatively, download the [v1.4.2 wheel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/dronelab_onboard-1.4.2-py3-none-any.whl) and install it with `python3 -m pip install --no-deps ./dronelab_onboard-1.4.2-py3-none-any.whl`.
+Use Python 3.10 or later. From the v1.4.3 source checkout, run `python3 -m pip install ./backend/onboard`. Alternatively, download the [v1.4.2 wheel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/dronelab_onboard-1.4.2-py3-none-any.whl) and install it with `python3 -m pip install --no-deps ./dronelab_onboard-1.4.2-py3-none-any.whl`.
 
 Run `dronelab-onboard` or import `Box`, `Limits`, `MapFrame`, `MissionSupervisor`, and `Telemetry` from `dronelab_onboard`. The command accepts one JSON message per line and responds on standard output. This example uses simulated time and a wall between the start and the goal.
 

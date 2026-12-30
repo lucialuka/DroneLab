@@ -14,8 +14,10 @@ import type {
   RealWorldRenderMode,
   RealWorldScene,
 } from '@/types/realworld'
+import { isGroundRobot, missionPointFromSurface } from '@/realworld/mission'
 import { waveVector } from '@/realworld/oceanWave'
 import { RealWorldRenderer } from '@/realworld/RealWorldRenderer'
+import { surveySectionTop } from '@/realworld/sectionWalls'
 import { buildRobotRig, type RobotRig } from './RobotBuilder3D'
 import { buildWorldRig, type WorldRig } from './WorldBuilder3D'
 import {
@@ -47,7 +49,6 @@ export interface SceneEngineOptions {
   showRoadLabels?: boolean
   navToolActive?: boolean
   navWaypointAglM?: number
-  plannedRoadRoute?: [number, number, number][]
   isManualDroneLocked?: () => boolean
   onNavClickWaypoint?: (enu: [number, number, number]) => void
   onSelectComponent?: (componentId: string | null) => void
@@ -306,7 +307,7 @@ export class SceneEngine {
 
     // --- Planned A* Road Route Overlay ---
     this.routeOverlayGroup = new THREE.Group()
-    this.routeOverlayGroup.name = 'PlannedRoadRouteOverlay'
+    this.routeOverlayGroup.name = 'MissionRouteOverlay'
     this.scene.add(this.routeOverlayGroup)
 
     // WebGL context loss safety guard
@@ -330,9 +331,7 @@ export class SceneEngine {
     if (opts.realWorldScene && opts.realWorldTerrain) {
       this.setRealWorldScene(opts.realWorldScene, opts.realWorldTerrain)
     }
-    if (opts.plannedRoadRoute && opts.plannedRoadRoute.length > 0) {
-      this.setPlannedRoadRoute(opts.plannedRoadRoute)
-    }
+
     this.applyStageVisibility()
     this.resetCameraForStage(this.stage)
     this.unsubscribeTheme = subscribeTheme(() => this.syncTheme())
@@ -564,12 +563,7 @@ export class SceneEngine {
     const hits = this.raycaster.intersectObjects(targets, true)
     if (hits.length > 0) {
       const p = hits[0].point
-      // Three.js [tx, ty, tz] -> ENU [tx, -tz, ty + AGL]
-      const enu: [number, number, number] = [
-        Number(p.x.toFixed(2)),
-        Number((-p.z).toFixed(2)),
-        Number((p.y + this.navWaypointAglM).toFixed(2)),
-      ]
+      const enu = missionPointFromSurface(this.robotSpec, this.envSpec, p.x, -p.z, p.y, this.navWaypointAglM)
       this.onNavClickWaypoint?.(enu)
     }
   }
@@ -654,43 +648,12 @@ export class SceneEngine {
 
   private getPreviewSpawn(): THREE.Vector3 {
     if (this.previewSpawn) return this.previewSpawn
-    const spawn = enuToThree(this.envSpec.spawn_position ?? [0, 0, 2.5])
-    const level = this.getMarineLevel()
-    if (this.robotSpec.control_mode !== 'auv_wrench' || level === null) return spawn
-    const robot = this.robotSpec
-    const halfHeight = robot.dimensions_m[2] * .5
-    const rating = Number(robot.structure_profile?.depth_rating_m) || 100
-    const point = (x: number, z: number) => {
-      const floor = this.sampleGroundHeightAtThree(x, z)
-      if (robot.category === 'usv_surface') {
-        if (level - floor < halfHeight + .2) return null
-        const density = this.envSpec.physics.water_density_kgm3
-        const f = (robot.mass_kg + robot.payload_kg) / (density * robot.buoyancy_volume_m3)
-        // Invert the same submerged ellipsoid fraction as MarineCraft.waterline_offset.
-        const ratio = 2 * Math.sin(Math.asin(THREE.MathUtils.clamp(2*f-1,-1,1))/3)
-        return new THREE.Vector3(x, level - ratio*halfHeight, z)
-      }
-      const low = Math.max(floor + Math.max(1.5,halfHeight+1), level - rating*.9)
-      const high = level - Math.max(1,2*halfHeight)
-      if (low > high) return null
-      return new THREE.Vector3(x, THREE.MathUtils.clamp(this.rwSceneData || spawn.y >= level ? floor + 5 : spawn.y, low, high), z)
+    const { resolved_mission, spawn_position } = this.envSpec
+    const spawn = enuToThree(resolved_mission?.spawn_position ?? spawn_position)
+    if (!resolved_mission && isGroundRobot(this.robotSpec)) {
+      spawn.y = this.sampleGroundHeightAtThree(spawn.x, spawn.z) + this.robotSpec.dimensions_m[2] * 0.5
     }
-    this.previewSpawn = point(spawn.x, spawn.z)
-    if (!this.previewSpawn && this.rwSceneData) {
-      const [w,h] = this.rwSceneData.size_m
-      let best = Infinity
-      for (let i=-9; i<=9; i++) for (let j=-9; j<=9; j++) {
-        const x=i*.42*w/9, z=-j*.42*h/9
-        const dist = x*x+z*z
-        if (dist >= best) continue
-        const candidate = point(x,z)
-        if (candidate) {
-          best = dist
-          this.previewSpawn = candidate
-        }
-      }
-    }
-    return this.previewSpawn ??= spawn
+    return this.previewSpawn = spawn
   }
 
   private syncTheme(): void {
@@ -808,30 +771,7 @@ export class SceneEngine {
   private sampleGroundHeightAtThree(x: number, z: number): number {
     const xEnu = x
     const yEnu = -z
-    if (this.realWorldRenderer && this.rwSceneData && this.rwHeights) {
-      const cols = this.rwSceneData.terrain.cols
-      const rows = this.rwSceneData.terrain.rows
-      const sizeX = this.rwSceneData.size_m[0]
-      const sizeY = this.rwSceneData.size_m[1]
-      if (cols >= 2 && rows >= 2 && sizeX > 0 && sizeY > 0 && this.rwHeights.length >= cols * rows) {
-        const u = Math.max(0, Math.min(1, (xEnu + sizeX * 0.5) / sizeX))
-        const v = Math.max(0, Math.min(1, (yEnu + sizeY * 0.5) / sizeY))
-        const fc = u * (cols - 1)
-        const fr = v * (rows - 1)
-        const c0 = Math.min(cols - 2, Math.floor(fc))
-        const r0 = Math.min(rows - 2, Math.floor(fr))
-        const tc = fc - c0
-        const tr = fr - r0
-        const h00 = this.rwHeights[r0 * cols + c0] || 0
-        const h10 = this.rwHeights[r0 * cols + c0 + 1] || 0
-        const h01 = this.rwHeights[(r0 + 1) * cols + c0] || 0
-        const h11 = this.rwHeights[(r0 + 1) * cols + c0 + 1] || 0
-        const h0 = h00 + (h10 - h00) * tc
-        const h1 = h01 + (h11 - h01) * tc
-        const h = h0 + (h1 - h0) * tr
-        return Number.isFinite(h) ? h : 0
-      }
-    }
+    if (this.realWorldRenderer) return this.realWorldRenderer.sampleTerrainZ(xEnu, yEnu)
     const t = this.envSpec.terrain
     if (t && t.grid_size >= 2 && t.size_m > 0 && t.heights && t.heights.length >= t.grid_size * t.grid_size) {
       const g = t.grid_size
@@ -848,10 +788,9 @@ export class SceneEngine {
       const h10 = t.heights[r0 * g + c0 + 1] || 0
       const h01 = t.heights[(r0 + 1) * g + c0] || 0
       const h11 = t.heights[(r0 + 1) * g + c0 + 1] || 0
-      const h0 = h00 + (h10 - h00) * tc
-      const h1 = h01 + (h11 - h01) * tc
-      const h = h0 + (h1 - h0) * tr
-      return Number.isFinite(h) ? h : 0
+      return tc >= tr
+        ? h00 + tc * (h10 - h00) + tr * (h11 - h10)
+        : h00 + tc * (h11 - h01) + tr * (h01 - h00)
     }
     return 0
   }
@@ -892,9 +831,10 @@ export class SceneEngine {
     if (stage !== 'device' && this.cameraMode === 'seafloor' && marineLevel !== null) {
       const terrain = this.rwSceneData?.terrain
       const minZ = terrain?.min_z ?? this.envSpec.terrain?.min_height_m ?? 0
-      const maxZ = Math.max(marineLevel, terrain?.max_z ?? this.envSpec.terrain?.max_height_m ?? marineLevel)
       const presetSpan = this.envSpec.terrain?.size_m ?? 200
       const [width, height] = this.rwSceneData?.size_m ?? [presetSpan, presetSpan]
+      const bedTop = terrain?.max_z ?? this.envSpec.terrain?.max_height_m ?? marineLevel
+      const maxZ = Math.max(bedTop, surveySectionTop(marineLevel, bedTop, width, height))
       const halfFov = THREE.MathUtils.degToRad(this.camera.fov * 0.5)
       const limitingFov = Math.min(halfFov, Math.atan(Math.tan(halfFov) * this.camera.aspect))
       const distance = 0.50 * Math.hypot(width, height, maxZ - minZ) / Math.sin(limitingFov)
@@ -1037,7 +977,11 @@ export class SceneEngine {
     this.canvas.style.cursor = active && this.stage !== 'device' ? 'crosshair' : ''
   }
 
-  public setPlannedRoadRoute(route: [number, number, number][]): void {
+  private missionPathKey = ''
+  private setMissionRoute(route: [number, number, number][]): void {
+    const key = JSON.stringify(route)
+    if (key === this.missionPathKey) return
+    this.missionPathKey = key
     disposeObject3D(this.routeOverlayGroup)
     this.routeOverlayGroup.clear()
     if (!route || route.length < 2) return
@@ -1054,7 +998,7 @@ export class SceneEngine {
     this.routeOverlayGroup.add(line)
 
     // Highlight route nodes
-    const nodeGeo = new THREE.SphereGeometry(0.65, 10, 10)
+    const nodeGeo = new THREE.SphereGeometry(Math.min(0.3, this.robotSpec.dimensions_m[2] * 0.25), 8, 8)
     const nodeMat = new THREE.MeshBasicMaterial({ color: 0x34d399 })
     const step = Math.max(1, Math.floor(pts.length / 24))
     for (let i = 0; i < pts.length; i += step) {
@@ -1107,7 +1051,7 @@ export class SceneEngine {
     const sameId = robot.id === this.robotSpec.id && robot.category === this.robotSpec.category
     const changeDomain = !sameId && (this.robotSpec.control_mode === 'auv_wrench' || robot.control_mode === 'auv_wrench')
     this.rebuildRobot(robot, !sameId)
-    if (changeDomain && this.stage !== 'device') {
+    if ((changeDomain || !sameId) && this.stage !== 'device') {
       this.hasTelemetryPose = false
       this.updateRobotPlacement()
       this.resetCameraForStage(this.stage)
@@ -1126,6 +1070,7 @@ export class SceneEngine {
 
   public setEnv(env: EnvironmentSpec): void {
     const changed = env.id !== this.envSpec.id
+    if (changed) this.hasTelemetryPose = false
     const previous = this.getMarineLevel()
     this.rebuildWorld(env)
     if (this.stage !== 'device' && (changed || previous !== this.getMarineLevel())) this.resetCameraForStage(this.stage)
@@ -1253,7 +1198,7 @@ export class SceneEngine {
         this.camera.position.addScaledVector(this.freeflyVelocity, dt)
       }
 
-      if (this.stage === 'world') {
+      if (this.stage === 'world' || isGroundRobot(this.robotSpec)) {
         const floorY = this.sampleGroundHeightAtThree(this.camera.position.x, this.camera.position.z) + 1.5
         if (this.camera.position.y < floorY) {
           this.camera.position.y = floorY
@@ -1386,13 +1331,20 @@ export class SceneEngine {
         const wave = waveVector(this.envSpec.physics, this.previewWave)
         const bob = this.robotSpec.category === 'usv_surface'
           ? wave.x*Math.cos(wave.y*sp.x + wave.z*sp.z - wave.w*simTime)
-          : animateIdle && this.robotSpec.control_mode !== 'auv_wrench' ? Math.sin(this.elapsed * 2) * .14 : 0
+          : animateIdle && !isGroundRobot(this.robotSpec) && this.robotSpec.control_mode !== 'auv_wrench' ? Math.sin(this.elapsed * 2) * .14 : 0
         this.robotRig.root.position.set(sp.x, sp.y + bob, sp.z)
         this.robotRig.root.quaternion.identity()
         this.robotRig.update(dt, this.elapsed, { previewSpin: animateIdle })
       }
 
       this.updateCamera(dt)
+      if (isGroundRobot(this.robotSpec) && this.cameraMode !== 'fpv') {
+        const floor = this.sampleGroundHeightAtThree(this.camera.position.x, this.camera.position.z)
+        if (this.camera.position.y < floor + 0.45) {
+          this.camera.position.y = floor + 0.45
+          this.camera.lookAt(this.controls.target)
+        }
+      }
 
       if (this.realWorldRenderer) {
         this.realWorldRenderer.setSurveyView(this.cameraMode === 'seafloor')
@@ -1407,15 +1359,13 @@ export class SceneEngine {
         if (waterBackdrop) this.scene.background = waterBackdrop
       }
 
-      const marineRoute = f?.state?.domain_context?.marine_route
-      this.worldRig?.setMissionWaypoints(this.robotSpec.control_mode === 'auv_wrench'
-        ? (this.stage === 'train' && Array.isArray(marineRoute) ? marineRoute :
-            this.rwSceneData || this.robotSpec.category === 'usv_surface' ? [] : this.envSpec.waypoints)
-        : this.cameraMode === 'seafloor' ? [] : undefined)
+      const mission = this.stage === 'train' && this.hasTelemetryPose ? f?.mission_plan ?? this.envSpec.resolved_mission : this.envSpec.resolved_mission
+      this.worldRig?.setMissionWaypoints(mission?.waypoints ?? this.envSpec.waypoints)
+      this.setMissionRoute(mission?.path ?? [])
       this.worldRig?.update(dt, simTime, this.camera.position, {
         goalIndex: f?.state?.goal_index ?? 0,
         activeIncidents: this.stage === 'train' ? f?.active_incidents : [],
-        dronePosEnu: this.stage === 'train' ? f?.state?.position : this.envSpec.spawn_position,
+        dronePosEnu: this.stage === 'train' ? f?.state?.position : mission?.spawn_position ?? this.envSpec.spawn_position,
         lidarRaysWorld: this.stage === 'train' ? f?.lidar_rays_world : undefined,
         lidarRanges: this.stage === 'train' ? f?.state?.lidar_ranges : undefined,
         lidarMaxRange: this.robotSpec.sensors?.lidar_max_range_m ?? 25,

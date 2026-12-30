@@ -13,10 +13,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
+import numpy as np
 from pydantic import BaseModel, Field
+from scipy.ndimage import distance_transform_edt
 
 from backend import config as _cfg
+from backend.gis.earth_thermal import resolve_earth_thermal_offline
 from backend.gis.ocean import apply_ocean_season, marine_incidents, ocean_conditions
+from backend.gis.seafloor import seabed_obstacles
 from backend.schemas.battery_thermal import SeasonType
 from backend.gis.realworld.collision import RealWorldCollisionWorld
 from backend.gis.realworld.geo import (
@@ -38,10 +42,12 @@ from backend.gis.realworld.vector import (
     parse_roads,
     parse_vegetation_and_furniture,
     parse_water,
+    points_in_ring_np,
     query_overpass,
 )
 from backend.schemas.models import (
     EnvironmentSpec,
+    BuildingSpec,
     GeoBBox,
     IncidentSpec,
     PhysicsParams,
@@ -64,6 +70,7 @@ class FeatureFlags(BaseModel):
     vegetation: bool = True
     landcover: bool = True
     furniture: bool = True
+    marine_obstacles: bool = True
 
 
 class BuildRealWorldRequest(BaseModel):
@@ -175,7 +182,7 @@ def get_job(job_id: str) -> Optional[BuildJob]:
 
 def _make_scene_id(req: BuildRealWorldRequest) -> str:
     raw = req.model_dump_json(exclude={"name"})
-    h = hashlib.sha256(f"grid-v5:{raw}".encode("utf-8")).hexdigest()[:16]
+    h = hashlib.sha256(f"grid-v6:{raw}".encode("utf-8")).hexdigest()[:16]
     return f"rw_{h}"
 
 
@@ -245,10 +252,32 @@ def list_realworld_scenes(base_dir: Optional[Path] = None) -> List[Dict[str, Any
     return out
 
 
-def realworld_default_waypoints(size_m: List[float], level: float = 0.) -> List[List[float]]:
-    wp_dx = round(min(80.0, float(size_m[0]) * 0.22), 1)
-    wp_dy = round(min(80.0, float(size_m[1]) * 0.22), 1)
-    return [[0.0, 0.0, level+30.0], [wp_dx, wp_dy, level+40.0], [-wp_dx, wp_dy, level+40.0]]
+def _estimate_inland_beds(sampler: TerrainSampler, water: list[dict]) -> TerrainSampler:
+    """Carve a shallow modeled basin where an elevation provider maps the water surface."""
+    heights = sampler.heights.copy()
+    xs = np.linspace(-sampler.half_w, sampler.half_w, sampler.cols)
+    ys = np.linspace(-sampler.half_h, sampler.half_h, sampler.rows)
+    for feature in water:
+        if feature["kind"] == "sea" or not feature.get("rings"):
+            continue
+        for ring in feature["rings"]:
+            exterior = np.asarray(ring)
+            col0, row0 = np.maximum(0, np.floor((exterior.min(axis=0) + [sampler.half_w, sampler.half_h]) / [sampler.dx, sampler.dy]).astype(int) - 1)
+            col1, row1 = np.minimum([sampler.cols, sampler.rows], np.ceil((exterior.max(axis=0) + [sampler.half_w, sampler.half_h]) / [sampler.dx, sampler.dy]).astype(int) + 2)
+            yy, xx = np.meshgrid(ys[row0:row1], xs[col0:col1], indexing="ij")
+            mask = points_in_ring_np(xx, yy, ring)
+            for hole in feature.get("holes", []):
+                mask &= ~points_in_ring_np(xx, yy, hole)
+            if not np.any(mask):
+                continue
+            inside = distance_transform_edt(np.pad(mask, 1), sampling=(sampler.dy, sampler.dx))[1:-1, 1:-1]
+            bed = heights[row0:row1, col0:col1]
+            level = float(feature["level_z"])
+            # Preserve a deeper source elevation and taper toward the shoreline.
+            estimate = level - np.clip(inside / 9.0, 0.12, 5.0)
+            bed[mask] = np.minimum(bed[mask], estimate[mask])
+            feature["bed_source"] = "modeled_shoreline"
+    return TerrainSampler(heights, (sampler.width_m, sampler.height_m))
 
 
 def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
@@ -272,10 +301,13 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
         float(raw_cur[2]) if len(raw_cur) > 2 else 0.0,
     ]
 
-    # ISA air density from real elevation
-    pressure_hpa = 1013.25 * math.pow(max(0.1, 1.0 - 2.25577e-5 * max(0.0, alt_m)), 5.25588)
-    temp_c = 15.0 - 0.0065 * max(0.0, alt_m)
-    rho = 1.225 * (pressure_hpa / 1013.25) * (288.15 / (temp_c + 273.15))
+    air = resolve_earth_thermal_offline(
+        lat=float(origin["lat"]), lon=float(origin["lon"]), elevation_m=max(0.0, alt_m) if has_marine else alt_m,
+        location_name=str(scene.get("name") or "Selected Region"),
+    )
+    latitude = math.radians(float(origin["lat"]))
+    gravity = 9.780327 * (1 + 0.0053024 * math.sin(latitude) ** 2 - 0.0000058 * math.sin(2 * latitude) ** 2)
+    urban = urban_profile.get("building_count", 0) >= 8
 
     w_m = float(size_m[0])
     h_m = float(size_m[1])
@@ -288,7 +320,7 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
 
     # The local ENU origin can be hundreds of metres below the waterline.
     flight_datum = max(0., water_level_m)
-    spawn_z = flight_datum + 30.0
+    spawn_z = flight_datum + 4.0
 
     conditions = ocean_conditions(origin["lat"], origin["lon"], bathy.get("season", "summer"),
                                    bathy.get("domain") == "coastal") if has_marine else None
@@ -310,14 +342,21 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
             location_name=str(scene.get("name") or "Real-World Region"),
         ),
         physics=PhysicsParams(
-            temperature_c=round(temp_c, 1),
-            pressure_hpa=round(pressure_hpa, 1),
-            air_density_kgm3=round(rho, 3),
-            wind_mps=[2.5, 1.2, 0.0],
-            turbulence_intensity=0.22,
+            gravity_mps2=round(gravity - 3.086e-6 * air.elevation_m, 6),
+            temperature_c=air.ambient_temp_c,
+            pressure_hpa=air.pressure_hpa,
+            air_density_kgm3=air.air_density_kgm3,
+            humidity_pct=air.humidity_pct,
+            wind_mps=air.wind_mps,
+            turbulence_intensity=0.22 if urban else 0.12,
+            ground_material="asphalt" if urban else "sediment" if has_marine else "soil",
+            ground_friction_static=0.85 if urban else 0.68,
+            ground_friction_dynamic=0.65 if urban else 0.50,
             water_enabled=water_enabled,
             water_level_m=round(water_level_m, 3),
-            water_density_kgm3=1025.0,
+            water_density_kgm3=1025.0 if has_marine else 1000.0,
+            salinity_psu=35.0 if has_marine else 0.0,
+            water_temperature_c=round(max(0.0, min(30.0, air.ambient_temp_c)), 2),
             water_current_mps=water_current_mps,
         ),
         terrain=TerrainData(
@@ -328,9 +367,9 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
             heights=[0.0, 0.0, 0.0, 0.0],
         ),
         buildings=[],
+        marine_obstacles=[BuildingSpec.model_validate(item) for item in scene.get("marine_obstacles", [])],
         trees=[],
         water_zones=[],
-        waypoints=realworld_default_waypoints(size_m, flight_datum),
         spawn_position=[0.0, 0.0, spawn_z],
         incidents=marine_incidents(conditions) if conditions else [
             IncidentSpec(
@@ -355,6 +394,7 @@ def scene_to_environment_spec(scene: Dict[str, Any]) -> EnvironmentSpec:
             ),
         ],
         weather="clear",
+        earth_thermal=air,
         source_metadata={
             "real_world_scene_id": scene["id"],
             "stats": scene.get("stats", {}),
@@ -384,7 +424,7 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         need_water = feat.water
         need_landcover = feat.landcover or feat.vegetation
         need_veg_furn = feat.vegetation or feat.furniture
-        local_survey = req.prefer_marine and bundled_survey(req.south, req.west, req.north, req.east)
+        local_survey = bundled_survey(req.south, req.west, req.north, req.east)
         need_any_vector = not local_survey and (need_buildings or need_roads or need_water or need_landcover or need_veg_furn)
 
         # Fetch terrain + vector concurrently first so ocean_fraction drives ocean_base imagery & Overpass tolerance
@@ -433,6 +473,10 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         ocean_fraction = float(bathy_meta.get("ocean_fraction", 0.0))
         has_marine = bool(bathy_meta.get("has_marine"))
         sea_level_z = float(bathy_meta.get("sea_level_z", 0.0))
+
+        if local_survey and ocean_fraction < 0.90:
+            need_any_vector = need_buildings or need_roads or need_water or need_landcover or need_veg_furn
+            vec_res = await _fetch_vector_task()
 
         if has_marine:
             bathy_meta.update(ocean_conditions(clat, clon, req.season, bathy_meta.get("domain") == "coastal"))
@@ -503,6 +547,15 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         half_w, half_h = 0.5 * width_m, 0.5 * height_m
         enu = LocalENU(clat, clon, origin_alt_m)
 
+        water = (
+            await asyncio.to_thread(parse_water, water_ovp[0], enu, sampler, half_w, half_h)
+            if feat.water
+            else []
+        )
+        if any(feature.get("rings") and feature["kind"] != "sea" for feature in water):
+            sampler = await asyncio.to_thread(_estimate_inland_beds, sampler, water)
+            terrain_meta.update(min_z=round(sampler.min_z, 3), max_z=round(sampler.max_z, 3))
+
         # Stage: buildings
         job.update(stage="buildings", progress=0.52, message="Assembling building footprints, heights, and roofs...")
         buildings = (
@@ -521,11 +574,6 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
 
         # Stage: water
         job.update(stage="water", progress=0.72, message="Extracting waterbodies and waterways...")
-        water = (
-            await asyncio.to_thread(parse_water, water_ovp[0], enu, sampler, half_w, half_h)
-            if feat.water
-            else []
-        )
         has_osm_sea = any(str(w.get("kind") or "") == "sea" and bool(w.get("rings")) for w in water)
         if not has_osm_sea and (ocean_fraction >= 0.90 or (has_marine and ocean_fraction > 0.05)):
             rw = round(half_w, 3)
@@ -566,10 +614,14 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
         job.update(stage="collision", progress=0.90, message="Indexing spatial collision geometry...")
         area_km2 = bbox_area_km2(req.south, req.west, req.north, req.east)
         urban_profile = compute_urban_profile(buildings, roads, area_km2)
+        marine_obstacles = (
+            seabed_obstacles(width_m, height_m, sea_level_z, clat, int(s_id[3:], 16), sampler.height_at)
+            if has_marine and feat.marine_obstacles else []
+        )
         build_seconds = round(time.perf_counter() - t0, 3)
 
         scene: Dict[str, Any] = {
-            "version": 1,
+            "version": 2,
             "id": s_id,
             "name": req.name or "Selected Region",
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -604,12 +656,14 @@ async def _run_build_job(job: BuildJob, base_dir: Optional[Path] = None) -> None
             "landcover": landcover,
             "trees": trees,
             "furniture": furniture,
+            "marine_obstacles": [item.model_dump() for item in marine_obstacles],
             "attribution": [
                 *([] if local_survey else ATTRIBUTION_LINES),
                 *(["Ocean climatology · NOAA/AOML & University of Miami, Global Drifter Program (CC BY 4.0)"]
                   if has_marine and bathy_meta["water_conditions_source"].startswith("NOAA") else []),
                 *(
-                    [SURVEY_CREDITS[bathy_meta["source"]]] if bathy_meta.get("source") in SURVEY_CREDITS else []
+                    [SURVEY_CREDITS[source] for source in (bathy_meta.get("source"), bathy_meta.get("fallback_source"))
+                     if source in SURVEY_CREDITS]
                 ),
             ],
             "stats": {

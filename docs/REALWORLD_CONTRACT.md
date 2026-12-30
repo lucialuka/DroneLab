@@ -41,7 +41,7 @@ The Google key is NEVER sent to the browser. The browser only ever talks to our 
 { "south":..., "west":..., "north":..., "east":..., "name":"Shibuya Crossing",
   "terrain_cell_m": 2.0,            // optional, default adaptive: finest AWS zoom available (z15 ~4.8m/px at equator, resample/bicubic to terrain_cell_m)
   "imagery_zoom": 18,               // optional, default adaptive so mosaic <= 8192 px on the long side
-  "features": {"buildings":true,"roads":true,"water":true,"vegetation":true,"landcover":true,"furniture":true} }
+  "features": {"buildings":true,"roads":true,"water":true,"vegetation":true,"landcover":true,"furniture":true,"marine_obstacles":true} }
 ```
 -> `202 {"job_id":"..."}`; area > `max_area_km2` -> `422` with a clear message.
 
@@ -61,7 +61,7 @@ Real-world mode uses source data and cached data where available. If required da
 ### RealWorldScene
 ```jsonc
 {
-  "version": 1, "id": "rw_xxx", "name": "...", "created_at": "ISO8601",
+  "version": 2, "id": "rw_xxx", "name": "...", "created_at": "ISO8601",
   "bbox": {"south":0,"west":0,"north":0,"east":0},
   "origin": {"lat":0,"lon":0,"alt_m":0},
   "size_m": [width_east_west, height_north_south],
@@ -108,7 +108,7 @@ Real-world mode uses source data and cached data where available. If required da
 
 - The builder repairs isolated elevation peaks and pits in the stitched source tiles. It compares a sample with its neighbors at two scales and bases the cutoff on the source pixel spacing. Bicubic sampling stays within the elevation range of the surrounding source pixels.
 - Roads, bridge approaches, buildings, and vegetation sample the repaired grid. The renderer and collision engine load that same grid from `terrain.f32`.
-- High-resolution AWS Terrarium tiles (`z11`-`z15`) flatten open-ocean pixels to `0.0 m`, so the terrain pipeline fetches global bathymetry from `z10` (fallback `z9`, `z8`) and fuses it smoothly with a ~2-cell shoreline feather via `fuse_topobathymetry()`.
+- The builder looks for regional surveys, NOAA ETOPO 2022 global relief, and AWS Terrarium land elevation. AWS zooms 10, 9, and 8 provide fallback bathymetry. The blend preserves dry land and samples ocean depth in the provider datum.
 - In deep ocean basins (e.g., Mariana Trench), `origin.alt_m` is centered on the seabed (`≈ -10800 m`), keeping local `z ≈ 0` for float32 ENU precision while `bathymetry.sea_level_z = round(-origin.alt_m, 3)`.
 - For open-ocean bboxes (`ocean_fraction >= 0.90`), Overpass failures or empty vector payloads do **not** fail the build (`source_status.vector = "ocean_empty_osm"`); the builder synthesizes a `global_ocean_surface` polygon in `scene.water` at `level_z = sea_level_z`.
 - For coastal/marine bboxes with `bathymetry.has_marine == true` and `ocean_fraction > 0.05`, `global_ocean_surface` is appended if no OSM `"sea"` ring is present.
@@ -117,10 +117,12 @@ Real-world mode uses source data and cached data where available. If required da
 ## Environment / physics integration
 - `EnvironmentSpec` (backend `schemas/models.py` + frontend `types/dronelab.ts`) gains optional `real_world_scene_id: string|null`
   and `source` keeps `"real_world_map"`. `PUT /api/environments/active` with a real-world env makes the physics engine load
-  the RealWorldScene (terrain heightfield from `terrain.f32` with bicubic/bilinear sampling, extruded building prisms with
+  the RealWorldScene (terrain triangles from `terrain.f32`, extruded building prisms with
   point-in-polygon + roof height profile, tree trunks/crowns as cylinders/spheres, water surface = buoyancy zone, LiDAR rays
   hit all of the above). The preset fixtures retain the 65×65 heightfield and box colliders for benchmarks.
-- The initial aircraft altitude is 30 m above the higher of the centre terrain and sea level. Surface and dive vehicles plan a water-column start at reset. Waypoints use local ENU metres.
+- The engine resolves a default start using the selected vehicle, terrain, water depth, and nearby geometry. Surface vessels use their displacement to locate the waterline. AUVs use their pressure rating and hull clearance to choose a start depth.
+- Mission inputs use local ENU metres. Set `spawn_position` with `spawn_user_defined: true` for an authored start and provide an ordered `waypoints` array. The final item is the finish. An empty array yields an empty route. The active environment response includes `resolved_mission` with the resolved start, accepted stops, navigation path, and any validation error. Live frames include that episode's `mission_plan`.
+- Mapped inland water polygons and waterway widths participate in collision checks. A modeled lake bed is marked `bed_source: "modeled_shoreline"`. Bridge decks can support ground vehicles above water. The `marine_obstacles` array uses `BuildingSpec` geometry for simulated physical obstacles.
 
 ## Frontend render modes (user can toggle in the HUD / env panel)
 1. `photorealistic` (only when capabilities.google_photorealistic_3d): Google Photorealistic 3D Tiles streamed through our proxy
@@ -134,9 +136,9 @@ The viewport uses the Studio theme above water and water-column fog below the su
 
 A successful job returns a `scene_id`; use it to fetch the scene JSON and its terrain and imagery assets. The terrain buffer has `rows × cols` float32 values, so its expected length is `rows × cols × 4` bytes. Its first row is the southern edge; this differs from the north-up imagery. Heights are relative to `origin.alt_m`, so an absolute elevation is `origin.alt_m + local_z`. In marine scenes, the water surface may therefore have a positive local z even though its absolute elevation is near sea level.
 
-Set `prefer_marine: true` when building a coastal or offshore area. DroneLab uses the bundled USGS or GMRT survey when it covers the selection and requests the GMRT masked grid elsewhere. `bathymetry.source` records the provider, `regional_cell_m` gives the sample spacing, and `regional_coverage` gives the measured fraction of wet cells. `regional_status` distinguishes used data, absent coverage, and provider failures. `fallback_source` identifies the provider in gaps and `vertical_datum` records the datum of bundled elevations. The simulator builds the water surface and acoustic collision queries from the same grid.
+Set `prefer_marine: true` when building a coastal or offshore area. DroneLab uses bundled USGS, GMRT, or NOAA multibeam data where available and requests the GMRT masked layer elsewhere. `bathymetry.source` records the provider, `regional_cell_m` gives the sample spacing, and `regional_coverage` gives the measured fraction of wet cells. `regional_status` distinguishes used data, absent coverage, and provider failures. `fallback_source` identifies the provider in gaps and `vertical_datum` records the datum of bundled elevations. The simulator builds the water surface and acoustic collision queries from the same grid.
 
-The build request accepts `season` and defaults to `summer`. Change the season of an existing scene with `{"real_world_scene_id":"<id>","ocean_season":"winter"}` via `PUT /api/environments/active`. The active environment records the representative month and source of surface temperature, current, salinity, and waves in `source_metadata.bathymetry`. Changes to `physics` with the season unchanged retain manual values. [Marine sources and sampling](MARINE.md#terrain-seasons-and-encounters)
+The build request accepts `season` and defaults to `summer`. Change the season of the active scene with `{"real_world_scene_id":"<id>","ocean_season":"winter"}` via `PUT /api/environments/active`. The active environment records the representative month and source of surface temperature, current, salinity, and waves in `source_metadata.bathymetry`. Changes to `physics` with the season unchanged retain manual values. [Marine sources and sampling](MARINE.md#terrain-seasons-and-encounters)
 
 To refresh a scene built with an earlier elevation pipeline, build the same geographic bounds again. Updated builds receive a separate scene ID, so the original cache remains available for offline experiments.
 

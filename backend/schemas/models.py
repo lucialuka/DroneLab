@@ -308,6 +308,9 @@ class PhysicsParams(BaseModel):
     water_level_m: float = 0.0
     water_density_kgm3: float = 1025.0
     water_current_mps: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    water_visibility_m: Optional[float] = Field(None, ge=0.2, le=100, allow_inf_nan=False)
+    acoustic_clutter: Optional[float] = Field(None, ge=0, le=1, allow_inf_nan=False)
+    marine_snow: Optional[float] = Field(None, ge=0, le=1, allow_inf_nan=False)
     ground_effect_enabled: bool = True
     vortex_ring_enabled: bool = True
     physics_hz: int = 240
@@ -376,6 +379,10 @@ class WaterZoneSpec(BaseModel):
     flow_mps: List[float] = Field(default_factory=lambda: [0.8, 0.0, 0.0])
 
 
+MissionCoordinate = Annotated[float, Field(ge=-100_000, le=100_000, allow_inf_nan=False)]
+MissionPoint = Annotated[List[MissionCoordinate], Field(min_length=3, max_length=3)]
+
+
 class EnvironmentSpec(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -388,17 +395,12 @@ class EnvironmentSpec(BaseModel):
     physics: PhysicsParams = Field(default_factory=PhysicsParams)
     terrain: TerrainData = Field(default_factory=TerrainData)
     buildings: List[BuildingSpec] = Field(default_factory=list)
+    marine_obstacles: List[BuildingSpec] = Field(default_factory=list)
     trees: List[TreeSpec] = Field(default_factory=list)
     water_zones: List[WaterZoneSpec] = Field(default_factory=list)
-    waypoints: List[List[float]] = Field(
-        default_factory=lambda: [
-            [0.0, 0.0, 5.0],
-            [18.0, 12.0, 8.0],
-            [35.0, -8.0, 10.0],
-            [10.0, -20.0, 7.0],
-        ]
-    )
-    spawn_position: List[float] = Field(default_factory=lambda: [0.0, 0.0, 2.5])
+    waypoints: List[MissionPoint] = Field(default_factory=list, max_length=128)
+    spawn_position: MissionPoint = Field(default_factory=lambda: [0.0, 0.0, 2.5])
+    spawn_user_defined: bool = False
     incidents: List[IncidentSpec] = Field(default_factory=list)
     world_asset_url: Optional[str] = None
     real_world_scene_id: Optional[str] = None
@@ -554,10 +556,12 @@ class SimStateSnapshot(BaseModel):
     min_lidar_m: float = 25.0
     dist_goal_m: float = 10.0
     goal_index: int = 0
-    goal_position: List[float] = Field(default_factory=lambda: [18.0, 12.0, 8.0])
+    goal_position: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     task_completed: bool = False
     waypoints_completed: int = 0
     total_waypoints: int = 0
+    mission_has_goal: bool = False
+    mission_error: Optional[str] = None
     crashed: bool = False
     crash_reason: str = ""
     in_water: bool = False
@@ -594,6 +598,7 @@ class SimFrame(BaseModel):
     active_user_datasets: int = 0
     sim2real_latency_ms: float = 0.0
     state: SimStateSnapshot = Field(default_factory=SimStateSnapshot)
+    mission_plan: Optional[Dict[str, Any]] = None
     active_incidents: List[Dict[str, Any]] = Field(default_factory=list)
     events: List[Dict[str, Any]] = Field(default_factory=list)
     lidar_rays_world: List[List[float]] = Field(default_factory=list)
@@ -615,7 +620,7 @@ class CourseBuildRequest(BaseModel):
     max_height_m: float = 24.0
     seed: int = 42
     include_trees: bool = False
-    add_waypoints: bool = True
+    add_waypoints: bool = False
 
 
 class ParallelCollectRequest(BaseModel):

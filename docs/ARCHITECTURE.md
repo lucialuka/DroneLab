@@ -7,7 +7,7 @@ This page holds the engine, studio, and runtime map that used to sit in the root
 <!-- readme-skill:begin runtime -->
 ## Runtime pieces
 
-- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). Current desktop package version: `1.4.2`. Minimum macOS version in the packager config: `12.0.0`.
+- **`desktop/`** — Electron + TypeScript macOS app. The packaged app starts and stops its bundled engine. See [`DESKTOP.md`](DESKTOP.md). The desktop package source is at `1.4.3`. Minimum macOS version in the packager config: `12.0.0`.
 - **`backend/`** — FastAPI service. Local `./start.sh` binds it to `127.0.0.1:8420`. The desktop app uses `backend.desktop_server` on loopback, preferring port `47821`.
 - **`frontend/`** — Vite + React 19 + TypeScript + Three.js studio. Local `./start.sh` serves it at `127.0.0.1:5173` and proxies `/api` and `/ws` to port `8420`.
 - **Project Page (`lucialuka/dronelab.lucaf.me`)** — Standalone project showcase site deployed from its own repository to GitHub Pages at `https://dronelab.lucaf.me/` (with Mac auto-download at `/download/`).
@@ -79,7 +79,7 @@ Health check: `GET /api/health`. Local telemetry socket: `ws://127.0.0.1:8420/ws
 7. Deep Sea Submarine Canyon & Reef (Monterey Submarine Canyon, CA)
 8. Smart City AV & Humanoid District (Metropolitan AV District, Tokyo)
 
-Real-world builds follow [`REALWORLD_CONTRACT.md`](REALWORLD_CONTRACT.md). The backend repairs locally unsupported peaks and pits in elevation tiles before it resamples the terrain and drapes roads. The renderer and flight physics use the same saved heightfield. The backend proxies photorealistic 3D tiles when `GOOGLE_MAPS_API_KEY` is configured and keeps that key on the server.
+Real-world builds follow [`REALWORLD_CONTRACT.md`](REALWORLD_CONTRACT.md). The backend repairs locally unsupported peaks and pits in elevation tiles before it resamples the terrain and drapes roads. The renderer, ground support, seabed contacts, and range rays sample the same saved terrain triangles. The backend resolves ordered mission points into a route and publishes it through the environment API and live frames. The backend proxies photorealistic 3D tiles when `GOOGLE_MAPS_API_KEY` is configured and keeps that key on the server.
 <!-- readme-skill:end worlds -->
 
 <!-- readme-skill:begin training -->

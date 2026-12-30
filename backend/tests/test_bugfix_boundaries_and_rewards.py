@@ -421,7 +421,7 @@ def test_never_reject_start_config_headless_and_stopped_stays_parked() -> None:
             r_cfg = client.put("/api/rl/config", json=bad_fit_cfg)
             assert r_cfg.status_code == 200
 
-            # Clear waypoints & send wild hyperparams + unconnected SSH + blank model_id -> still 200 & synthesizes 3 waypoints!
+            # Non-route training still accepts an empty mission when the config needs sanitizing.
             no_wp_env = orig_env.model_copy(update={"waypoints": []})
             app.state.active_env = no_wp_env
             app.state.physics_engine.set_environment(no_wp_env)
@@ -446,9 +446,13 @@ def test_never_reject_start_config_headless_and_stopped_stays_parked() -> None:
             assert sb["execution_mode"] == "local"
             assert sb["algorithm"] == "ppo"
             assert sb["selected_model_id"] == sb["policy_type"]
-            assert len(app.state.physics_engine.env.waypoints) == 3
+            assert app.state.physics_engine.env.waypoints == []
+            assert app.state.physics_engine.mission_plan()["path"] == []
             assert sb.get("advisory_warnings")
             client.post("/api/rl/stop")
+            no_finish = client.post("/api/rl/start", json={"task": "waypoint_nav"})
+            assert no_finish.status_code == 422
+            assert "finish waypoint" in no_finish.json()["detail"]
 
             # POST /api/rl/train-headless never returns 422 on not_fit config
             r_hl = client.post(

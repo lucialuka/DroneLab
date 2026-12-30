@@ -825,10 +825,12 @@ export function buildWorldRig(
     return buildingMatCache.get(key)!
   }
 
-  for (const b of env.buildings ?? []) {
-    const sx = Math.max(0.5, b.size[0] ?? 6)
-    const sy = Math.max(0.5, b.size[1] ?? 6)
-    const sz = Math.max(0.5, b.size[2] ?? 10)
+  for (const b of [...env.buildings, ...(env.marine_obstacles ?? [])]) {
+    const marineObstacle = b.id.startsWith('seabed_')
+    const minSize = marineObstacle ? 0.05 : 0.5
+    const sx = Math.max(minSize, b.size[0] ?? 6)
+    const sy = Math.max(minSize, b.size[1] ?? 6)
+    const sz = Math.max(minSize, b.size[2] ?? 10)
     const boxGeo = new THREE.BoxGeometry(sx, sz, sy)
     const mat = getBuildingMat(b.color)
     const mesh = new THREE.Mesh(boxGeo, mat)
@@ -838,6 +840,7 @@ export function buildWorldRig(
     mesh.receiveShadow = true
     buildingGroup.add(mesh)
     buildingMeshes.push({ mesh, origMat: mat })
+    if (marineObstacle) continue
 
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), edgeMat)
     edges.position.copy(mesh.position)
@@ -948,10 +951,12 @@ export function buildWorldRig(
     opacity: 0.65,
   })
 
-  for (const b of env.buildings ?? []) {
-    const sx = Math.max(0.5, b.size[0] ?? 6)
-    const sy = Math.max(0.5, b.size[1] ?? 6)
-    const sz = Math.max(0.5, b.size[2] ?? 10)
+  for (const b of [...env.buildings, ...(env.marine_obstacles ?? [])]) {
+    const marineObstacle = b.id.startsWith('seabed_')
+    const minSize = marineObstacle ? 0.05 : 0.5
+    const sx = Math.max(minSize, b.size[0] ?? 6)
+    const sy = Math.max(minSize, b.size[1] ?? 6)
+    const sz = Math.max(minSize, b.size[2] ?? 10)
     const posX = b.position[0] ?? 0
     const posY = (b.position[2] ?? 0) + sz * 0.5
     const posZ = -(b.position[1] ?? 0)
@@ -1083,10 +1088,8 @@ export function buildWorldRig(
       child.removeFromParent()
     }
     wpRings.length = 0
-    const wpPoints: THREE.Vector3[] = []
     route.forEach((wp, idx) => {
       const pos = enuToThree(wp)
-      wpPoints.push(pos.clone())
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(1.45, 0.11, 10, 36),
         new THREE.MeshBasicMaterial({
@@ -1115,13 +1118,7 @@ export function buildWorldRig(
         ),
       )
     })
-    if (wpPoints.length >= 2) {
-      const routeLine = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(wpPoints),
-        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 }),
-      )
-      waypointGroup.add(routeLine)
-    }
+
   }
   setMissionWaypoints()
   root.add(waypointGroup)

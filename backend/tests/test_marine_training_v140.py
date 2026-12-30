@@ -20,7 +20,8 @@ def _vehicle_and_world():
 def test_submerged_hull_uses_pressure_and_added_inertia():
     robot, env = _vehicle_and_world()
     engine = PhysicsEngine(robot, env)
-    assert engine.in_water and engine.total_waypoints > 0
+    assert engine.in_water and engine.total_waypoints == 0
+    assert engine.mission_plan()["path"] == []
     sensors = engine.get_sensor_dict()
     assert sensors["gps_valid"] is False
     assert sensors["gps_pos_m"] == []

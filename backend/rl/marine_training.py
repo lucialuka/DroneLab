@@ -40,7 +40,6 @@ def marine_episode_conditions(
         "sensor_noise_scale": round(1.0 + rng.uniform(-0.30, 0.65) * difficulty, 5),
         "current_delta_mps": (rng.uniform(-1.0, 1.0, 3) * [0.32, 0.32, 0.055] * difficulty).round(5).tolist(),
         "start_yaw_rad": round(rng.uniform(-1.2, 1.2) * difficulty, 5),
-        "route_heading_rad": round(rng.uniform(-np.pi, np.pi) * difficulty, 5),
         "action_delay_ms": round(rng.uniform(0.0, 95.0) * difficulty, 2),
         "obs_delay_ms": round(rng.uniform(0.0, 155.0) * difficulty, 2),
     }

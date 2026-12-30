@@ -323,10 +323,10 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
         body: 'Flying in Denver or the Alps lowers air density ρ, demanding higher rotor RPM and more battery amps just to hover. Desert noon sunlight adds radiative heat directly to the battery and compute enclosure.',
       },
       {
-        title: 'Real-World 3D Scenes & A* Routing',
+        title: 'Real-World Scenes & Missions',
         tag: 'OSM + Photorealistic 3D',
         tone: 'emerald',
-        body: 'Choose Draw Box on the satellite map and drag between its corners. After loading the scene, open Navigation to add waypoints or compute a road-snapped route.',
+        body: 'Draw a region on the globe and build its terrain. Open Mission to choose the start and ordered stops. The last point is the finish. The same path guides training and dataset collection.',
       },
     ],
     callout: {
@@ -640,7 +640,7 @@ DRONELAB_API_URL=http://127.0.0.1:8420 \\
     callout: {
       tone: 'tip',
       title: 'Example Prompts for Lucia or External MCP Agents',
-      body: 'Try: “Select a heavy-lift hexarotor with a 6S 10000mAh Li-ion pack, set world location to Reykjavik in winter wind, validate Jetson Orin NX with a waypoint navigation reward profile, and start training.”',
+      body: 'Try: “Select a heavy-lift hexarotor with a 6S 10000mAh Li-ion pack, set world location to Reykjavik in winter wind, use Lucia to set one waypoint 25 metres east of the start, validate Jetson Orin NX, and start waypoint training.”',
     },
     action: {
       label: 'Open Lucia Copilot',

@@ -214,6 +214,9 @@ def environment_summary(e: EnvironmentSpec) -> Dict[str, Any]:
             "temperature_c": p.temperature_c,
             "water_enabled": p.water_enabled,
             "water_level_m": p.water_level_m,
+            "water_visibility_m": p.water_visibility_m,
+            "acoustic_clutter": p.acoustic_clutter,
+            "marine_snow": p.marine_snow,
             "ground_material": p.ground_material,
         },
         "buildings": len(e.buildings),
@@ -221,6 +224,7 @@ def environment_summary(e: EnvironmentSpec) -> Dict[str, Any]:
         "water_zones": len(e.water_zones),
         "waypoints": e.waypoints[:12],
         "spawn_position": e.spawn_position,
+        "spawn_user_defined": e.spawn_user_defined,
         "incidents": [
             {"id": i.id, "name": i.name, "type": i.type, "enabled": i.enabled, "trigger": i.trigger_mode}
             for i in e.incidents[:12]
@@ -693,7 +697,7 @@ async def design_environment(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str
 @tool(
     "set_physics",
     "Set environment physics",
-    "(wind_mps?: [x,y,z], turbulence_intensity?: 0..1, gravity_mps2?, air_density_kgm3?, temperature_c?, humidity_pct?, water_enabled?: bool, water_level_m?, water_current_mps?: [x,y,z], ground_material?, ground_effect_enabled?: bool, vortex_ring_enabled?: bool)",
+    "(wind_mps?: [x,y,z], turbulence_intensity?, gravity_mps2?, air_density_kgm3?, temperature_c?, humidity_pct?, water_enabled?, water_level_m?, water_current_mps?: [x,y,z], water_visibility_m?, acoustic_clutter?, marine_snow?, ground_material?, ground_effect_enabled?, vortex_ring_enabled?)",
     "Weather physics, gravity, water and ground.",
     "write",
 )
@@ -705,7 +709,10 @@ async def set_physics(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
         ("air_density_kgm3", 0.01, 1100.0),
         ("temperature_c", -80.0, 60.0),
         ("humidity_pct", 0.0, 100.0),
-        ("water_level_m", -200.0, 200.0),
+        ("water_level_m", -100_000.0, 100_000.0),
+        ("water_visibility_m", 0.2, 100.0),
+        ("acoustic_clutter", 0.0, 1.0),
+        ("marine_snow", 0.0, 1.0),
     ):
         value = _num(args, key, lo, hi)
         if value is not None:
@@ -733,21 +740,31 @@ async def set_weather(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
     return {"summary": f"Weather set to {env.weather}", "data": {"weather": env.weather}}
 
 
-@tool("set_mission", "Set mission", "(waypoints?: [[x,y,z]], spawn_position?: [x,y,z])", "Waypoints and start point.", "write")
+@tool("set_mission", "Set mission", "(waypoints?: [[east,north,up]], spawn_position?: [east,north,up], finish_position?: [east,north,up], automatic_start?: bool)",
+      "Set ordered destinations in local scene metres. The last point is the finish. An empty array clears the mission.", "write")
 async def set_mission(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
     updates: Dict[str, Any] = {}
     raw = args.get("waypoints")
     if raw is not None:
-        if not isinstance(raw, list) or not 1 <= len(raw) <= 64:
-            raise ToolError("waypoints must be a list of 1 to 64 points.")
-        updates["waypoints"] = [_vec({"waypoint": p}, "waypoint", -5000.0, 5000.0) for p in raw]
-    spawn = _vec(args, "spawn_position", -5000.0, 5000.0)
+        if not isinstance(raw, list) or len(raw) > 128:
+            raise ToolError("waypoints must be an ordered list of up to 128 points.")
+        updates["waypoints"] = [_vec({"waypoint": p}, "waypoint", -100_000.0, 100_000.0) for p in raw]
+    spawn = _vec(args, "spawn_position", -100_000.0, 100_000.0)
     if spawn is not None:
         updates["spawn_position"] = spawn
+        updates["spawn_user_defined"] = True
+    if args.get("automatic_start") is True:
+        updates["spawn_user_defined"] = False
+    finish = _vec(args, "finish_position", -100_000.0, 100_000.0)
+    if finish is not None:
+        via = updates.get("waypoints", ctx.env.waypoints[:-1])
+        updates["waypoints"] = [*via, finish]
     if not updates:
-        raise ToolError("Provide waypoints or spawn_position.")
-    env = ctx.set_env(ctx.env.model_copy(update=updates))
-    return {"summary": f"Mission has {len(env.waypoints)} waypoints", "data": {"waypoints": env.waypoints, "spawn": env.spawn_position}}
+        raise ToolError("Provide waypoints, a start, a finish, or automatic_start.")
+    env = ctx.set_env(_validated(EnvironmentSpec, {**ctx.env.model_dump(), **updates}))
+    plan = ctx.app.state.physics_engine.mission_plan()
+    return {"summary": plan["error"] or f"Mission has {len(env.waypoints)} waypoints",
+            "data": {"waypoints": env.waypoints, "spawn": plan["spawn_position"], "route_error": plan["error"]}}
 
 
 @tool(

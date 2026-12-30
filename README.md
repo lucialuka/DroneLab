@@ -14,7 +14,7 @@
 <p>
   <a href="https://dronelab-web.lucaf.me/"><img src="docs/assets/badges/studio-en.svg" alt="Live Studio: dronelab-web.lucaf.me" /></a>
   <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-universal.dmg"><img src="docs/assets/badges/macos-en.svg" alt="macOS App: Apple Silicon & Intel" /></a>
-  <img src="docs/assets/badges/robots-en.svg" alt="Robots: 104 designs" />
+  <img src="docs/assets/badges/robots-en.svg" alt="Robots: 105 designs" />
   <img src="docs/assets/badges/earth-en.svg" alt="Worlds: 3D Real Earth" />
   <img src="docs/assets/badges/lucia-en.svg" alt="AI Co-Pilot: Lucia" />
 </p>
@@ -40,11 +40,11 @@
 
 ## 🔥 Why You'll Love DroneLab
 
-- ***104 robots and aircraft*** — Start with the **Holybro X500 V2** or filter 57 families by operating environment, vehicle type, and motor or thruster count in **Device → Warehouse**. The catalog includes 36 sourced 3D meshes. Select parts in the viewport to adjust a design or import your own.
+- ***105 robots and aircraft*** — Start with the **Holybro X500 V2** or filter 58 families by operating environment, vehicle type, and motor or thruster count in **Device → Warehouse**. The catalog includes 36 sourced 3D meshes. Select parts in the viewport to adjust a design or import your own.
 
-- ***Real-World 3D Playgrounds*** — Load real terrain, local atmospheric conditions, and closed 3D buildings with roofs and courtyards. The engine models rotor response throughout each integration step and checks swept contact with thin obstacles.
+- ***Real-World 3D Playgrounds*** — Load real terrain, local atmospheric conditions, and closed 3D buildings with roofs and courtyards. A shared terrain surface drives rendering, collision, and ranging. Ground robots stop at shorelines and can cross mapped bridge decks.
 
-- ***Marine surveys and training*** — Choose from 6 surface vessels and 9 underwater vehicles. Pick a site and season on the globe to set currents and fish encounters. Inspect the USGS survey of Monterey Canyon Head in **Seafloor** view, then switch to **Orbit** to follow the vehicle. [Marine simulator guide](docs/MARINE.md)
+- ***Marine surveys and training*** — Choose from 6 surface vessels and 10 underwater vehicles. Explore measured Monterey Canyon and Challenger Deep bathymetry in **Seafloor** view. Dive training models hull pressure limits, sonar clutter, reduced visibility, and marine snow. [Marine simulator guide](docs/MARINE.md)
 
 - ***Meet Lucia, Your AI Co-Pilot*** — Skip tedious menus. Tell Lucia what you want in plain English (or Chinese), and she reshapes your robot, weather, obstacles, or training setup right beside the viewport.
 
@@ -64,7 +64,7 @@
       <img src="docs/assets/studio-device.png" alt="Device Studio and Lucia AI" width="100%" />
       <br />
       <strong>Customize Your Machine</strong><br />
-      <sub>Choose from 104 designs, click a part in the 3D Device Stage to customize it, or ask Lucia to edit your airframe.</sub>
+      <sub>Choose from 105 designs, click a part in the 3D Device Stage to customize it, or ask Lucia to edit your airframe.</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D Interactive Earth Globe" width="100%" />
@@ -96,9 +96,13 @@
 
 [Open Web Studio](https://dronelab-web.lucaf.me/) in your browser, browse the [Project Page](https://dronelab.lucaf.me/), or install the desktop app for a local simulation engine.
 
+In **World → Mission**, use the 3D picker, enter local coordinates, or ask Lucia to set a start and ordered stops. The last waypoint is the finish. Training and dataset collection use the same checked route.
+
 ### Install DroneLab for Mac
 
-**v1.4.2 community build** · macOS 12 or later · [Release notes](docs/releases/v1.4.2.md)
+**v1.4.3 source** · [Release notes](docs/releases/v1.4.3.md)
+
+**v1.4.2 published Mac build** · macOS 12 or later · [Release notes](docs/releases/v1.4.2.md)
 
 **Direct download** &nbsp; [Auto-download latest](https://dronelab.lucaf.me/download/) · [Universal DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-universal.dmg) · [Apple silicon](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-arm64.dmg) · [Intel](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-x64.dmg)
 

@@ -75,7 +75,7 @@ from backend.catalog.customizer import (
     reset_robot_customization,
 )
 from backend.local_security import LocalAppGuard
-from backend.sim_state import apply_manual_patch, apply_robot, apply_world_asset, sync_rl_env, sync_rl_robot
+from backend.sim_state import apply_environment, apply_manual_patch, apply_robot, apply_world_asset, environment_view, sync_rl_robot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("dronelab.main")
@@ -615,7 +615,7 @@ async def get_env_presets() -> Dict[str, Any]:
 
 @app.get("/api/environments/active")
 async def get_active_environment() -> Dict[str, Any]:
-    return app.state.active_env.model_dump()
+    return environment_view(app)
 
 
 @app.put("/api/environments/active")
@@ -627,30 +627,35 @@ async def set_active_environment(payload: Dict[str, Any]) -> Dict[str, Any]:
         env = found
     elif "real_world_scene_id" in payload and len(payload) <= 2 and payload["real_world_scene_id"]:
         scene_id = str(payload["real_world_scene_id"])
-        try:
-            scene = load_realworld_scene(scene_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
-        env = scene_to_environment_spec(scene)
+        current = app.state.active_env
+        if "ocean_season" in payload and current.real_world_scene_id == scene_id:
+            env = current.model_copy(deep=True)
+        else:
+            try:
+                scene = load_realworld_scene(scene_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc))
+            env = scene_to_environment_spec(scene)
     else:
-        env = EnvironmentSpec(**payload)
+        try:
+            env = EnvironmentSpec.model_validate(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     profile = (env.source_metadata or {}).get("bathymetry") or {}
-    season = payload.get("ocean_season") or (env.earth_thermal.season if env.earth_thermal else None)
+    season = payload.get("ocean_season") or profile.get("season")
     if "ocean_season" in payload and season not in ("winter", "spring", "summer", "autumn"):
         raise HTTPException(status_code=422, detail="Unknown ocean season")
     if season and isinstance(profile, dict) and season != profile.get("season"):
         apply_ocean_season(env, season)
     try:
-        app.state.physics_engine.set_environment(env)
+        apply_environment(app, env)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    app.state.active_env = env
-    sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
-    return env.model_dump()
+    return environment_view(app)
 
 
 @app.post("/api/environments/fetch-geo")
@@ -670,10 +675,8 @@ async def fetch_geo_environment(req: FetchGeoRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Real-world GIS fetch failed (no synthetic fallback): {exc}")
-    app.state.active_env = env
-    app.state.physics_engine.set_environment(env)
-    sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
-    return env.model_dump()
+    apply_environment(app, env)
+    return environment_view(app)
 
 
 @app.post("/api/environments/upload-3d")
@@ -787,43 +790,15 @@ def _build_procedural_course(req: CourseBuildRequest, current_env: EnvironmentSp
     if course in ("slalom", "corridor"):
         span = min(half - 10.0, area * 0.36)
         spawn = [-span, 0.0, _sample_course_terrain(terrain, -span, 0.0) + 4.5]
-        if course == "slalom":
-            waypoints = [
-                [round(-span, 2), 0.0, round(spawn[2], 2)],
-                [round(-0.45 * span, 2), 5.5, round(_sample_course_terrain(terrain, -0.45 * span, 5.5) + 6.0, 2)],
-                [0.0, -5.5, round(_sample_course_terrain(terrain, 0.0, -5.5) + 6.5, 2)],
-                [round(0.45 * span, 2), 5.5, round(_sample_course_terrain(terrain, 0.45 * span, 5.5) + 6.0, 2)],
-                [round(span, 2), 0.0, round(_sample_course_terrain(terrain, span, 0.0) + 5.5, 2)],
-            ]
-        else:
-            waypoints = [
-                [round(-span, 2), 0.0, round(spawn[2], 2)],
-                [round(-0.33 * span, 2), 1.8, round(_sample_course_terrain(terrain, -0.33 * span, 1.8) + 6.0, 2)],
-                [round(0.33 * span, 2), -1.8, round(_sample_course_terrain(terrain, 0.33 * span, -1.8) + 6.5, 2)],
-                [round(span, 2), 0.0, round(_sample_course_terrain(terrain, span, 0.0) + 5.5, 2)],
-            ]
     elif course == "urban_canyon":
         span = min(half - 12.0, area * 0.35)
         spawn = [-span, -2.0, _sample_course_terrain(terrain, -span, -2.0) + 5.0]
-        waypoints = [
-            [round(-span, 2), -2.0, round(spawn[2], 2)],
-            [round(-0.25 * span, 2), 0.0, round(_sample_course_terrain(terrain, -0.25 * span, 0.0) + 8.0, 2)],
-            [round(0.25 * span, 2), 0.0, round(_sample_course_terrain(terrain, 0.25 * span, 0.0) + 10.0, 2)],
-            [round(span, 2), 2.0, round(_sample_course_terrain(terrain, span, 2.0) + 8.0, 2)],
-        ]
+    elif course == "custom":
+        spawn = list(env.spawn_position)
     else:
-        spawn = list(env.spawn_position[:3]) if course == "custom" and base_env is not None else [0.0, 0.0, _sample_course_terrain(terrain, 0.0, 0.0) + 4.5]
-        if course == "custom" and len(env.waypoints) >= 2:
-            waypoints = [list(wp) for wp in env.waypoints]
-        else:
-            r_wp = min(half - 12.0, area * 0.28)
-            waypoints = [
-                [round(float(spawn[0]), 2), round(float(spawn[1]), 2), round(float(spawn[2]), 2)],
-                [round(r_wp * 0.7, 2), round(r_wp * 0.5, 2), round(_sample_course_terrain(terrain, r_wp * 0.7, r_wp * 0.5) + 7.5, 2)],
-                [round(r_wp, 2), round(-r_wp * 0.6, 2), round(_sample_course_terrain(terrain, r_wp, -r_wp * 0.6) + 8.5, 2)],
-                [round(-r_wp * 0.6, 2), round(-r_wp * 0.5, 2), round(_sample_course_terrain(terrain, -r_wp * 0.6, -r_wp * 0.5) + 7.0, 2)],
-            ]
+        spawn = [0.0, 0.0, _sample_course_terrain(terrain, 0.0, 0.0) + 4.5]
 
+    waypoints = list(env.waypoints) if course == "custom" else []
     protected_pts: List[List[float]] = [spawn] + waypoints
     buildings: List[BuildingSpec] = list(env.buildings) if (course == "custom" and req.preset_id is not None) else []
 
@@ -961,7 +936,8 @@ def _build_procedural_course(req: CourseBuildRequest, current_env: EnvironmentSp
             "buildings": buildings,
             "trees": trees,
             "spawn_position": [round(float(v), 3) for v in spawn],
-            "waypoints": waypoints if req.add_waypoints else env.waypoints,
+            "waypoints": waypoints,
+            "spawn_user_defined": course == "custom" and env.spawn_user_defined,
         }
     )
     return env
@@ -971,10 +947,8 @@ def _build_procedural_course(req: CourseBuildRequest, current_env: EnvironmentSp
 async def build_environment_course(req: CourseBuildRequest) -> Dict[str, Any]:
     current_env: EnvironmentSpec = app.state.active_env
     env = _build_procedural_course(req, current_env)
-    app.state.active_env = env
-    app.state.physics_engine.set_environment(env)
-    sync_rl_env(app.state.rl_manager, env, app.state.physics_engine)
-    return env.model_dump()
+    apply_environment(app, env)
+    return environment_view(app)
 
 
 @app.post("/api/environments/incidents/trigger")

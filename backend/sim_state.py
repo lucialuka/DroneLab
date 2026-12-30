@@ -60,6 +60,13 @@ def apply_environment(app: Any, env: EnvironmentSpec) -> EnvironmentSpec:
     return env
 
 
+def environment_view(app: Any) -> Dict[str, Any]:
+    return {
+        **app.state.active_env.model_dump(),
+        "resolved_mission": app.state.physics_engine.mission_plan(),
+    }
+
+
 def apply_world_asset(app: Any, filename: str, content: bytes) -> EnvironmentSpec:
     """Store an imported 3D world mesh and make it the active world's geometry."""
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(filename or "scene.glb").name)

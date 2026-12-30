@@ -416,6 +416,9 @@ export interface PhysicsParams {
   water_level_m: number
   water_density_kgm3: number
   water_current_mps: [number, number, number]
+  water_visibility_m?: number | null
+  acoustic_clutter?: number | null
+  marine_snow?: number | null
   ground_effect_enabled: boolean
   vortex_ring_enabled: boolean
   physics_hz: number
@@ -477,6 +480,15 @@ export interface WaterZoneSpec {
   flow_mps: [number, number, number]
 }
 
+export type MissionPoint = [number, number, number]
+
+export interface MissionPlan {
+  spawn_position: MissionPoint
+  waypoints: MissionPoint[]
+  path: MissionPoint[]
+  error: string | null
+}
+
 export interface EnvironmentSpec {
   id: string
   name: string
@@ -487,10 +499,13 @@ export interface EnvironmentSpec {
   physics: PhysicsParams
   terrain: TerrainData
   buildings: BuildingSpec[]
+  marine_obstacles?: BuildingSpec[]
   trees: TreeSpec[]
   water_zones: WaterZoneSpec[]
   waypoints: [number, number, number][]
   spawn_position: [number, number, number]
+  spawn_user_defined?: boolean
+  resolved_mission?: MissionPlan
   incidents: IncidentSpec[]
   world_asset_url?: string | null
   real_world_scene_id?: string | null
@@ -812,6 +827,7 @@ export interface SimFrame {
   battery?: BatteryTelemetry | null
   thermal?: ThermalTelemetry | null
   state: SimStateSnapshot
+  mission_plan?: MissionPlan | null
   active_incidents: ActiveIncidentRuntime[]
   events: Record<string, unknown>[]
   lidar_rays_world: number[][]

@@ -39,7 +39,8 @@ from backend.physics.control_mixer import (
 )
 from backend.physics.battery import BatteryManagementSystem
 from backend.physics.incidents import IncidentManager
-from backend.physics.marine import MarineCraft, MarineNavigationSensors, WaterSample
+from backend.physics.marine import MarineCraft, MarineNavigationSensors, WaterSample, water_optics
+from backend.physics.navigation import plan_leg
 from backend.physics.propulsion import motor_target_speed
 from backend.physics.sensors import SensorSuite, range_ray_count, range_ray_directions
 from backend.physics.thermal import ThermalModel
@@ -147,7 +148,6 @@ class PhysicsEngine:
         self._marine_sensors: Dict[str, Any] = {}
         self.marine_randomization: Dict[str, Any] = {}
         self._marine_surge = np.zeros(3)
-        self._marine_route: List[np.ndarray] = []
 
         # Dynamic state
         self.t: float = 0.0
@@ -203,7 +203,7 @@ class PhysicsEngine:
         self.task_completed: bool = False
         self.waypoints_completed: int = 0
         self.total_waypoints: int = 0
-        self._mission_targets: List[int] = []
+        self._mission_cache = None
         self._mission_cursor: int = 0
         self.crashed: bool = False
         self.crash_reason: str = ""
@@ -284,6 +284,7 @@ class PhysicsEngine:
         return 18 + self._lidar_ray_count() + extra
 
     def _rebuild_robot_cache(self) -> None:
+        self._mission_cache = None
         if self.robot.derived_metrics is None:
             self.robot = self.robot.model_copy(
                 update={"derived_metrics": compute_derived_metrics(self.robot)}
@@ -327,7 +328,9 @@ class PhysicsEngine:
         self._delayed_obs = np.zeros(self.obs_dim, dtype=np.float32)
 
     def _rebuild_env_cache(self) -> None:
-        self._building_boxes = [OrientedBox.from_building(building) for building in self.env.buildings]
+        self._mission_cache = None
+        obstacles = [*self.env.buildings, *self.env.marine_obstacles]
+        self._building_boxes = [OrientedBox.from_building(obstacle) for obstacle in obstacles]
         self._building_lower = np.array([box.lower for box in self._building_boxes]).reshape(-1, 3)
         self._building_upper = np.array([box.upper for box in self._building_boxes]).reshape(-1, 3)
         if self.env.real_world_scene_id:
@@ -485,7 +488,7 @@ class PhysicsEngine:
         )
 
     def terrain_height(self, x: float, y: float) -> float:
-        """Bilinear heightfield interpolation H(x, y), or TerrainSampler for real-world scenes."""
+        """Height on the same triangle as the renderer."""
         if self._rw_sampler is not None:
             return self._rw_sampler.height_at(x, y)
         u = (x + self._half_size) / self._cell_m
@@ -503,12 +506,12 @@ class PhysicsEngine:
         h10 = self._heights[r0, c1]
         h01 = self._heights[r1, c0]
         h11 = self._heights[r1, c1]
-        h0 = h00 * (1.0 - fu) + h10 * fu
-        h1 = h01 * (1.0 - fu) + h11 * fu
-        return float(h0 * (1.0 - fv) + h1 * fv)
+        if fu >= fv:
+            return float(h00 + fu * (h10 - h00) + fv * (h11 - h10))
+        return float(h00 + fu * (h11 - h01) + fv * (h01 - h00))
 
     def heights_at(self, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-        """Vectorized bilinear heightfield interpolation H(xs, ys), or TerrainSampler."""
+        """Vectorized heightfield triangle sampling."""
         if self._rw_sampler is not None:
             return self._rw_sampler.heights_at(xs, ys)
         xs_a = np.asarray(xs, dtype=np.float64)
@@ -526,9 +529,8 @@ class PhysicsEngine:
         h10 = self._heights[r0, c1]
         h01 = self._heights[r1, c0]
         h11 = self._heights[r1, c1]
-        h0 = h00 * (1.0 - fu) + h10 * fu
-        h1 = h01 * (1.0 - fu) + h11 * fu
-        return (h0 * (1.0 - fv) + h1 * fv).astype(np.float64)
+        return h00 + np.where(fu >= fv, fu * (h10 - h00) + fv * (h11 - h10),
+                               fu * (h11 - h01) + fv * (h01 - h00))
 
     def terrain_normal(self, x: float, y: float) -> np.ndarray:
         """Unit surface normal from central finite differences on H(x, y), or TerrainSampler."""
@@ -686,7 +688,10 @@ class PhysicsEngine:
                 water_current_mps=np.round(water.current if water.fraction > 0 else np.zeros(3), 3).tolist(),
                 hull_submerged_fraction=round(water.fraction, 4),
                 depth_rating_m=self._marine.depth_rating_m,
-                marine_route=[np.round(point, 3).tolist() for point in self._marine_route],
+                depth_rating_fraction=round(water.depth / max(1.0, self._marine.depth_rating_m), 4) if not self._marine.surface else None,
+                marine_route=[np.round(point, 3).tolist() for point in self._mission_waypoints],
+                optical_visibility_m=self._marine_sensors.get("optical_visibility_m"),
+                sonar_clutter_fraction=self._marine_sensors.get("sonar_clutter_fraction"),
                 hydrostatic_pressure_bar=round(1.01325 + water.density * g_mps2 * water.depth / 1e5, 4),
             )
         return ctx
@@ -717,114 +722,238 @@ class PhysicsEngine:
             self.t, self.marine_randomization, self.env.physics,
         )
 
-    def _marine_point(self, point: List[float], *, follow_bottom: bool = False) -> Optional[np.ndarray]:
-        assert self._marine is not None
-        x, y, z = map(float, point)
+    def _is_ground_robot(self) -> bool:
+        return self.robot.category in ("ugv_rover", "quadruped", "humanoid")
+
+    def _ground_grade_limit(self) -> float:
+        default = {"ugv_rover": 23.0, "quadruped": 36.0, "humanoid": 27.0}
+        authored = self.robot.structure_profile.get("max_slope_deg", default.get(self.robot.category, 25.0))
+        try:
+            return math.tan(math.radians(float(np.clip(float(authored), 5.0, 55.0))))
+        except (TypeError, ValueError):
+            return math.tan(math.radians(default.get(self.robot.category, 25.0)))
+
+    def _ground_water_at(self, x: float, y: float, z: float) -> bool:
         wet, level, _ = self.water_level_at(x, y)
+        if not wet:
+            return False
+        if self._rw_collision is not None:
+            deck = self._rw_collision.bridge_deck_at(x, y, z)
+            return deck is None or deck <= level + 0.04 or z - self.body_half_height < deck - 0.15
+        return self.terrain_height(x, y) < level + 0.04
+
+    def _ground_encroaches_water(self, point: np.ndarray) -> bool:
+        if not self.env.physics.water_enabled and not self.env.water_zones:
+            return False
+        x, y, z = point
+        r = self.body_radius
+        return any(self._ground_water_at(x + dx, y + dy, z) for dx, dy in
+                   ((0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)))
+
+    def _navigation_extent(self) -> tuple[float, float]:
+        return (
+            min(float(self.env.bounds_m[0]) / 2, self._half_w),
+            min(float(self.env.bounds_m[1]) / 2, self._half_h),
+        )
+
+    def _navigation_project(self, x: float, y: float, z: float, automatic: bool = False) -> np.ndarray:
         floor = self.terrain_height(x, y)
-        if self._marine.surface:
-            if not wet or level - floor < self.body_half_height + .2:
-                return None
-            offset = self._marine.waterline_offset(self.env.physics.water_density_kgm3)
-            return np.array([x, y, level + offset])
-        min_z = max(floor + max(1.5, self.body_half_height + 1.0), level - 0.9 * self._marine.depth_rating_m)
-        max_z = level - max(1.0, self.body_half_height * 2)
-        if not wet or min_z > max_z:
-            return None
-        if follow_bottom or z >= level:
-            z = floor + 5.0
-        return np.array([x, y, float(np.clip(z, min_z, max_z))])
+        wet, level, _ = self.water_level_at(x, y)
+        if self._is_ground_robot():
+            deck_reference = None if automatic else z
+            z = self._surface_height_at(x, y, deck_reference) + self.body_half_height
+        elif self._marine is not None and self._marine.surface:
+            z = level + self._marine.waterline_offset(self.env.physics.water_density_kgm3) if wet else floor
+        elif self._marine is not None and automatic and wet:
+            bottom_margin = max(0.8, self.body_half_height + 0.45)
+            rating = self._marine.depth_rating_m
+            safe_bottom = max(floor + bottom_margin, level - rating + min(20.0, 0.10 * rating))
+            safe_top = level - max(0.5, self.body_half_height + 0.2)
+            z = float(np.clip(z, safe_bottom, safe_top))
+        elif self._is_aerial_robot() and automatic:
+            surface = max(floor, level) if wet else floor
+            z = max(z, surface + max(0.7, self.body_half_height + 0.35))
+        return np.array([x, y, z], dtype=np.float64)
 
-    def _plan_marine_route(self) -> Optional[np.ndarray]:
-        self._marine_route = []
-        spawn = self._marine_point(self.env.spawn_position, follow_bottom=self._rw_sampler is not None)
-        if spawn is None and self._rw_sampler is not None:
-            # A coastal selection may be centred on shore. Search the interior
-            # deterministically for a navigable water column.
-            grid = sorted(
-                ((x, y) for x in np.linspace(-0.84, 0.84, 19) for y in np.linspace(-0.84, 0.84, 19)),
-                key=lambda xy: (xy[0] * self._half_w) ** 2 + (xy[1] * self._half_h) ** 2,
-            )
-            for x, y in grid:
-                spawn = self._marine_point([x * self._half_w, y * self._half_h, 0.0], follow_bottom=True)
-                if spawn is not None:
-                    break
-        if spawn is None:
-            return None
-        authored_waypoints = self.env.waypoints
-        if self._rw_scene is not None:
-            from backend.gis.realworld.builder import realworld_default_waypoints
+    def _navigation_point_is_clear(self, point: np.ndarray) -> bool:
+        x, y, z = map(float, point)
+        half_x, half_y = self._navigation_extent()
+        footprint = self.body_radius
+        if abs(x) + footprint > half_x or abs(y) + footprint > half_y:
+            return False
+        ground = self._is_ground_robot()
+        floor = self.terrain_height(x, y)
+        wet, level, _ = self.water_level_at(x, y)
+        if ground:
+            support = self._surface_height_at(x, y, z)
+            if abs(z - support - self.body_half_height) > 0.15:
+                return False
+            if not self._is_amphibious() and self._ground_encroaches_water(point):
+                return False
+        elif self._marine is not None:
+            if not wet or z - floor < self.body_half_height + 0.10:
+                return False
+            if self._marine.surface:
+                if abs(z - level - self._marine.waterline_offset(self.env.physics.water_density_kgm3)) > 0.3:
+                    return False
+            elif not self.body_half_height + 0.10 <= level - z <= self._marine.depth_rating_m - self.body_half_height:
+                return False
+        elif (z < max(floor, level if wet else floor) + self.body_half_height + 0.10
+              or z > float(self.env.bounds_m[2])):
+            return False
 
-            size = self._rw_scene["size_m"]
-            if authored_waypoints in (realworld_default_waypoints(size),
-                                      realworld_default_waypoints(size, max(0., self.env.physics.water_level_m))):
-                authored_waypoints = []
-        if authored_waypoints:
-            self._marine_route = [
-                point for waypoint in authored_waypoints if (point := self._marine_point(waypoint)) is not None
-            ]
-            if self._marine_route:
-                return spawn
+        radius = self.obstacle_radius_m
+        if self._building_boxes:
+            candidates = np.flatnonzero(np.all(
+                (self._building_lower <= point + radius) & (self._building_upper >= point - radius), axis=1,
+            ))
+            if any(self._building_boxes[idx].closest(point)[0] < radius for idx in candidates):
+                return False
+        if self._rw_collision is not None:
+            resolved, _, _ = self._rw_collision.resolve_sphere_contacts(point, np.zeros(3), radius)
+            if math.dist(resolved, point) > 1e-5:
+                return False
+        if self._mesh_collider is not None and self._mesh_collider.sweep_sphere_contact(
+            point + np.array([0., 0., radius]), point, radius,
+        ) is not None:
+            return False
+        return True
 
-        previous = spawn
-        for target_dist in (12.0, 24.0, 36.0):
-            direction = 0.5 * (target_dist / 12 - 1) + self.marine_randomization.get("route_heading_rad", 0.0)
-            for delta_angle in (0.0, 0.78, -0.78, 1.57, -1.57, 2.35, -2.35, math.pi):
-                angle = direction + delta_angle
-                x = float(spawn[0]) + target_dist * math.cos(angle)
-                y = float(spawn[1]) + target_dist * math.sin(angle)
-                target = self._marine_point([x, y, 0.0], follow_bottom=True)
-                if target is None:
-                    continue
-                samples = np.linspace(previous, target, max(2, math.ceil(np.linalg.norm(target[:2] - previous[:2])) + 1))
-                if all(
-                    self.water_level_at(px, py)[0] and pz >= self.terrain_height(px, py) + self.body_half_height + 0.9
-                    for px, py, pz in samples
-                ):
-                    self._marine_route.append(target)
-                    previous = target
-                    break
+    def _mission_edge_is_clear(self, start: np.ndarray, end: np.ndarray) -> bool:
+        if not self._navigation_point_is_clear(start) or not self._navigation_point_is_clear(end):
+            return False
+        ground = self._is_ground_robot()
+        distance = math.dist(start[:2], end[:2]) if ground else math.dist(start, end)
+        if distance < 1e-6:
+            return abs(float(end[2] - start[2])) < 0.15
+        spacing = min(0.85, max(0.25, self.body_radius * 0.8))
+        samples = max(1, math.ceil(distance / spacing))
+        # Long vertical legs through open water/air still test every surface height,
+        # with exact obstacle sweeps below.
+        samples = min(samples, 6000)
+        previous = start
+        grade = self._ground_grade_limit() if ground else 0.0
+        if ground and abs(float(end[2] - start[2])) > (grade + 0.16) * distance + 0.12:
+            return False
+        radius = self.obstacle_radius_m
+        for fraction in np.linspace(0.0, 1.0, samples + 1)[1:]:
+            point = start + fraction * (end - start)
+            if ground and fraction < 1:
+                point = self._navigation_project(*point)
+            if ground and abs(float(point[2] - previous[2])) > grade * math.dist(point[:2], previous[:2]) + 0.05:
+                return False
+            if fraction < 1 and not self._navigation_point_is_clear(point):
+                return False
+            if self._building_boxes:
+                lo = np.minimum(previous, point) - radius
+                hi = np.maximum(previous, point) + radius
+                for idx in np.flatnonzero(np.all((self._building_lower <= hi) & (self._building_upper >= lo), axis=1)):
+                    if sweep_sphere(previous, point, radius, self._building_boxes[idx].closest) is not None:
+                        return False
+            if self._rw_collision is not None and self._rw_collision.sweep_flat_buildings(previous, point, radius):
+                return False
+            if self._mesh_collider is not None and self._mesh_collider.sweep_sphere_contact(previous, point, radius):
+                return False
+            previous = point
+        return True
+
+    def _resolve_spawn(self) -> np.ndarray:
+        x, y, z = self.env.spawn_position
+        automatic = not self.env.spawn_user_defined
+        def at(east: float, north: float) -> np.ndarray:
+            desired_z = z
+            if automatic and self._marine is not None and not self._marine.surface:
+                wet, level, _ = self.water_level_at(east, north)
+                if wet and (self._rw_sampler is not None or z >= level):
+                    desired_z = self.terrain_height(east, north) + max(2.5, self.body_half_height + 0.8)
+            return self._navigation_project(east, north, desired_z, automatic)
+
+        spawn = at(x, y)
+        self.spawn_issue = None
+        if self._navigation_point_is_clear(spawn):
+            return spawn
+        if automatic:
+            half_x, half_y = self._navigation_extent()
+            offsets = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0)
+            for offset in offsets:
+                for direction in range(8):
+                    angle = direction * math.pi / 4
+                    px, py = x + math.cos(angle) * offset, y + math.sin(angle) * offset
+                    if abs(px) < half_x and abs(py) < half_y:
+                        candidate = at(px, py)
+                        if self._navigation_point_is_clear(candidate):
+                            return candidate
+        if self._is_ground_robot():
+            self.spawn_issue = "Choose a start on traversable dry ground or on a bridge deck."
+        elif self._marine is not None:
+            self.spawn_issue = "Choose a start in water with adequate seabed clearance and a depth within the vehicle rating."
+        else:
+            self.spawn_issue = "Choose a start above the terrain, clear of obstacles and inside the world."
         return spawn
+
+    def _prepare_mission(self, spawn: np.ndarray) -> None:
+        self._mission_nodes = []
+        self._mission_arrivals = []
+        self._mission_waypoints = []
+        self.mission_error = None
+        if self.spawn_issue:
+            self.mission_error = self.spawn_issue
+            return
+        # Resets in the same environment can reuse the planned geometry.
+        key = (tuple(spawn), tuple(tuple(point) for point in self.env.waypoints))
+        if self._mission_cache is not None and self._mission_cache[0] == key:
+            _, self._mission_nodes, self._mission_arrivals, self._mission_waypoints, self.mission_error = self._mission_cache
+            return
+        start = spawn
+        for idx, waypoint in enumerate(self.env.waypoints):
+            finish = self._navigation_project(*waypoint)
+            if not self._navigation_point_is_clear(finish):
+                self.mission_error = f"Waypoint {idx + 1} is outside the vehicle's traversable space."
+                break
+            path = plan_leg(
+                start, finish, self._navigation_extent(),
+                lambda x, y, z: self._navigation_project(x, y, z, automatic=True),
+                self._mission_edge_is_clear, max(0.65, self.body_radius * 1.5),
+            )
+            if path is None:
+                self.mission_error = f"No traversable route to waypoint {idx + 1} from the previous stop."
+                break
+            self._mission_nodes.extend(path)
+            self._mission_arrivals.extend([None] * (len(path) - 1) + [idx])
+            self._mission_waypoints.append(finish)
+            start = finish
+        if self.mission_error:
+            self._mission_nodes.clear()
+            self._mission_arrivals.clear()
+            self._mission_waypoints.clear()
+        self._mission_cache = key, self._mission_nodes, self._mission_arrivals, self._mission_waypoints, self.mission_error
+
+    def mission_plan(self) -> Dict[str, Any]:
+        return {
+            "spawn_position": self._resolved_spawn.tolist(),
+            "waypoints": [point.tolist() for point in self._mission_waypoints],
+            "path": [self._resolved_spawn.tolist(), *[point.tolist() for point in self._mission_nodes]] if self._mission_nodes else [],
+            "error": self.mission_error,
+        }
+
+    def training_issue(self, task: str) -> Optional[str]:
+        if self.mission_error:
+            return self.mission_error
+        if task == "waypoint_nav" and not self._mission_waypoints:
+            return "Add an explicit finish waypoint in World before starting waypoint navigation."
+        return None
 
     def reset(self, seed: Optional[int] = None) -> np.ndarray:
         if seed is not None:
             self._rng = np.random.default_rng(seed)
         self.t = 0.0
         self._marine_surge[:] = 0.0
-        sp = self.env.spawn_position
-        th = self.terrain_height(sp[0], sp[1])
-        marine_spawn = self._plan_marine_route() if self._marine is not None else None
-
-        if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
-            surf_z = self._surface_height_at(sp[0], sp[1], sp[2])
-            spawn_z = surf_z + self.body_half_height + 0.04
-        elif self.robot.category in ("auv_underwater", "usv_surface"):
-            spawn_z = max(th + 0.5, float(sp[2]))
-        else:
-            spawn_z = max(th + self.body_half_height + 0.5, float(sp[2]))
-
-        self.pos = marine_spawn if marine_spawn is not None else np.array([float(sp[0]), float(sp[1]), spawn_z])
-        if marine_spawn is not None and self._marine.surface:
+        self._resolved_spawn = self._resolve_spawn()
+        self._prepare_mission(self._resolved_spawn)
+        self.pos = self._resolved_spawn.copy()
+        if self._marine is not None and self._marine.surface and not self.spawn_issue:
             water = self._marine_water(self.pos, np.eye(3))
             self.pos[2] += water.level - self.water_level_at(*self.pos[:2])[1]
-        # On coastal sites the selection centre can be submerged. A ground
-        # robot needs dry land, even if open water covers less than 95%.
-        if self._rw_sampler is not None and self.robot.category in ("ugv_rover", "quadruped", "humanoid") and not self._is_amphibious():
-            wet, level, _ = self.water_level_at(*self.pos[:2])
-            if wet and self.pos[2] < level:
-                for x, y in sorted(((x, y) for x in np.linspace(-.9*self._half_w, .9*self._half_w, 31)
-                                    for y in np.linspace(-.9*self._half_h, .9*self._half_h, 31)),
-                                   key=lambda pt: (pt[0]-sp[0])**2 + (pt[1]-sp[1])**2):
-                    if not self.water_level_at(x, y)[0]:
-                        self.pos[:] = [x, y, self.terrain_height(x, y) + self.body_half_height + .04]
-                        break
-        self.spawn_issue = None
-        if self._marine and marine_spawn is None:
-            self.spawn_issue = "Choose a deeper water column or the Deep Sea Canyon preset for this marine vehicle."
-        elif self.robot.category in ("ugv_rover", "quadruped", "humanoid") and not self._is_amphibious():
-            wet, level, _ = self.water_level_at(*self.pos[:2])
-            if wet and self.pos[2] < level - .05*self.robot.dimensions_m[2]:
-                self.spawn_issue = "Ground vehicle submerged. Choose dry land or a Marine vehicle in Device."
         self.vel = np.zeros(3, dtype=np.float64)
         self.quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
         if self._marine is not None:
@@ -875,23 +1004,8 @@ class PhysicsEngine:
         self._turb_state[:] = 0.0
         self.current_wind = np.array(self.env.physics.wind_mps[:3], dtype=np.float64)
 
-        wps = self._marine_route if self._marine is not None else list(self.env.waypoints or [])
-        if len(wps) == 0:
-            self._mission_targets = []
-            self.goal_index = 0
-        elif len(wps) == 1:
-            self._mission_targets = [0]
-            self.goal_index = 0
-        else:
-            d_xy = math.hypot(float(wps[0][0]) - float(self.pos[0]), float(wps[0][1]) - float(self.pos[1]))
-            d_z = abs(float(wps[0][2]) - float(self.pos[2]))
-            if d_xy <= 2.5 and d_z <= 6.0:
-                self._mission_targets = list(range(1, len(wps)))
-                self.goal_index = 1
-            else:
-                self._mission_targets = list(range(0, len(wps)))
-                self.goal_index = 0
-        self.total_waypoints = len(self._mission_targets)
+        self.goal_index = 0
+        self.total_waypoints = len(self.env.waypoints)
         self.waypoints_completed = 0
         self.task_completed = False
         self._mission_cursor = 0
@@ -939,26 +1053,14 @@ class PhysicsEngine:
         return bool(getattr(p, "sim2real_enabled", False) or getattr(p, "use_noisy_obs", False))
 
     def current_goal(self) -> np.ndarray:
-        if self._marine is not None:
-            if self._marine_route:
-                return self._marine_route[self.goal_index % len(self._marine_route)].copy()
+        if not self._mission_nodes or self.task_completed:
             return self.pos.copy()
-        if not self.env.waypoints:
-            return np.array([15.0, 10.0, 6.0], dtype=np.float64)
-        wp = self.env.waypoints[self.goal_index % len(self.env.waypoints)]
-        goal = np.array([float(wp[0]), float(wp[1]), float(wp[2])], dtype=np.float64)
-        if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
-            goal[2] = self._surface_height_at(float(goal[0]), float(goal[1]), float(goal[2])) + self.body_half_height
-        else:
-            th = self.terrain_height(float(goal[0]), float(goal[1]))
-            if goal[2] < th + 0.4:
-                goal[2] = th + max(1.0, self.body_half_height + 0.5)
-        return goal
+        return self._mission_nodes[self._mission_cursor].copy()
 
-    def _destination_reached(self, prev_pos: np.ndarray, pos: np.ndarray, goal: np.ndarray) -> bool:
+    def _destination_reached(self, prev_pos: np.ndarray, pos: np.ndarray, goal: np.ndarray, authored: bool = True) -> bool:
         """Continuous swept segment-to-gate destination capture aligned with visual 1.45 m torus ring."""
-        capture_xy = max(2.35, 1.45 + self.body_radius + 0.55)
-        capture_z = max(2.35, 1.45 + self.body_half_height + 0.65)
+        capture_xy = float(np.clip(self.body_radius * (1.8 if authored else 0.85), 0.60 if authored else 0.35, 2.35))
+        capture_z = float(np.clip(self.body_half_height * (1.8 if authored else 0.85), 0.30, 2.35))
         if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
             p0 = prev_pos[:2] - goal[:2]
             p1 = pos[:2] - goal[:2]
@@ -966,7 +1068,8 @@ class PhysicsEngine:
             denom = float(np.dot(dp, dp))
             t = float(np.clip(-np.dot(p0, dp) / denom, 0.0, 1.0)) if denom >= 1e-12 else 0.0
             closest = p0 + t * dp
-            return float(np.dot(closest, closest)) <= capture_xy * capture_xy
+            z_at_closest = float(prev_pos[2] + t * (pos[2] - prev_pos[2]))
+            return abs(z_at_closest - goal[2]) <= capture_z and float(closest @ closest) <= capture_xy ** 2
 
         inv_r = np.array([1.0 / capture_xy, 1.0 / capture_xy, 1.0 / capture_z], dtype=np.float64)
         u0 = (prev_pos - goal) * inv_r
@@ -1513,25 +1616,57 @@ class PhysicsEngine:
             self.contact_count += 1
             self.contact_impulse_n_s += float(np.linalg.norm(dv_n)) * self.total_mass
 
+        # Stop a dry-land vehicle at the shoreline before integrating a fall into the lake.
+        if (self._is_ground_robot() and not self._is_amphibious()
+                and (p.water_enabled or self.env.water_zones) and not self.crashed):
+            if prev_pos is None:
+                shore_hit = self._ground_encroaches_water(self.pos)
+                last_dry = self.pos
+            else:
+                last_dry = prev_pos
+                shore_hit = False
+                count = max(1, math.ceil(math.dist(prev_pos[:2], self.pos[:2]) / 0.35))
+                for i in range(1, count + 1):
+                    point = prev_pos + (i / count) * (self.pos - prev_pos)
+                    if self._ground_encroaches_water(point):
+                        shore_hit = True
+                        break
+                    last_dry = point
+            if shore_hit:
+                self.pos = last_dry.copy()
+                self.vel[:] = 0.0
+                self.crashed = True
+                self.crash_reason = "water_entry"
+                events.append({"kind": "crash", "reason": self.crash_reason})
+
         # 1. Terrain / bridge deck contact with Coulomb static/dynamic friction
         is_aerial = self._is_aerial_robot()
         px, py, pz = float(self.pos[0]), float(self.pos[1]), float(self.pos[2])
         raw_th = self.terrain_height(px, py)
-        th = self._surface_height_at(px, py, pz)
+        th = self._surface_height_at(px, py, pz) if self._marine is None else raw_th
         hull_clearance = self.body_half_height
+        contact_x, contact_y = px, py
         if self._marine is not None:
-            up_body = _quat_to_rotmat(self.quat)[2]
-            hull_clearance = float(np.linalg.norm(up_body * self._marine.half_axes))
+            orientation = _quat_to_rotmat(self.quat)
+            axes = orientation * self._marine.half_axes
+            hull_clearance = float(np.linalg.norm(axes[2]))
+            offsets = 0.72 * np.stack((axes[:, 0], -axes[:, 0], axes[:, 1], -axes[:, 1]))
+            xs, ys = px + offsets[:, 0], py + offsets[:, 1]
+            support = self.heights_at(xs, ys) - offsets[:, 2] + hull_clearance * math.sqrt(1 - 0.72 ** 2)
+            index = int(np.argmax(support))
+            if support[index] > th + hull_clearance:
+                th = float(support[index] - hull_clearance)
+                contact_x, contact_y = float(xs[index]), float(ys[index])
         min_z = th + hull_clearance
         if self.pos[2] <= min_z:
-            if abs(th - raw_th) > 0.25:
+            if self._marine is None and abs(th - raw_th) > 0.25:
                 eps = 0.5
                 dhdx = (self._surface_height_at(px + eps, py, pz) - self._surface_height_at(px - eps, py, pz)) / (2.0 * eps)
                 dhdy = (self._surface_height_at(px, py + eps, pz) - self._surface_height_at(px, py - eps, pz)) / (2.0 * eps)
                 n = np.array([-dhdx, -dhdy, 1.0], dtype=np.float64)
                 n /= max(1e-9, float(np.linalg.norm(n)))
             else:
-                n = self.terrain_normal(px, py)
+                n = self.terrain_normal(contact_x, contact_y)
             vn = float(np.dot(self.vel, n))
             impact_speed = max(0.0, -vn)
             v_t = self.vel - np.dot(self.vel, n) * n
@@ -1539,7 +1674,7 @@ class PhysicsEngine:
             tilt_rad = self._body_tilt_rad()
             self.pos[2] = min_z
             self.grounded = True
-            if self._marine is not None and impact_speed > 1.5 and not self.crashed:
+            if self._marine is not None and impact_speed > 0.75 and not self.crashed:
                 self.crashed = True
                 self.crash_reason = "hard_seabed_contact"
                 events.append({"kind": "crash", "reason": self.crash_reason})
@@ -1603,6 +1738,13 @@ class PhysicsEngine:
             self.crashed = True
             self.crash_reason = "hull_depth_limit"
             events.append({"kind": "crash", "reason": self.crash_reason})
+        if (self._marine is not None and prev_pos is not None and not over_w and not self.crashed
+                and self.water_level_at(*prev_pos[:2])[0]):
+            self.pos = prev_pos.copy()
+            self.vel[:] = 0.0
+            self.crashed = True
+            self.crash_reason = "shoreline_grounding"
+            events.append({"kind": "crash", "reason": self.crash_reason})
         if self.in_water and not self._is_amphibious() and not self.crashed:
             if self.robot.category in ("ugv_rover", "quadruped", "humanoid"):
                 sub_depth = float(w_lvl - self.pos[2])
@@ -1629,9 +1771,11 @@ class PhysicsEngine:
         def building_response(box: OrientedBox, normal: np.ndarray) -> None:
             vn = float(self.vel @ normal)
             was_crashed = self.crashed
-            if not was_crashed and (vn < (-1.0 if is_aerial else -2.2) or (is_aerial and np.linalg.norm(self.vel) >= 1.5)):
+            seabed_obstacle = box.id.startswith("seabed_")
+            if not was_crashed and (seabed_obstacle or vn < (-1.0 if is_aerial else -2.2)
+                                    or (is_aerial and np.linalg.norm(self.vel) >= 1.5)):
                 self.crashed = True
-                self.crash_reason = f"building_collision ({box.id})"
+                self.crash_reason = f"{'seabed_obstacle_contact' if seabed_obstacle else 'building_collision'} ({box.id})"
                 events.append({"kind": "crash", "reason": self.crash_reason})
             _apply_sphere_impulse(normal, vn, 0.0 if was_crashed else 0.25)
             if was_crashed and is_aerial:
@@ -1932,18 +2076,14 @@ class PhysicsEngine:
                     lo = np.where(m_below, lo, mid)
                 ranges[any_hit] = np.minimum(ranges[any_hit], np.maximum(0.05, hi))
 
-        # 2. Vectorized OBB buildings (additive on both synthetic and real-world scenes)
-        if self.env.buildings:
-            n_b = len(self.env.buildings)
-            bx = np.array([float(b.position[0]) for b in self.env.buildings], dtype=np.float64)
-            by = np.array([float(b.position[1]) for b in self.env.buildings], dtype=np.float64)
-            bz = np.array([float(b.position[2]) for b in self.env.buildings], dtype=np.float64)
-            hx = np.array([max(0.5, float(b.size[0])) * 0.5 for b in self.env.buildings], dtype=np.float64)
-            hy = np.array([max(0.5, float(b.size[1])) * 0.5 for b in self.env.buildings], dtype=np.float64)
-            hz = np.array([max(0.5, float(b.size[2])) for b in self.env.buildings], dtype=np.float64)
-            thetas = np.array([float(getattr(b, "rotation_y", 0.0) or 0.0) for b in self.env.buildings], dtype=np.float64)
-            c_th = np.cos(thetas)
-            s_th = np.sin(thetas)
+        # 2. Cast against the same box extents as contact resolution.
+        if self._building_boxes:
+            n_b = len(self._building_boxes)
+            centers = np.array([box.center for box in self._building_boxes])
+            hx, hy, hz = np.array([box.half_extent for box in self._building_boxes]).T
+            bx, by, bz = centers.T
+            c_th = np.array([box.rotation[0, 0] for box in self._building_boxes])
+            s_th = np.array([box.rotation[1, 0] for box in self._building_boxes])
 
             dx_o = self.pos[0] - bx
             dy_o = self.pos[1] - by
@@ -1963,7 +2103,7 @@ class PhysicsEngine:
             tx2 = (hx[None, :] - ox_l[None, :]) * inv_rx
             ty1 = (-hy[None, :] - oy_l[None, :]) * inv_ry
             ty2 = (hy[None, :] - oy_l[None, :]) * inv_ry
-            tz1 = (bz[None, :] - oz_l) * inv_rz
+            tz1 = ((bz - hz)[None, :] - oz_l) * inv_rz
             tz2 = ((bz + hz)[None, :] - oz_l) * inv_rz
 
             tmin = np.maximum(0.05, np.maximum(np.minimum(tx1, tx2), np.maximum(np.minimum(ty1, ty2), np.minimum(tz1, tz2))))
@@ -2205,7 +2345,14 @@ class PhysicsEngine:
             self._marine_sensors = self._marine_navigation.measure(
                 self.t, self.pos, self.vel, rotation, water, agl, self.lidar_ranges,
                 self._lidar_max_range(), float(self.env.physics.gravity_mps2), noise,
+                clutter=(self.env.physics.acoustic_clutter if self.env.physics.acoustic_clutter is not None
+                         else 0.17 if water.level - th > 200 else 0.36),
+                bottom_slope=1.0 - float(self.terrain_normal(*self.pos[:2])[2]),
+                self_noise=float(np.mean(np.abs(self.actuator_outputs) ** 2)),
             )
+            if submerged:
+                lights = float(self.robot.structure_profile.get("camera_lights_m", 8.0 if self.robot.sensors.camera_enabled else 0.0))
+                self._marine_sensors.update(water_optics(self.env.physics, water.depth, water.level - th, lights))
         return self.get_sensor_dict()
 
     def get_sensor_dict(self) -> Dict[str, Any]:
@@ -2331,6 +2478,8 @@ class PhysicsEngine:
             self._rk4_substep(sub_dt, self.current_wind, cmds)
             total_prop_power += self._last_propulsion_power_w
             self._resolve_contacts(sub_dt, prev_substep_pos)
+            if self.crash_reason in ("water_entry", "shoreline_grounding", "hull_depth_limit"):
+                break
 
         # Inverted low-altitude crash & hard arena OOB safety check for aerial robots
         if self._is_aerial_robot() and not self.crashed:
@@ -2434,46 +2583,32 @@ class PhysicsEngine:
                     }
                 )
 
-        # Advance mission sequentially and complete cleanly without wrapping to origin
-        if not self.crashed and not self.task_completed and self._mission_targets:
+        # Only authored stops count as arrivals. Generated path nodes guide motion around obstacles.
+        if not self.crashed and not self.task_completed and self._mission_nodes:
             goal = self.current_goal()
-            if self._destination_reached(pos_before, self.pos, goal):
-                reached_idx = self.goal_index
-                self.waypoints_completed += 1
+            arrival_index = self._mission_arrivals[self._mission_cursor]
+            if self._destination_reached(pos_before, self.pos, goal, arrival_index is not None):
                 self._mission_cursor += 1
-                if self._mission_cursor < len(self._mission_targets):
-                    self.goal_index = self._mission_targets[self._mission_cursor]
-                    self._last_events.append(
-                        {
-                            "kind": "waypoint_reached",
-                            "reached_index": reached_idx,
-                            "distance_to_reached_m": round(float(np.linalg.norm(self.pos - goal)), 3),
-                            "goal_index": self.goal_index,
-                            "waypoints_completed": self.waypoints_completed,
-                            "total_waypoints": self.total_waypoints,
-                        }
-                    )
+                distance_to_reached = round(math.dist(self.pos, goal), 3)
+                if arrival_index is None:
+                    self._last_events.append({
+                        "kind": "route_node_reached", "distance_to_reached_m": distance_to_reached,
+                    })
                 else:
-                    self.task_completed = True
-                    self._last_events.append(
-                        {
-                            "kind": "waypoint_reached",
-                            "reached_index": reached_idx,
-                            "distance_to_reached_m": round(float(np.linalg.norm(self.pos - goal)), 3),
-                            "goal_index": reached_idx,
-                            "waypoints_completed": self.waypoints_completed,
-                            "total_waypoints": self.total_waypoints,
-                            "final": True,
-                        }
-                    )
-                    self._last_events.append(
-                        {
-                            "kind": "task_completed",
-                            "waypoints_completed": self.waypoints_completed,
-                            "total_waypoints": self.total_waypoints,
-                            "sim_time_s": round(self.t, 3),
-                        }
-                    )
+                    self.waypoints_completed += 1
+                    self.task_completed = self.waypoints_completed == self.total_waypoints
+                    self.goal_index = min(arrival_index + 1, self.total_waypoints - 1)
+                    self._last_events.append({
+                        "kind": "waypoint_reached", "reached_index": arrival_index,
+                        "distance_to_reached_m": distance_to_reached, "goal_index": self.goal_index,
+                        "waypoints_completed": self.waypoints_completed, "total_waypoints": self.total_waypoints,
+                        "final": self.task_completed,
+                    })
+                    if self.task_completed:
+                        self._last_events.append({
+                            "kind": "task_completed", "waypoints_completed": self.waypoints_completed,
+                            "total_waypoints": self.total_waypoints, "sim_time_s": round(self.t, 3),
+                        })
 
         # Append trajectory point
         pt = [round(float(x), 3) for x in self.pos]
@@ -2554,6 +2689,8 @@ class PhysicsEngine:
             agl = (float(self.pos[2]) - th) / 20.0
             lidar_norm = self.lidar_ranges / max(1.0, self._lidar_max_range())
 
+        if not self._mission_nodes or self.task_completed:
+            rel_goal = np.zeros(3)
         wind_obs = np.zeros(3, dtype=np.float64) if self._hide_wind_in_obs else (self.current_wind / 15.0)
         if self._marine is not None and self._marine.surface:
             flow = self._marine_sensors.get("water_current_mps", [0., 0., 0.])
@@ -2561,7 +2698,7 @@ class PhysicsEngine:
         elif self._marine is not None:
             depth = self._marine_sensors.get("pressure_depth_m")
             wind_obs = np.array([
-                min(4.0, float(depth or 0.0) / 40.0),
+                min(4.0, float(depth or 0.0) / max(40.0, self._marine.depth_rating_m / 4.0)),
                 float(self._marine_sensors.get("dvl_bottom_lock", False)),
                 float(depth is not None),
             ])
@@ -2624,6 +2761,8 @@ class PhysicsEngine:
             "task_completed": self.task_completed,
             "waypoints_completed": self.waypoints_completed,
             "total_waypoints": self.total_waypoints,
+            "mission_has_goal": bool(self._mission_nodes) and not self.task_completed,
+            "mission_error": self.mission_error,
             "crashed": self.crashed,
             "crash_reason": self.crash_reason,
             "in_water": self.in_water,
@@ -2675,6 +2814,7 @@ class PhysicsEngine:
             bc_loss=round(float(bc_loss), 6),
             sim2real_latency_ms=round(float(self.last_action_delay_ms + self.last_obs_delay_ms), 3),
             state=snapshot,
+            mission_plan=self.mission_plan(),
             active_incidents=[i.to_dict() for i in self.incidents.active],
             events=list(self._last_events),
             lidar_rays_world=self.lidar_rays_world,

@@ -42,7 +42,7 @@ def test_shipped_rotor_axes_intersect_metric_airframe(robots, rid):
 
 def test_marine_roster_and_surface_equilibrium(robots):
     fleet = [r for r in robots.values() if r.control_mode == "auv_wrench"]
-    assert sum(r.category == "auv_underwater" for r in fleet) == 9
+    assert sum(r.category == "auv_underwater" for r in fleet) == 10
     assert sum(r.category == "usv_surface" for r in fleet) == 6
     for robot in fleet:
         env = get_preset_by_id("deep_sea_trench")
@@ -147,11 +147,11 @@ def test_offline_monterey_surface_bottom_and_flight(monkeypatch, tmp_path, robot
     glider = PhysicsEngine(robots["slocum_g3"], env)
     drone = PhysicsEngine(robots["px4_vision"], env)
     assert abs(boat.pos[2]-bathy["sea_level_z"]) < .2
-    assert glider.pos[2] - glider.terrain_height(0,0) == pytest.approx(5.)
-    assert glider.get_sensor_dict()["dvl_altitude_m"] == pytest.approx(5., abs=.3)
+    assert glider.pos[2] - glider.terrain_height(0,0) == pytest.approx(2.5)
+    assert glider.get_sensor_dict()["dvl_altitude_m"] == pytest.approx(2.5, abs=.3)
     assert drone.pos[2] > bathy["sea_level_z"]
     for craft in (boat,glider):
-        assert craft.total_waypoints and craft.spawn_issue is None
+        assert craft.total_waypoints == 0 and craft.spawn_issue is None
     ground = PhysicsEngine(next(r for r in robots.values() if r.category=="ugv_rover" and
                                not r.structure_profile.get("amphibious")), env)
-    assert ground.spawn_issue and "Ground vehicle submerged" in ground.spawn_issue
+    assert ground.spawn_issue and "dry ground" in ground.spawn_issue

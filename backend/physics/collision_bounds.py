@@ -48,7 +48,8 @@ class OrientedBox:
 
     @classmethod
     def from_building(cls, building):
-        half = 0.5 * np.maximum(0.5, building.size[:3])
+        floor = 0.05 if building.id.startswith("seabed_") else 0.5
+        half = 0.5 * np.maximum(floor, building.size[:3])
         center = np.array(building.position[:3], dtype=float)
         center[2] += half[2]
         c, s = math.cos(building.rotation_y), math.sin(building.rotation_y)

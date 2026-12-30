@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from backend.gis.ocean import marine_incidents, ocean_conditions
+from backend.gis.seafloor import seabed_obstacles
 from backend.gis.earth_thermal import resolve_earth_thermal_offline
 from backend.schemas.models import (
     BuildingSpec,
@@ -102,7 +103,6 @@ def _alpine_canyon() -> EnvironmentSpec:
         buildings=buildings,
         trees=trees,
         water_zones=[WaterZoneSpec(id="alpine_river", center=[0.0, 0.0], size=[26.0, 200.0], level_m=-0.3, kind="river", flow_mps=[0.0, 1.8, 0.0])],
-        waypoints=[[0.0, -18.0, 6.0], [6.0, 5.0, 8.5], [10.0, 28.0, 11.0], [-14.0, 16.0, 9.0]],
         spawn_position=[0.0, -18.0, 4.5],
         incidents=[
             IncidentSpec(id="eagle_intercept", name="Alpine Eagle Strike", type="bird_strike", enabled=True, trigger_mode="random_interval", trigger_value=14.0, spawn_offset_m=[16.0, 6.0, 3.0], velocity_mps=[-12.0, -3.0, -0.5], mass_kg=0.9, radius_m=0.5),
@@ -155,7 +155,6 @@ def _urban_skyscrapers() -> EnvironmentSpec:
         terrain=td,
         buildings=buildings,
         trees=trees,
-        waypoints=[[-8.0, -2.0, 8.0], [10.0, 12.0, 14.0], [8.0, -12.0, 12.0], [-10.0, 14.0, 18.0]],
         spawn_position=[-8.0, -2.0, 6.0],
         incidents=[
             IncidentSpec(id="dropped_bottle", name="Dropped Rooftop Bottle", type="dropped_object", enabled=True, trigger_mode="manual", spawn_offset_m=[0.5, 0.5, 10.0], velocity_mps=[0.0, 0.0, -2.0], mass_kg=0.7, radius_m=0.25),
@@ -198,7 +197,6 @@ def _pine_forest() -> EnvironmentSpec:
         ),
         terrain=td,
         trees=trees,
-        waypoints=[[0.0, 0.0, 5.5], [22.0, 14.0, 6.5], [14.0, -24.0, 7.0], [-24.0, -8.0, 6.0]],
         spawn_position=[0.0, 0.0, 4.5],
         incidents=[
             IncidentSpec(id="canopy_gust", name="Canopy Crosswind Burst", type="wind_gust", enabled=True, trigger_mode="random_interval", trigger_value=11.0, gust_mps=[7.5, 5.5, -1.5], duration_s=3.5),
@@ -237,7 +235,6 @@ def _industrial_warehouse() -> EnvironmentSpec:
         ),
         terrain=td,
         buildings=buildings,
-        waypoints=[[-7.0, -2.0, 3.8], [7.0, 12.0, 4.5], [7.0, -14.0, 3.8], [-22.0, 0.0, 4.2]],
         spawn_position=[-7.0, -2.0, 3.2],
         incidents=[
             IncidentSpec(id="crane_arm", name="Moving Gantry Crane", type="moving_obstacle", enabled=True, trigger_mode="time_s", trigger_value=1.0, spawn_offset_m=[10.0, 0.0, 0.5], velocity_mps=[0.0, 3.8, 0.0], mass_kg=60.0, radius_m=1.2, duration_s=120.0),
@@ -284,7 +281,6 @@ def _coastal_harbor() -> EnvironmentSpec:
         terrain=td,
         buildings=buildings,
         water_zones=[WaterZoneSpec(id="harbor_sea", center=[48.0, 0.0], size=[145.0, 220.0], level_m=0.0, kind="ocean", flow_mps=[0.6, 1.1, 0.0])],
-        waypoints=[[12.0, 0.0, 6.0], [34.0, 20.0, 8.0], [32.0, -22.0, 7.0], [-10.0, 12.0, 9.0]],
         spawn_position=[12.0, 0.0, 5.5],
         source_metadata={"bathymetry": {
             "has_marine": True, "domain": "coastal", "sea_level_z": 0.,
@@ -332,7 +328,6 @@ def _mojave_range() -> EnvironmentSpec:
         ),
         terrain=td,
         buildings=buildings,
-        waypoints=[[0.0, 0.0, 10.0], [38.0, 26.0, 16.0], [45.0, -32.0, 14.0], [-36.0, 24.0, 12.0]],
         spawn_position=[0.0, 0.0, 6.0],
         incidents=[
             IncidentSpec(id="ballistic_tracer", name="Ballistic Projectile Test", type="projectile_bullet", enabled=True, trigger_mode="manual", spawn_offset_m=[28.0, 2.0, 0.5], velocity_mps=[-48.0, -3.0, 0.6], mass_kg=0.06, radius_m=0.16, duration_s=2.5),
@@ -351,10 +346,10 @@ def _deep_sea_trench() -> EnvironmentSpec:
         axis_x = 18.0 * math.sin(y * 0.025)
         d = abs(x - axis_x)
         t = min(1.0, max(0.0, (d - 14.0) / 56.0))
-        shelf_to_trench = -48.0 + 42.0 * (t ** 0.72)
+        shelf_to_trench = -48.0 + 41.0 * (t ** 0.72)
         terrace = 1.5 * math.sin(t * math.pi * 4.0) * (1.0 - 0.35 * t)
         ridge = 1.6 * math.sin(x * 0.055) * math.cos(y * 0.048) + 0.9 * math.cos((x - y) * 0.09)
-        return max(-48.0, min(-6.0, shelf_to_trench + terrace + ridge))
+        return shelf_to_trench + terrace + ridge * (1 - 0.55 * t)
 
     td, arr = _make_terrain(g, size, h)
     obstacles = [
@@ -425,6 +420,7 @@ def _deep_sea_trench() -> EnvironmentSpec:
         ),
         terrain=td,
         buildings=obstacles,
+        marine_obstacles=seabed_obstacles(size, size, 0.0, 36.798, 43, lambda x, y: _sample_height(arr, size, x, y)),
         trees=[],
         water_zones=[
             WaterZoneSpec(
@@ -435,12 +431,6 @@ def _deep_sea_trench() -> EnvironmentSpec:
                 kind="ocean",
                 flow_mps=[0.35, -0.2, 0.0],
             )
-        ],
-        waypoints=[
-            [0.0, -25.0, -14.0],
-            [6.0, 4.0, -22.0],
-            [-6.0, 38.0, -28.0],
-            [18.0, 62.0, -18.0],
         ],
         spawn_position=[0.0, -25.0, -14.0],
         incidents=[
@@ -473,9 +463,10 @@ def _deep_sea_trench() -> EnvironmentSpec:
             "bathymetry": {
                 "has_marine": True,
                 "sea_level_z": 0.0,
-                "min_depth_m": 6.0,
+                "min_depth_m": -td.max_height_m,
+                "mean_depth_m": round(float(-arr.mean()), 3),
                 "water_conditions_source": "Canyon preset",
-                "max_depth_m": 48.0,
+                "max_depth_m": -td.min_height_m,
                 "ocean_fraction": 1.0,
                 "domain": "marine",
             }
@@ -566,13 +557,6 @@ def _metropolis_av_district() -> EnvironmentSpec:
         terrain=td,
         buildings=buildings,
         trees=trees,
-        waypoints=[
-            [0.0, -52.0, 1.0],
-            [0.0, 0.0, 1.0],
-            [38.0, 0.0, 1.0],
-            [38.0, 44.0, 1.0],
-            [-38.0, 44.0, 1.0],
-        ],
         spawn_position=[0.0, -52.0, 1.0],
         incidents=[
             IncidentSpec(

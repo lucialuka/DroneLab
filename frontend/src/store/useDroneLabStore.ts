@@ -3,7 +3,6 @@ import { api, registerStopRLHooks } from '@/lib/api'
 import { isFixtureModeEnabled, realworldApi } from '@/lib/realworldApi'
 import { API_BASE, apiUrl } from '@/lib/runtimeConfig'
 import { FIXTURE_SCENE_ID } from '@/realworld/fixtures/demoScene'
-import { buildRoadGraph, findRoadRouteAStar } from '@/realworld/routing'
 import {
   DEFAULT_RANKED_RL_MODELS,
   DEFAULT_REWARD_PROFILES,
@@ -278,12 +277,7 @@ export const DEFAULT_ENV: EnvironmentSpec = {
   buildings: [],
   trees: [],
   water_zones: [],
-  waypoints: [
-    [0, 0, 5],
-    [18, 12, 8],
-    [35, -8, 10],
-    [10, -20, 7],
-  ],
+  waypoints: [],
   spawn_position: [0, 0, 2.5],
   incidents: [],
   weather: 'clear',
@@ -482,9 +476,8 @@ export interface DroneLabState {
   showCollisionOverlay: boolean
   showRoadLabels: boolean
   navToolActive: boolean
-  navSnapToRoads: boolean
+  navPlacement: 'start' | 'waypoint' | 'finish'
   navWaypointAglM: number
-  plannedRoadRoute: [number, number, number][]
   googleAttributions: string[]
   realWorldBuildJob: RealWorldBuildJobState | null
 
@@ -563,14 +556,15 @@ export interface DroneLabState {
   toggleCollisionOverlay: () => void
   toggleRoadLabels: () => void
   setNavToolActive: (active: boolean) => void
-  setNavSnapToRoads: (snap: boolean) => void
+  setNavPlacement: (mode: 'start' | 'waypoint' | 'finish') => void
+  placeMissionPoint: (wp: [number, number, number]) => Promise<void>
   setNavWaypointAglM: (agl: number) => void
   setGoogleAttributions: (attributions: string[]) => void
   addWaypoint: (wp: [number, number, number]) => Promise<void>
   moveWaypoint: (index: number, wp: [number, number, number]) => Promise<void>
   removeWaypoint: (index: number) => Promise<void>
   clearWaypoints: () => Promise<void>
-  planRoadRoute: () => Promise<{ distanceM: number; roadNames: string[]; snapped: boolean }>
+  reorderWaypoint: (from: number, to: number) => Promise<void>
 
   setRobot: (robot: RobotSpec) => void
   saveRobot: (robot: RobotSpec) => Promise<RobotSpec>
@@ -651,6 +645,7 @@ const INITIAL_HARDWARE_VALIDATION: HardwareRealismValidationWithFit =
   })
 
 let robotSaveQueue: Promise<unknown> = Promise.resolve()
+let environmentSaveQueue: Promise<unknown> = Promise.resolve()
 
 export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   activeStage: 'device',
@@ -671,9 +666,8 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   showCollisionOverlay: false,
   showRoadLabels: false,
   navToolActive: false,
-  navSnapToRoads: true,
-  navWaypointAglM: 25,
-  plannedRoadRoute: [],
+  navPlacement: 'waypoint',
+  navWaypointAglM: 0,
   googleAttributions: [],
   realWorldBuildJob: null,
 
@@ -797,7 +791,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
           ? 'seafloor' : get().cameraMode === 'seafloor' ? 'orbit' : get().cameraMode,
         realWorldTerrain: heights,
         realWorldRenderMode: 'reconstructed',
-        plannedRoadRoute: [],
         googleAttributions: [],
         env,
         metricsHistory: [],
@@ -811,14 +804,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     const spanX = scene.size_m[0] || 1000
     const spanY = scene.size_m[1] || 1000
     const maxBoundZ = Math.max(250, Math.ceil((scene.terrain.max_z || 0) + 180))
-    const wpRadius = Math.min(spanX, spanY) * 0.22
-
-    const defaultWaypoints: [number, number, number][] = [
-      [0, 0, spawnZ],
-      [Number((wpRadius * 0.8).toFixed(1)), Number((wpRadius * 0.5).toFixed(1)), spawnZ + 5],
-      [Number((-wpRadius * 0.6).toFixed(1)), Number((wpRadius * 0.7).toFixed(1)), spawnZ + 8],
-    ]
-
     const curEnv = get().env
     const nextEnv: EnvironmentSpec = {
       ...curEnv,
@@ -839,7 +824,10 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         location_name: scene.name,
       },
       spawn_position: [0, 0, spawnZ],
-      waypoints: defaultWaypoints,
+      waypoints: [],
+      spawn_user_defined: false,
+      marine_obstacles: scene.marine_obstacles ?? [],
+      resolved_mission: undefined,
       terrain: {
         grid_size: 2,
         size_m: Math.max(spanX, spanY),
@@ -855,7 +843,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     set({
       realWorldScene: scene,
       realWorldTerrain: heights,
-      plannedRoadRoute: [],
       googleAttributions: [],
       env: nextEnv,
     })
@@ -868,7 +855,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       cameraMode: get().cameraMode === 'seafloor' ? 'orbit' : get().cameraMode,
       realWorldScene: null,
       realWorldTerrain: null,
-      plannedRoadRoute: [],
       googleAttributions: [],
       navToolActive: false,
     }),
@@ -1018,108 +1004,51 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   toggleCollisionOverlay: () => set((s) => ({ showCollisionOverlay: !s.showCollisionOverlay })),
   toggleRoadLabels: () => set((s) => ({ showRoadLabels: !s.showRoadLabels })),
   setNavToolActive: (navToolActive) => set({ navToolActive }),
-  setNavSnapToRoads: (navSnapToRoads) => set({ navSnapToRoads }),
-  setNavWaypointAglM: (agl) => set({ navWaypointAglM: Math.max(2, Math.min(300, agl)) }),
+  setNavPlacement: (navPlacement) => set({ navPlacement }),
+  placeMissionPoint: async (wp) => {
+    const { navPlacement, env, addWaypoint, setSpawnPosition, saveEnv } = get()
+    if (navPlacement === 'start') {
+      await setSpawnPosition(wp, true)
+      set({ navPlacement: 'waypoint', navToolActive: false })
+    } else if (navPlacement === 'finish') {
+      const waypoints = [...env.waypoints, wp]
+      await saveEnv({ ...env, waypoints })
+      set({ navPlacement: 'waypoint', navToolActive: false })
+    } else {
+      await addWaypoint(wp)
+    }
+  },
+  setNavWaypointAglM: (agl) => set({ navWaypointAglM: Math.max(0, Math.min(300, agl)) }),
   setGoogleAttributions: (googleAttributions) => set({ googleAttributions }),
 
   addWaypoint: async (wp) => {
-    const cur = get().env
-    const nextEnv: EnvironmentSpec = {
-      ...cur,
-      waypoints: [...(cur.waypoints ?? []), wp],
-    }
-    set({ env: nextEnv })
-    try {
-      await get().saveEnv(nextEnv)
-    } catch {
-      // keep local state if backend offline
-    }
+    const { env, saveEnv } = get()
+    await saveEnv({ ...env, waypoints: [...env.waypoints, wp] })
   },
 
   moveWaypoint: async (index, wp) => {
-    const cur = get().env
-    const list = [...(cur.waypoints ?? [])]
-    if (index < 0 || index >= list.length) return
-    list[index] = wp
-    const nextEnv: EnvironmentSpec = { ...cur, waypoints: list }
-    set({ env: nextEnv })
-    try {
-      await get().saveEnv(nextEnv)
-    } catch {
-      // keep local state
-    }
+    const { env, saveEnv } = get()
+    if (index < 0 || index >= env.waypoints.length) return
+    await saveEnv({ ...env, waypoints: env.waypoints.map((point, i) => i === index ? wp : point) })
   },
 
   removeWaypoint: async (index) => {
-    const cur = get().env
-    const list = (cur.waypoints ?? []).filter((_, i) => i !== index)
-    const nextEnv: EnvironmentSpec = { ...cur, waypoints: list }
-    set({ env: nextEnv, plannedRoadRoute: list.length < 2 ? [] : get().plannedRoadRoute })
-    try {
-      await get().saveEnv(nextEnv)
-    } catch {
-      // keep local state
-    }
+    const { env, saveEnv } = get()
+    await saveEnv({ ...env, waypoints: env.waypoints.filter((_, i) => i !== index) })
   },
 
   clearWaypoints: async () => {
-    const cur = get().env
-    const nextEnv: EnvironmentSpec = { ...cur, waypoints: [] }
-    set({ env: nextEnv, plannedRoadRoute: [] })
-    try {
-      await get().saveEnv(nextEnv)
-    } catch {
-      // keep local state
-    }
+    const { env, saveEnv } = get()
+    await saveEnv({ ...env, waypoints: [] })
   },
 
-  planRoadRoute: async () => {
-    const { realWorldScene, env, navWaypointAglM } = get()
-    const wps = env.waypoints ?? []
-    if (!realWorldScene || wps.length === 0) {
-      return { distanceM: 0, roadNames: [], snapped: false }
-    }
-
-    const graph = buildRoadGraph(realWorldScene.roads ?? [])
-    const anchors: [number, number, number][] =
-      wps.length === 1 ? [env.spawn_position ?? [0, 0, navWaypointAglM], wps[0]] : wps
-
-    const combined: [number, number, number][] = []
-    const allNames = new Set<string>()
-    let totalDistance = 0
-    let anySnapped = false
-
-    for (let i = 0; i < anchors.length - 1; i++) {
-      const seg = findRoadRouteAStar(graph, anchors[i], anchors[i + 1], navWaypointAglM)
-      totalDistance += seg.distanceM
-      if (seg.snapped) anySnapped = true
-      seg.roadNames.forEach((n) => allNames.add(n))
-      for (let j = 0; j < seg.points.length; j++) {
-        if (i > 0 && j === 0) continue
-        combined.push(seg.points[j])
-      }
-    }
-
-    // Save planned waypoints to backend (cap at 48 waypoints if huge road polyline)
-    let savedWps = combined
-    if (combined.length > 48) {
-      const step = (combined.length - 1) / 47
-      savedWps = Array.from({ length: 48 }, (_, idx) => combined[Math.round(idx * step)])
-    }
-
-    const nextEnv: EnvironmentSpec = { ...env, waypoints: savedWps }
-    set({ plannedRoadRoute: combined, env: nextEnv })
-    try {
-      await get().saveEnv(nextEnv)
-    } catch {
-      // allow offline mode
-    }
-
-    return {
-      distanceM: totalDistance,
-      roadNames: Array.from(allNames),
-      snapped: anySnapped,
-    }
+  reorderWaypoint: async (from, to) => {
+    const { env, saveEnv } = get()
+    if (from === to || from < 0 || to < 0 || from >= env.waypoints.length || to >= env.waypoints.length) return
+    const waypoints = [...env.waypoints]
+    const [moved] = waypoints.splice(from, 1)
+    waypoints.splice(to, 0, moved)
+    await saveEnv({ ...env, waypoints })
   },
 
   setRobot: (robot) => set({ robot }),
@@ -1134,7 +1063,11 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
         metricsHistory: [],
         evalPolicy: { active: false, artifact_path: null, policy_type: null },
       }))
-      get().refreshControlStatus().catch(() => {})
+      const activeEnvironment = get().env
+      void api.getActiveEnv().then((loaded) => {
+        if (robotSaveQueue === save && get().env === activeEnvironment) set({ env: loaded })
+      }).catch(() => {})
+      void get().refreshControlStatus().catch(() => {})
     }
     return saved
   },
@@ -1143,14 +1076,20 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
 
   setEnv: (env) => set({ env }),
   saveEnv: async (env) => {
-    set({ env })
-    const saved = await api.updateActiveEnv(env)
-    set({
-      env: saved,
-      metricsHistory: [],
-      evalPolicy: { active: false, artifact_path: null, policy_type: null },
-    })
-    get().refreshControlStatus().catch(() => {})
+    const draft = { ...env, resolved_mission: undefined }
+    set({ env: draft })
+    if (isFixtureModeEnabled()) return draft
+    const save = environmentSaveQueue.catch(() => {}).then(() => api.updateActiveEnv(draft))
+    environmentSaveQueue = save
+    const saved = await save
+    if (environmentSaveQueue === save && get().env === draft) {
+      set({
+        env: saved,
+        metricsHistory: [],
+        evalPolicy: { active: false, artifact_path: null, policy_type: null },
+      })
+      void get().refreshControlStatus().catch(() => {})
+    }
     return saved
   },
   setPresets: (presets) => set({ presets }),
@@ -1160,7 +1099,6 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     set({
       realWorldScene: null,
       realWorldTerrain: null,
-      plannedRoadRoute: [],
       googleAttributions: [],
       navToolActive: false,
       env: built,
@@ -1229,15 +1167,11 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
     const nextEnv: EnvironmentSpec = {
       ...cur,
       spawn_position: pos,
+      spawn_user_defined: true,
+      resolved_mission: undefined,
     }
     set({ env: nextEnv })
-    if (persist) {
-      try {
-        await get().saveEnv(nextEnv)
-      } catch {
-        // keep local state
-      }
-    }
+    if (persist) await get().saveEnv(nextEnv)
   },
 
   setRLConfig: (rlConfig) => set({ rlConfig }),
@@ -1561,7 +1495,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
   },
   resetLocalSimStateImmediate: (resetSnapshot) => {
     const { env, robot, simFrame } = get()
-    const spawn = env.spawn_position ?? [0, 0, 2.5]
+    const spawn = env.resolved_mission?.spawn_position ?? env.spawn_position ?? [0, 0, 2.5]
     const cleanState: SimStateSnapshot = resetSnapshot ?? {
       t: 0,
       position: [spawn[0] ?? 0, spawn[1] ?? 0, spawn[2] ?? 2.5],
@@ -1579,7 +1513,7 @@ export const useDroneLabStore = create<DroneLabState>((set, get) => ({
       min_lidar_m: robot.sensors.lidar_max_range_m ?? 25,
       dist_goal_m: 0,
       goal_index: 0,
-      goal_position: env.waypoints?.[0] ?? [0, 0, 5],
+      goal_position: env.resolved_mission?.waypoints[0] ?? spawn,
       crashed: false,
       crash_reason: '',
       in_water: false,

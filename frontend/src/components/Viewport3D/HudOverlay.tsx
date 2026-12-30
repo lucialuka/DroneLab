@@ -13,6 +13,8 @@ import { GlassButton } from '@/components/liquid-glass'
 import { api } from '@/lib/api'
 import { realworldApi } from '@/lib/realworldApi'
 import { enuToGeodetic, geodeticToEnu } from '@/realworld/geo'
+import { defaultMissionClearance, isGroundRobot, missionPointFromSurface } from '@/realworld/mission'
+import { makeTerrainSampler } from '@/realworld/terrainMesh'
 import { computePathDistanceM } from '@/realworld/routing'
 import { useDroneLabStore } from '@/store/useDroneLabStore'
 import type { CameraMode, DebugGizmos, EnvironmentSpec, RobotSpec, ShaderMode, SimFrame } from '@/types/dronelab'
@@ -442,20 +444,18 @@ export function HudOverlay({
   const toggleRoadLabels = useDroneLabStore((s) => s.toggleRoadLabels)
   const navToolActive = useDroneLabStore((s) => s.navToolActive)
   const setNavToolActive = useDroneLabStore((s) => s.setNavToolActive)
-  const navSnapToRoads = useDroneLabStore((s) => s.navSnapToRoads)
-  const setNavSnapToRoads = useDroneLabStore((s) => s.setNavSnapToRoads)
+  const navPlacement = useDroneLabStore((s) => s.navPlacement)
+  const setNavPlacement = useDroneLabStore((s) => s.setNavPlacement)
   const navWaypointAglM = useDroneLabStore((s) => s.navWaypointAglM)
   const setNavWaypointAglM = useDroneLabStore((s) => s.setNavWaypointAglM)
   const googleAttributions = useDroneLabStore((s) => s.googleAttributions)
-  const addWaypoint = useDroneLabStore((s) => s.addWaypoint)
+  const placeMissionPoint = useDroneLabStore((s) => s.placeMissionPoint)
   const removeWaypoint = useDroneLabStore((s) => s.removeWaypoint)
   const clearWaypoints = useDroneLabStore((s) => s.clearWaypoints)
-  const planRoadRoute = useDroneLabStore((s) => s.planRoadRoute)
 
   const [navDrawerOpen, setNavDrawerOpen] = useState(false)
   const [navAddressQuery, setNavAddressQuery] = useState('')
   const [navSearching, setNavSearching] = useState(false)
-  const [planningRoute, setPlanningRoute] = useState(false)
   const [navStatus, setNavStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
   const [sshPollSnapshot, setSshPollSnapshot] = useState<Record<string, unknown> | null>(null)
   const [hudEvent, setHudEvent] = useState<{
@@ -641,7 +641,8 @@ export function HudOverlay({
     activeStage === 'device' ? 'STUDIO' : isRealWorld ? 'REAL-WORLD' : activeStage === 'world' ? 'WORLD' : 'MODEL'
 
   const waypoints = env.waypoints ?? []
-  const totalRouteDistM = useMemo(() => computePathDistanceM(waypoints), [waypoints])
+  const path = env.resolved_mission?.path
+  const totalRouteDistM = useMemo(() => computePathDistanceM(path ?? []), [path])
 
   const handleAddressToWaypoint = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -655,19 +656,19 @@ export function HudOverlay({
         return
       }
       const hit = results[0]
-      const [east, north] = geodeticToEnu(hit.lat, hit.lon, realWorldScene.origin.alt_m, realWorldScene.origin)
-      const halfX = (realWorldScene.size_m[0] || 1000) * 0.55
-      const halfY = (realWorldScene.size_m[1] || 1000) * 0.55
-      if (Math.abs(east) > halfX || Math.abs(north) > halfY) {
-        setNavStatus({
-          kind: 'error',
-          text: `Outside loaded area: ${hit.display_name.split(',')[0]} (${Math.round(Math.hypot(east, north))}m from center)`,
-        })
+      const [east, north] = geodeticToEnu(hit.lat, hit.lon, 0, { ...realWorldScene.origin, alt_m: 0 })
+      const [width, height] = realWorldScene.size_m
+      if (Math.abs(east) > width * 0.5 || Math.abs(north) > height * 0.5) {
+        setNavStatus({ kind: 'error', text: 'This location is outside the loaded scene.' })
         return
       }
-      await addWaypoint([Number(east.toFixed(1)), Number(north.toFixed(1)), navWaypointAglM])
+      const terrain = useDroneLabStore.getState().realWorldTerrain
+      if (!terrain) return
+      const { cols, rows } = realWorldScene.terrain
+      const surface = makeTerrainSampler(terrain, cols, rows, width, height)(east, north)
+      await placeMissionPoint(missionPointFromSurface(robot, env, east, north, surface, navWaypointAglM))
       setNavAddressQuery('')
-      setNavStatus({ kind: 'info', text: `Added waypoint: ${hit.display_name.split(',')[0]}` })
+      setNavStatus({ kind: 'info', text: hit.display_name.split(',')[0] })
     } catch (err) {
       setNavStatus({
         kind: 'error',
@@ -675,29 +676,6 @@ export function HudOverlay({
       })
     } finally {
       setNavSearching(false)
-    }
-  }
-
-  const handlePlanRoadRoute = async () => {
-    setPlanningRoute(true)
-    setNavStatus(null)
-    try {
-      const res = await planRoadRoute()
-      if (res.snapped) {
-        setNavStatus({
-          kind: 'info',
-          text: `A* route: ${(res.distanceM / 1000).toFixed(2)} km${res.roadNames.length ? ` via ${res.roadNames.slice(0, 2).join(', ')}` : ''}`,
-        })
-      } else {
-        setNavStatus({ kind: 'info', text: 'Direct route computed (no nearby road edges).' })
-      }
-    } catch (err) {
-      setNavStatus({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setPlanningRoute(false)
     }
   }
 
@@ -960,175 +938,75 @@ export function HudOverlay({
                 ))}
               </div>
 
-              {/* Navigation Popover Trigger */}
-              <button
-                type="button"
-                onClick={() => setNavDrawerOpen((o) => !o)}
-                className={`pointer-events-auto cursor-pointer rounded-full border px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap backdrop-blur-md transition-colors duration-150 ${
-                  navDrawerOpen || navToolActive
-                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                    : 'border-white/12 bg-panel/80 text-white/80 hover:border-white/25 hover:text-white'
-                }`}
-              >
-                Navigation ({waypoints.length})
-              </button>
+
             </div>
           </div>
         )}
       </div>
 
-      {/* Navigation Popover Drawer (anchored safely inside top-right viewport area without colliding with telemetry) */}
-      {isRealWorld && navDrawerOpen && realWorldScene && (
-        <div className="pointer-events-auto absolute top-3 right-3 z-30 flex max-h-[calc(100%-24px)] w-[308px] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-white/[0.12] bg-panel/95 p-3.5 shadow-2xl backdrop-blur-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold text-white">Real-World Navigation</span>
-            <button
-              type="button"
-              onClick={() => setNavDrawerOpen(false)}
-              className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors duration-150 hover:text-white"
-            >
-              ✕
-            </button>
+      {activeStage !== 'device' && <button
+        type="button"
+        onClick={() => {
+          setNavDrawerOpen(!navDrawerOpen)
+          if (navDrawerOpen) setNavToolActive(false)
+        }}
+        className="studio-hud-glass pointer-events-auto absolute top-[7.25rem] right-3 rounded-full border border-white/12 px-2.5 py-1 text-[11px] font-semibold text-white"
+      >Mission{waypoints.length > 0 ? ` (${waypoints.length})` : ''}</button>}
+      {activeStage !== 'device' && navDrawerOpen && (
+        <div className="pointer-events-auto absolute top-3 right-3 z-30 flex max-h-[calc(100%-24px)] w-[298px] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-white/15 bg-panel/95 p-3.5 shadow-xl">
+          <div className="flex items-center justify-between text-xs font-semibold text-white">
+            <span>Mission</span>
+            <button type="button" aria-label="Close mission panel" onClick={() => {
+              setNavToolActive(false)
+              setNavDrawerOpen(false)
+            }}>✕</button>
           </div>
-
-          {/* Click-to-add & AGL */}
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setNavToolActive(!navToolActive)}
-              className={`flex-1 cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors duration-150 ${
-                navToolActive
-                  ? 'border-emerald-400/50 bg-emerald-500/18 text-emerald-200'
-                  : 'border-white/12 bg-white/[0.04] text-neutral-300 hover:bg-white/10'
-              }`}
-            >
-              {navToolActive ? '● Click 3D Map: ON' : 'Click 3D Map to Add'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setNavSnapToRoads(!navSnapToRoads)}
-              className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors duration-150 ${
-                navSnapToRoads
-                  ? 'border-cyan-400/50 bg-cyan-500/18 text-cyan-200'
-                  : 'border-white/12 bg-white/[0.04] text-neutral-400'
-              }`}
-            >
-              A* Snap
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-300">
-            <span>Waypoint AGL</span>
-            <input
-              type="range"
-              min={5}
-              max={150}
-              step={1}
-              value={navWaypointAglM}
-              onChange={(e) => setNavWaypointAglM(Number(e.target.value))}
-              className="h-1 flex-1 cursor-pointer accent-emerald-400"
-            />
-            <span className="w-10 text-right font-mono text-emerald-300">{navWaypointAglM}m</span>
-          </div>
-
-          {/* Address-to-Waypoint Search */}
-          <form onSubmit={handleAddressToWaypoint} className="flex gap-1.5">
-            <input
-              type="text"
-              value={navAddressQuery}
-              onChange={(e) => setNavAddressQuery(e.target.value)}
-              placeholder="Address or lat,lon → Waypoint"
-              className="studio-input h-7 flex-1 text-[11px]"
-            />
-            <GlassButton
-              type="submit"
-              size="sm"
-              material="tinted"
-              disabled={navSearching}
-              className="h-7 bg-[#0891b2] px-2.5 text-[10px] text-[#fff]"
-            >
-              {navSearching ? '…' : '+ Add'}
-            </GlassButton>
-          </form>
-
-          {/* Route Actions */}
           <div className="flex items-center gap-1.5">
-            <GlassButton
-              size="sm"
-              material="tinted"
-              disabled={planningRoute || waypoints.length === 0}
-              onClick={handlePlanRoadRoute}
-              className="flex-1 bg-[#047857] text-[11px] text-[#fff]"
-            >
-              {planningRoute ? 'Routing…' : 'Plan A* Road Route'}
-            </GlassButton>
-            <GlassButton
-              size="sm"
-              material="tinted"
-              disabled={waypoints.length === 0}
-              onClick={() => {
-                setNavStatus(null)
-                clearWaypoints()
-              }}
-              className="bg-danger-soft px-2.5 text-[11px] text-rose-200"
-            >
-              Clear
+            <select value={navPlacement} aria-label="Mission point type" onChange={(e) => setNavPlacement(e.target.value as typeof navPlacement)}
+              className="studio-input h-7 min-w-0 flex-1 text-xs">
+              <option value="start">Start</option>
+              <option value="waypoint">Waypoint</option>
+              <option value="finish">Finish</option>
+            </select>
+            <GlassButton size="sm" material="tinted" onClick={() => setNavToolActive(!navToolActive)}>
+              {navToolActive ? 'Cancel picking' : 'Pick in 3D'}
             </GlassButton>
           </div>
-
-          {/* Panel-local inline status/error feedback */}
-          {navStatus && (
-            <div
-              role="status"
-              className={`rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
-                navStatus.kind === 'error'
-                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
-                  : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200'
-              }`}
-            >
-              {navStatus.text}
-            </div>
+          {!isGroundRobot(robot) && robot.category !== 'usv_surface' && (
+            <label className="flex items-center justify-between gap-2 text-xs text-neutral-300">
+              {robot.category === 'auv_underwater' ? 'Seabed clearance' : 'Height above surface'}
+              <input type="number" min={0} max={300} step="0.5"
+                placeholder={`Auto ${defaultMissionClearance(robot).toFixed(1)}`}
+                value={navWaypointAglM || ''} onChange={(e) => setNavWaypointAglM(Number(e.target.value))}
+                className="studio-input h-7 w-24 text-xs" />
+            </label>
           )}
-
-          {/* Waypoint List */}
-          <div className="flex items-center justify-between border-t border-white/10 pt-2 text-[10px] text-neutral-400">
-            <span>Waypoints ({waypoints.length})</span>
-            <span className="font-mono text-cyan-300">
-              Total {(totalRouteDistM / 1000).toFixed(2)} km
-            </span>
-          </div>
-          <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-            {waypoints.map((wp, idx) => {
-              const [lat, lon] = enuToGeodetic(wp[0], wp[1], wp[2], realWorldScene.origin)
-              return (
-                <div
-                  key={`${idx}_${wp[0]}_${wp[1]}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px]"
-                >
-                  <div className="min-w-0 font-mono">
-                    <span className="mr-1.5 font-bold text-cyan-300">W{idx + 1}</span>
-                    <span className="text-neutral-200">
-                      {lat.toFixed(4)}, {lon.toFixed(4)}
-                    </span>
-                    <span className="ml-1.5 text-emerald-300">{wp[2].toFixed(0)}m</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => removeWaypoint(idx)}
-                    className="cursor-pointer rounded px-1 text-rose-300 transition-colors duration-150 hover:bg-rose-500/20"
-                    aria-label={`Remove waypoint ${idx + 1}`}
-                  >
-                    ✕
-                  </button>
-                </div>
-              )
-            })}
-            {waypoints.length === 0 && (
-              <div className="py-3 text-center text-[11px] text-neutral-500">
-                Enable click-to-add or search an address above.
-              </div>
-            )}
-          </div>
+          {realWorldScene && <form onSubmit={handleAddressToWaypoint} className="flex gap-1.5">
+            <input aria-label="Address or coordinates" value={navAddressQuery} onChange={(e) => setNavAddressQuery(e.target.value)}
+              placeholder="Address or lat, lon" className="studio-input h-7 min-w-0 flex-1 text-xs" />
+            <GlassButton type="submit" size="sm" material="tinted" disabled={navSearching}>Place</GlassButton>
+          </form>}
+          {(env.resolved_mission?.error || navStatus) && <p role="status"
+            className={`text-xs ${env.resolved_mission?.error || navStatus?.kind === 'error' ? 'text-rose-300' : 'text-cyan-200'}`}>
+            {env.resolved_mission?.error ?? navStatus?.text}
+          </p>}
+          {waypoints.length > 0 && <div className="border-t border-white/10 pt-2">
+            {Boolean(path?.length) && <p className="mb-1 text-xs text-cyan-200">{totalRouteDistM.toFixed(1)} m planned path</p>}
+            <ol className="flex max-h-36 flex-col gap-1 overflow-y-auto">
+              {waypoints.map((point, index) => {
+                const coordinate = realWorldScene
+                  ? enuToGeodetic(...point, realWorldScene.origin).slice(0, 2).map((value) => value.toFixed(5)).join(', ')
+                  : point.map((value) => value.toFixed(1)).join(', ')
+                return <li key={index} className="flex items-center justify-between text-[11px] text-neutral-200">
+                  <span>{index === waypoints.length - 1 ? 'Finish' : `Via ${index + 1}`} · {coordinate}</span>
+                  <button type="button" aria-label={`Remove waypoint ${index + 1}`} className="text-rose-300"
+                    onClick={() => void removeWaypoint(index).catch((err) => setNavStatus({ kind: 'error', text: String(err) }))}>✕</button>
+                </li>
+              })}
+            </ol>
+            <button type="button" className="mt-1 text-xs text-rose-300"
+              onClick={() => void clearWaypoints().catch((err) => setNavStatus({ kind: 'error', text: String(err) }))}>Clear waypoints</button>
+          </div>}
         </div>
       )}
 

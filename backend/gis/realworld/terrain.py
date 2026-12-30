@@ -14,7 +14,8 @@ from PIL import Image
 from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, median_filter, rank_filter, zoom as nd_zoom
 
 from backend.gis.realworld.bathymetry import (
-    GMRT_SOURCE, SURVEY_LABELS, bundled_survey, fetch_gmrt_grid, sample_gmrt_grid,
+    ETOPO_SOURCE, GMRT_SOURCE, SURVEY_LABELS, bundled_survey, fetch_etopo_grid,
+    fetch_gmrt_grid, sample_gmrt_grid,
 )
 from backend.gis.realworld.geo import (
     bbox_center,
@@ -40,7 +41,7 @@ def decode_terrarium_png(png_bytes: bytes) -> np.ndarray:
 
 
 class TerrainSampler:
-    """Fast bilinear/bicubic height & normal sampler over a local ENU float32 terrain grid.
+    """Sample the same terrain triangles used by the 3D renderer.
 
     Grid layout (per contract):
     - shape = (rows, cols)
@@ -93,7 +94,9 @@ class TerrainSampler:
         h01 = float(self.heights[r0, c1])
         h10 = float(self.heights[r1, c0])
         h11 = float(self.heights[r1, c1])
-        return (h00 * (1.0 - fc) + h01 * fc) * (1.0 - fr) + (h10 * (1.0 - fc) + h11 * fc) * fr
+        if fc >= fr:
+            return h00 + fc * (h01 - h00) + fr * (h11 - h01)
+        return h00 + fc * (h11 - h10) + fr * (h10 - h00)
 
     def heights_at(self, xs: np.ndarray, ys: np.ndarray, bicubic: bool = False) -> np.ndarray:
         """Vectorized height sampling for arrays of local ENU (xs, ys)."""
@@ -113,14 +116,22 @@ class TerrainSampler:
         h01 = self.heights[r0, c1]
         h10 = self.heights[r1, c0]
         h11 = self.heights[r1, c1]
-        return ((h00 * (1.0 - fc) + h01 * fc) * (1.0 - fr) + (h10 * (1.0 - fc) + h11 * fc) * fr).astype(np.float64)
+        return h00 + np.where(
+            fc >= fr,
+            fc * (h01 - h00) + fr * (h11 - h01),
+            fc * (h11 - h10) + fr * (h10 - h00),
+        )
 
     def normal_at(self, x: float, y: float) -> np.ndarray:
-        """Unit surface normal at local ENU (x, y) via central finite differences."""
-        eps_x = max(0.25, self.dx * 0.5)
-        eps_y = max(0.25, self.dy * 0.5)
-        dhdx = (self.height_at(x + eps_x, y) - self.height_at(x - eps_x, y)) / (2.0 * eps_x)
-        dhdy = (self.height_at(x, y + eps_y) - self.height_at(x, y - eps_y)) / (2.0 * eps_y)
+        """Unit normal of the contacting terrain triangle at ENU (x, y)."""
+        v, u = self._xy_to_rc(x, y)
+        row, col = min(self.rows - 2, int(v)), min(self.cols - 2, int(u))
+        a, b = self.heights[row, col:col + 2]
+        c, d = self.heights[row + 1, col:col + 2]
+        if u - col >= v - row:
+            dhdx, dhdy = (b - a) / self.dx, (d - b) / self.dy
+        else:
+            dhdx, dhdy = (d - c) / self.dx, (c - a) / self.dy
         n = np.array([-dhdx, -dhdy, 1.0], dtype=np.float64)
         return n / max(1e-9, float(np.linalg.norm(n)))
 
@@ -280,8 +291,8 @@ async def _fetch_bathymetry_mosaic(
     return None
 
 
-def _center_height_bilinear(arr: np.ndarray) -> float:
-    """Bilinearly sample the exact geometric center (local ENU 0,0) of a (rows, cols) grid."""
+def _center_height(arr: np.ndarray) -> float:
+    """Sample the centre on the diagonal shared by the scene's terrain triangles."""
     rows, cols = arr.shape
     v = 0.5 * float(rows - 1)
     u = 0.5 * float(cols - 1)
@@ -295,7 +306,9 @@ def _center_height_bilinear(arr: np.ndarray) -> float:
     h01 = float(arr[r0, c1])
     h10 = float(arr[r1, c0])
     h11 = float(arr[r1, c1])
-    return (h00 * (1.0 - fc) + h01 * fc) * (1.0 - fr) + (h10 * (1.0 - fc) + h11 * fc) * fr
+    if fc >= fr:
+        return h00 + fc * (h01 - h00) + fr * (h11 - h01)
+    return h00 + fc * (h11 - h10) + fr * (h10 - h00)
 
 
 def fuse_topobathymetry(
@@ -308,6 +321,7 @@ def fuse_topobathymetry(
     regional_grid: Optional[Tuple[np.ndarray, list[float]]] = None,
     regional_source: str = GMRT_SOURCE,
     regional_vertical_datum: str | None = None,
+    global_source: str = "aws_terrarium_global_bathy",
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Fuse high-resolution land DEM with z10/z9/z8 global bathymetry using a ~2-cell shoreline feather.
 
@@ -329,11 +343,9 @@ def fuse_topobathymetry(
         land_marine = land < -0.25
         marine_mask = bathy_marine | land_marine
 
-        deep_target = np.where(
-            bathy_marine & land_marine,
-            np.minimum(land, bathy),
-            np.where(bathy_marine, bathy, land),
-        )
+        # The dedicated global grid carries the ocean datum. In coastal
+        # shallows, keep negative high-resolution samples where it has land.
+        deep_target = np.where(bathy_marine, bathy, land)
 
         if np.any(marine_mask):
             if np.all(marine_mask):
@@ -346,7 +358,7 @@ def fuse_topobathymetry(
             fused = np.where(marine_mask, land * (1.0 - weight) + deep_target * weight, land)
         else:
             fused = land.copy()
-        source = "aws_terrarium_global_bathy"
+        source = global_source
     else:
         fused = land.copy()
         source = "aws_terrarium_topo_only"
@@ -371,7 +383,7 @@ def fuse_topobathymetry(
                 weight = weight * weight * (3.0 - 2.0 * weight)
                 weight = np.where(fused < -0.25, weight, 1.0)
                 fused[regional_cells] += weight[regional_cells] * (surveyed[regional_cells] - fused[regional_cells])
-    origin_alt_m = _center_height_bilinear(fused)
+    origin_alt_m = _center_height(fused)
     sea_level_z = round(-origin_alt_m, 3)
 
     ocean_mask = fused < -0.25
@@ -448,6 +460,8 @@ def fuse_topobathymetry(
             vertical_datum=regional_vertical_datum,
             fallback_source=fallback_source if np.any(ocean_mask & ~regional_cells) else None,
         )
+    elif source == ETOPO_SOURCE:
+        meta["vertical_datum"] = "EGM2008"
     return fused, meta
 
 
@@ -490,52 +504,65 @@ async def build_terrain(
     progress_cb: Optional[Callable[[float, str], None]] = None,
     prefer_marine: bool = False,
 ) -> Tuple[TerrainSampler, float, Dict[str, Any], str]:
-    """Fetch AWS Terrarium tiles + global z10 bathymetry, fuse topobathymetry, and return TerrainSampler.
-
-    Raises RuntimeError if no high-res zoom level can be fetched (NO synthetic fallback).
-    Bathymetry fetch failure degrades gracefully to land-only elevation.
-    Returns (sampler, origin_alt_m, terrain_meta_dict, source_status).
-    """
+    """Build one local heightfield from land, global relief, and survey data."""
     width_m, height_m = bbox_size_m(south, west, north, east)
     clat, clon = bbox_center(south, west, north, east)
     rows, cols = _grid_dims(width_m, height_m, terrain_cell_m)
     dx = width_m / float(cols - 1)
     dy = height_m / float(rows - 1)
     zoom_candidates = _select_terrain_zooms(south, west, north, east)
+    bbox = (south, west, north, east)
+    shape = (rows, cols)
     last_error: Optional[str] = None
+    local_survey = bundled_survey(*bbox)
+    regional_source = local_survey.source if local_survey else GMRT_SOURCE
+    vertical_datum = local_survey.vertical_datum if local_survey else "GMRT sea level"
+
+    def finish(land, global_grid, survey, global_source, label, status):
+        fused, bathy = fuse_topobathymetry(
+            land, global_grid, center_lat=clat, center_lon=clon, cell_m=(dx, dy),
+            regional_grid=survey, regional_source=regional_source,
+            regional_vertical_datum=vertical_datum, global_source=global_source,
+        )
+        if prefer_marine and not bathy["has_marine"]:
+            raise RuntimeError("Bathymetry returned no usable water column. Select an offshore area or retry the build.")
+        if bathy["has_marine"] or prefer_marine:
+            bathy["regional_status"] = (
+                "used" if bathy["source"] == regional_source else "no_coverage" if survey is not None else "unavailable"
+            )
+        if bathy["source"] == regional_source:
+            label = f"{SURVEY_LABELS[regional_source]} + {label}" if label else SURVEY_LABELS[regional_source]
+            if local_survey is None:
+                status = "live"
+        if bathy["source"] == ETOPO_SOURCE or bathy.get("fallback_source") == ETOPO_SOURCE:
+            bathy["global_cell_m"] = list(bbox_size_m(clat, clon, clat + 1 / 240, clon + 1 / 240))
+            label = f"{label} + {SURVEY_LABELS[ETOPO_SOURCE]}" if label else SURVEY_LABELS[ETOPO_SOURCE]
+            status = "live"
+        origin = _center_height(fused)
+        sampler = TerrainSampler(fused - origin, (width_m, height_m))
+        if progress_cb:
+            progress_cb(1.0, f"Terrain ready ({cols}×{rows}, {bathy['domain']})")
+        return sampler, origin, {
+            "cols": cols, "rows": rows, "cell_m": [round(dx, 4), round(dy, 4)],
+            "min_z": round(sampler.min_z, 3), "max_z": round(sampler.max_z, 3),
+            "source": label, "sample_grid": "linear_latitude", "bathymetry": bathy,
+        }, status
 
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         regional_grid = None
-        local_survey = bundled_survey(south, west, north, east) if prefer_marine else None
-        regional_source = local_survey.source if local_survey else GMRT_SOURCE
-        vertical_datum = local_survey.vertical_datum if local_survey else None
-        if prefer_marine:
+        if local_survey:
             if progress_cb:
                 progress_cb(0.05, f"Checking {SURVEY_LABELS[regional_source]} coverage...")
-            bbox = (south, west, north, east)
-            if local_survey:
-                regional_grid = await asyncio.to_thread(
-                    lambda: sample_gmrt_grid(Path(__file__).with_name(local_survey.filename).read_bytes(), bbox, (rows, cols))
-                )
-                survey = regional_grid[0]
-                if np.all(np.isfinite(survey) & (survey < -0.25)):
-                    # Only a complete wet survey can replace the land/sea fusion.
-                    fused, bathy = fuse_topobathymetry(
-                        survey, None, center_lat=clat, center_lon=clon,
-                        cell_m=(dx, dy), regional_grid=regional_grid,
-                        regional_source=regional_source, regional_vertical_datum=vertical_datum,
-                    )
-                    origin = _center_height_bilinear(fused)
-                    sampler = TerrainSampler(fused - origin, (width_m, height_m))
-                    bathy["regional_status"] = "used"
-                    return sampler, origin, {
-                        "cols": cols, "rows": rows, "cell_m": [round(dx, 4), round(dy, 4)],
-                        "min_z": round(sampler.min_z, 3), "max_z": round(sampler.max_z, 3),
-                        "source": SURVEY_LABELS[regional_source], "sample_grid": "linear_latitude",
-                        "bathymetry": bathy,
-                    }, "cache"
-            else:
-                regional_grid = await fetch_gmrt_grid(client, bbox, (rows, cols))
+            regional_grid = await asyncio.to_thread(
+                lambda: sample_gmrt_grid(Path(__file__).with_name(local_survey.filename).read_bytes(), bbox, shape)
+            )
+            survey = regional_grid[0]
+            if np.all(np.isfinite(survey) & (survey < -0.25)):
+                return await asyncio.to_thread(finish, survey, None, regional_grid, ETOPO_SOURCE, "", "cache")
+
+        land = None
+        label = ""
+        source_status = "live"
         for zoom in zoom_candidates:
             tx0, ty0, tx1, ty1 = tile_bounds_for_bbox(south, west, north, east, zoom)
             nx = tx1 - tx0 + 1
@@ -556,66 +583,42 @@ async def build_terrain(
                 # Fall back to lower zoom on 404 or transient failure
                 continue
 
-            bathy_abs = await _fetch_bathymetry_mosaic(client, south, west, north, east, rows, cols)
-
-            all_cached = all(r[3] for r in results)
-            source_status = "cache" if all_cached else "live"
-
-            def _assemble() -> Tuple[TerrainSampler, float, Dict[str, Any]]:
+            def _assemble() -> np.ndarray:
                 mosaic = np.zeros((ny * 256, nx * 256), dtype=np.float64)
                 for tx, ty, raw, _ in results:
                     ix = tx - tx0
                     iy = ty - ty0
                     mosaic[iy * 256 : (iy + 1) * 256, ix * 256 : (ix + 1) * 256] = decode_terrarium_png(raw)
-                resampled = _sample_mosaic_to_bbox(mosaic, tx0, ty0, zoom, south, west, north, east, rows, cols)
-                fused_abs, bathy_meta = fuse_topobathymetry(
-                    resampled,
-                    bathy_abs,
-                    center_lat=clat,
-                    center_lon=clon,
-                    cell_m=(dx, dy),
-                    regional_grid=regional_grid,
-                    regional_source=regional_source, regional_vertical_datum=vertical_datum,
-                )
-                origin_alt = _center_height_bilinear(fused_abs)
-                bathy_meta["sea_level_z"] = round(-origin_alt, 3)
-                # Subtract origin_alt in float64 before float32 cast to keep sub-mm local ENU precision at trench depths
-                rel_heights = (fused_abs - origin_alt).astype(np.float32)
-                sampler = TerrainSampler(rel_heights, (width_m, height_m))
-                return sampler, float(origin_alt), bathy_meta
+                return _sample_mosaic_to_bbox(mosaic, tx0, ty0, zoom, *bbox, rows, cols)
 
+            land = await asyncio.to_thread(_assemble)
+            source_status = "cache" if all(r[3] for r in results) else "live"
+            label = f"AWS Terrarium z{zoom}"
+            break
+
+        global_grid = None
+        global_source = ETOPO_SOURCE
+        possible_water = land is not None and float(np.min(land)) <= 0.15
+        if prefer_marine or possible_water or regional_grid is not None:
             if progress_cb:
-                progress_cb(0.7, f"Resampling DEM (z{zoom}) & fusing bathymetry...")
-
-            sampler, origin_alt_m, bathy_meta = await asyncio.to_thread(_assemble)
-            if prefer_marine and not bathy_meta["has_marine"]:
-                raise RuntimeError("No marine bathymetry is available in this area. Select an offshore area or retry the build.")
-            if prefer_marine:
-                bathy_meta["regional_status"] = (
-                    "used" if bathy_meta["source"] == regional_source else
-                    "no_coverage" if regional_grid is not None else "unavailable"
+                progress_cb(0.60, "Checking NOAA relief and regional marine survey coverage…")
+            if regional_grid is None:
+                global_grid, regional_grid = await asyncio.gather(
+                    fetch_etopo_grid(client, bbox, shape), fetch_gmrt_grid(client, bbox, shape),
                 )
-            if bathy_meta["source"] == regional_source and not local_survey:
-                source_status = "live"
-            src_label = (
-                f"aws_terrarium z{zoom} + bathy + bicubic"
-                if bathy_meta["has_marine"] and bathy_abs is not None
-                else f"aws_terrarium z{zoom} + bicubic"
-            )
-            if bathy_meta["source"] == regional_source:
-                src_label = f"{SURVEY_LABELS[regional_source]} + {src_label}"
-            meta = {
-                "cols": sampler.cols,
-                "rows": sampler.rows,
-                "cell_m": [round(sampler.dx, 4), round(sampler.dy, 4)],
-                "min_z": round(sampler.min_z, 3),
-                "max_z": round(sampler.max_z, 3),
-                "source": src_label,
-                "sample_grid": "linear_latitude",
-                "bathymetry": bathy_meta,
-            }
-            if progress_cb:
-                progress_cb(1.0, f"Terrain ready ({sampler.cols}x{sampler.rows}, z{zoom}, {bathy_meta['domain']})")
-            return sampler, origin_alt_m, meta, source_status
+            else:
+                global_grid = await fetch_etopo_grid(client, bbox, shape)
+            if global_grid is None:
+                global_source = "aws_terrarium_global_bathy"
+                global_grid = await _fetch_bathymetry_mosaic(client, *bbox, rows, cols)
 
-    raise RuntimeError(f"Failed to fetch AWS Terrarium elevation tiles across zooms {zoom_candidates}: {last_error}")
+        if land is None:
+            if prefer_marine and global_grid is not None and np.all(global_grid < -0.25):
+                land = np.zeros(shape, dtype=np.float64)
+            elif prefer_marine and regional_grid is not None and np.all(regional_grid[0] < -0.25):
+                land = regional_grid[0]
+            else:
+                raise RuntimeError(f"Elevation data unavailable for this area: {last_error}")
+        if not label and global_source != ETOPO_SOURCE:
+            label = "AWS global bathymetry"
+        return await asyncio.to_thread(finish, land, global_grid, regional_grid, global_source, label, source_status)

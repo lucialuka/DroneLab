@@ -450,12 +450,12 @@ async def update_rl_config(cfg: RLConfig) -> Any:
 
 @rl_router.post("/api/rl/start")
 async def start_rl(payload: Optional[Dict[str, Any]] = None) -> Any:
-    # Req #10: never reject Start Online RL (sanitizer handles clamps/fallbacks/waypoints)
     mgr = get_rl_manager()
-    if getattr(mgr.engine, "spawn_issue", None):
-        raise HTTPException(status_code=422, detail=mgr.engine.spawn_issue)
     mgr.register_cancel_jobs_callback(_cancel_all_active_jobs)
-    return mgr.start(override_cfg=payload or None)
+    try:
+        return mgr.start(override_cfg=payload or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @rl_router.post("/api/rl/pause")
@@ -534,6 +534,10 @@ async def get_rl_job_status(job_id: str) -> JobStatusResponse:
 @rl_router.post("/api/rl/collect-parallel", status_code=202)
 async def collect_parallel_rl(req: ParallelCollectRequest) -> Dict[str, str]:
     robot, env = _active_robot_and_env()
+    engine = get_rl_manager().engine
+    issue = engine.training_issue(req.task) if engine is not None else None
+    if issue:
+        raise HTTPException(status_code=422, detail=issue)
 
     def _work(progress_cb: Callable[[float, str], None]) -> Dict[str, Any]:
         mgr = get_rl_manager()
@@ -603,6 +607,9 @@ async def train_headless_rl(req: HeadlessTrainRequest) -> Any:
     mgr = get_rl_manager()
     robot, env = _active_robot_and_env()
     cfg = req.rl_config.model_copy(deep=True) if req.rl_config is not None else mgr.config.model_copy(deep=True)
+    issue = mgr.engine.training_issue(cfg.task) if mgr.engine is not None else None
+    if issue:
+        raise HTTPException(status_code=422, detail=issue)
     if cfg.execution_target == "remote_ssh" and not mgr.is_remote_ssh_active():
         cfg.execution_target = "local"
 

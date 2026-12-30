@@ -1673,35 +1673,6 @@ class OnlineRLManager:
         ):
             data["selected_model_id"] = str(data.get("policy_type") or "edge_mlp").strip() or "edge_mlp"
 
-        # Auto-synthesize 3 waypoints relative to spawn if the active environment has none
-        if self.engine is not None and self.engine.robot.category not in ("auv_underwater", "usv_surface") and not self.engine.env.waypoints:
-            sp = list(self.engine.env.spawn_position or [0.0, 0.0, 5.0])
-            sx, sy = float(sp[0]), float(sp[1])
-            sz = float(sp[2]) if len(sp) >= 3 else 5.0
-            bounds = list(self.engine.env.bounds_m or [200.0, 200.0, 80.0])
-            hx = max(10.0, 0.5 * float(bounds[0]) - 6.0)
-            hy = max(10.0, 0.5 * float(bounds[1]) - 6.0)
-            z_cap = max(8.0, float(bounds[2]) - 4.0) if len(bounds) >= 3 else 70.0
-            offsets = [(12.0, 0.0), (24.0, 8.0), (14.0, 18.0)] if self.engine.robot.category in ("ugv_rover", "quadruped", "humanoid") else [(12.0, 0.0), (22.0, 10.0), (8.0, 20.0)]
-            syn_wps: List[List[float]] = []
-            for ox, oy in offsets:
-                wx = float(np.clip(sx + ox, -hx, hx))
-                wy = float(np.clip(sy + oy, -hy, hy))
-                th = self.engine.terrain_height(wx, wy)
-                if self.engine.robot.category in ("ugv_rover", "quadruped", "humanoid"):
-                    wz = float(self.engine._surface_height_at(wx, wy, sz) + self.engine.body_half_height)
-                else:
-                    wz = float(np.clip(max(sz, th + 3.0), th + 1.5, z_cap))
-                syn_wps.append([round(wx, 2), round(wy, 2), round(wz, 2)])
-            updated_env = self.engine.env.model_copy(update={"waypoints": syn_wps})
-            self.engine.env = updated_env
-            self.engine._mission_targets = list(range(len(syn_wps)))
-            self.engine.total_waypoints = len(syn_wps)
-            self.engine.goal_index = 0
-            self.engine._mission_cursor = 0
-            self._active_env_snap = updated_env.model_copy(deep=True)
-            warnings.append("Environment had no waypoints; auto-synthesized 3 waypoints relative to spawn.")
-
         sanitized = RLConfig.model_validate(data)
         if self.engine is not None:
             exec_mode = "remote_ssh" if self.is_remote_ssh_active() else "local"
@@ -1757,8 +1728,10 @@ class OnlineRLManager:
             except Exception:
                 candidate_cfg = self.config.model_copy(deep=True)
 
-        # Req #10: NEVER reject Start Online RL — sanitize config & surface advisory warnings only
         candidate_cfg, advisory_warnings = self._sanitize_and_prepare_for_start(candidate_cfg)
+        issue = self.engine.training_issue(candidate_cfg.task) if self.engine is not None else None
+        if issue:
+            raise ValueError(issue)
         self.update_config(candidate_cfg)
 
         self._stop_event.clear()

@@ -17,16 +17,8 @@ export interface RealWorldTerrainRig {
   setCameraPos: (pos: THREE.Vector3) => void
   setFog: (color: THREE.Color, density: number) => void
   setTime: (elapsed: number) => void
-  setMarineView: (survey: boolean, cameraForward: THREE.Vector3) => void
+  setMarineView: (survey: boolean, cameraForward: THREE.Vector3, visibilityM: number) => void
   dispose: () => void
-}
-
-function qualityStride(cols: number, rows: number, quality: RealWorldQuality): number {
-  const maxDim = Math.max(cols, rows)
-  const target =
-    quality === 'low' ? 129 : quality === 'medium' ? 257 : quality === 'high' ? 513 : 1025
-  if (maxDim <= target) return 1
-  return Math.max(1, Math.ceil((maxDim - 1) / (target - 1)))
 }
 
 function mercatorNorthing(lat: number): number {
@@ -35,10 +27,10 @@ function mercatorNorthing(lat: number): number {
 }
 
 /**
- * Bilinear height sampling from row-major Float32Array (row 0 = SOUTH edge, col 0 = WEST edge).
+ * Height on the same triangle as the terrain mesh and simulation collider.
  */
 export function makeTerrainSampler(
-  heights: Float32Array,
+  heights: ArrayLike<number>,
   cols: number,
   rows: number,
   sizeX: number,
@@ -60,16 +52,16 @@ export function makeTerrainSampler(
     const h10 = heights[r0 * cols + c0 + 1] || 0
     const h01 = heights[(r0 + 1) * cols + c0] || 0
     const h11 = heights[(r0 + 1) * cols + c0 + 1] || 0
-    const h0 = h00 + (h10 - h00) * tc
-    const h1 = h01 + (h11 - h01) * tc
-    return h0 + (h1 - h0) * tr
+    return tc >= tr
+      ? h00 + tc * (h10 - h00) + tr * (h11 - h10)
+      : h00 + tc * (h11 - h01) + tr * (h01 - h00)
   }
 }
 
 export function buildRealWorldTerrain(
   sceneData: RealWorldScene,
   heights: Float32Array,
-  quality: RealWorldQuality,
+  _quality: RealWorldQuality,
   maxAnisotropy: number,
   bathymetry?: RealWorldBathymetry | null,
 ): RealWorldTerrainRig {
@@ -84,9 +76,9 @@ export function buildRealWorldTerrain(
 
   const sampleZ = makeTerrainSampler(heights, cols, rows, sizeX, sizeY)
 
-  const stride = qualityStride(cols, rows, quality)
-  const outCols = Math.max(2, Math.ceil((cols - 1) / stride) + 1)
-  const outRows = Math.max(2, Math.ceil((rows - 1) / stride) + 1)
+  // Display and physics must agree even at low graphics quality.
+  const outCols = cols
+  const outRows = rows
 
   const vertCount = outCols * outRows
   const positions = new Float32Array(vertCount * 3)
@@ -97,17 +89,15 @@ export function buildRealWorldTerrain(
   const projectImageryRows = sceneData.terrain.sample_grid === 'linear_latitude' && imagerySpan > 0
 
   for (let r = 0; r < outRows; r++) {
-    const srcR = r === outRows - 1 ? rows - 1 : r * stride
-    const v = srcR / (rows - 1) // 0 = south, 1 = north
+    const v = r / (rows - 1) // 0 = south, 1 = north
     const yEnu = -halfY + v * sizeY
     const imageV = projectImageryRows
       ? (mercatorNorthing(south + v * (north - south)) - southMercator) / imagerySpan
       : v
     for (let c = 0; c < outCols; c++) {
-      const srcC = c === outCols - 1 ? cols - 1 : c * stride
-      const u = srcC / (cols - 1) // 0 = west, 1 = east
+      const u = c / (cols - 1) // 0 = west, 1 = east
       const xEnu = -halfX + u * sizeX
-      const z = heights[srcR * cols + srcC] ?? 0
+      const z = heights[r * cols + c] ?? 0
       const idx = r * outCols + c
       // ENU -> Three.js: [x, z_up, -y]
       positions[idx * 3 + 0] = xEnu
@@ -449,7 +439,8 @@ export function buildRealWorldTerrain(
     setTime: (elapsed: number) => {
       uniforms.uTime.value = elapsed
     },
-    setMarineView: (survey, cameraForward) => {
+    setMarineView: (survey, cameraForward, visibilityM) => {
+      uniforms.uTurbidity.value = 18 / Math.max(0.5, visibilityM)
       if (walls) walls.group.visible = survey
       uniforms.uSurvey.value = survey ? 1 : 0
       uniforms.uCameraForward.value.copy(cameraForward)

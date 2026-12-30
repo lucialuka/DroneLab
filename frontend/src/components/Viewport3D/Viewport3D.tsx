@@ -64,7 +64,6 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   const showRoadLabels = useDroneLabStore((s) => s.showRoadLabels)
   const navToolActive = useDroneLabStore((s) => s.navToolActive)
   const navWaypointAglM = useDroneLabStore((s) => s.navWaypointAglM)
-  const plannedRoadRoute = useDroneLabStore((s) => s.plannedRoadRoute)
 
   // Mount single WebGLRenderer SceneEngine once
   useEffect(() => {
@@ -91,7 +90,6 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
         showRoadLabels: initial.showRoadLabels,
         navToolActive: initial.navToolActive,
         navWaypointAglM: initial.navWaypointAglM,
-        plannedRoadRoute: initial.plannedRoadRoute,
         isManualDroneLocked: () => {
           const st = useDroneLabStore.getState()
           return st.manualControlState.sticky || st.manualControlState.hoverHold
@@ -99,7 +97,7 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
         onNavClickWaypoint: (enu) => {
           useDroneLabStore
             .getState()
-            .addWaypoint(enu)
+            .placeMissionPoint(enu)
             .catch(() => {})
         },
         onSelectComponent: (componentId) => {
@@ -198,10 +196,6 @@ function Viewport3DInner({ className = '' }: { className?: string }) {
   useEffect(() => {
     engineRef.current?.setNavTool(navToolActive, navWaypointAglM)
   }, [navToolActive, navWaypointAglM])
-
-  useEffect(() => {
-    engineRef.current?.setPlannedRoadRoute(plannedRoadRoute)
-  }, [plannedRoadRoute])
 
   // Clear selection whenever switching active robot or leaving the Device stage
   useEffect(() => {

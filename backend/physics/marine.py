@@ -15,6 +15,21 @@ import numpy as np
 from backend.schemas.models import PhysicsParams, RobotSpec
 
 
+def water_optics(physics: PhysicsParams, depth: float, bottom_depth: float, lights_m: float) -> dict[str, float]:
+    """First-order ambient attenuation and light backscatter for the camera."""
+    saltwater = physics.salinity_psu >= 20
+    deep = saltwater and bottom_depth > 200
+    visibility = physics.water_visibility_m if physics.water_visibility_m is not None else 26.0 if deep else 9.0
+    snow = physics.marine_snow if physics.marine_snow is not None else 0.18 if deep else 0.40
+    daylight = math.exp(-depth / (32.0 if deep else 15.0))
+    lit_range = lights_m / (1.0 + 1.6 * snow) if lights_m > 0 else 0.0
+    return {
+        "optical_visibility_m": round(min(visibility, max(0.2, visibility * math.sqrt(daylight), lit_range)), 3),
+        "marine_snow": float(snow),
+        "ambient_light_fraction": daylight,
+    }
+
+
 def _coefficients(profile: dict, key: str, default: list[float]) -> np.ndarray:
     try:
         values = np.asarray(profile.get(key, default), dtype=np.float64)
@@ -196,15 +211,19 @@ class MarineNavigationSensors:
         self.last_depth = 0.0
         self.last_clearance = None
         self.last_lock = False
+        self.last_clutter_fraction = 0.0
+        self.last_echo_fraction = 0.0
 
     def measure(
         self, now: float, pos: np.ndarray, vel: np.ndarray, rotation: np.ndarray,
         water: WaterSample, clearance: float, ranges: np.ndarray, max_range: float,
-        gravity: float, noise_scale: float,
+        gravity: float, noise_scale: float, clutter: float = 0.2,
+        bottom_slope: float = 0.0, self_noise: float = 0.0,
     ) -> dict[str, Any]:
         submerged = water.depth > 0
         elapsed = max(0.0, now - self.last_time)
         self.last_time = now
+        ping = False
         if not submerged:
             # Reacquire the deployment frame at the surface.
             self.position = pos.copy()
@@ -216,23 +235,32 @@ class MarineNavigationSensors:
             self.next_ping = now
         else:
             if now + 1e-8 >= self.next_ping:
-                self.next_ping = now + 0.125
+                ping = True
+                sound_speed = 1449.2 + 4.6 * water.temperature_c - 0.055 * water.temperature_c ** 2 + 0.016 * water.depth
+                self.next_ping = now + max(0.125, 2.0 * max_range / sound_speed + 0.025)
                 self.last_depth = max(0.0, water.depth + noise_scale * (self.depth_bias_m + self.rng.normal(0.0, 0.015)))
+                reverberation = float(np.clip(clutter + 0.24 * bottom_slope + 0.15 * self_noise
+                                              + 0.20 * math.exp(-water.depth / 3), 0, 1))
                 self.last_lock = (
                     0.15 <= clearance <= 45.0
                     and rotation[2, 2] > 0.68
-                    and self.rng.random() >= min(0.6, 0.018 * noise_scale * (clearance / 12.0))
+                    and self.rng.random() >= min(0.8, 0.018 * noise_scale * (clearance / 12.0) + 0.30 * reverberation)
                 )
                 if self.last_lock:
                     self.last_velocity = rotation.T @ vel + self.rng.normal(0.0, 0.012 * noise_scale, 3)
                     self.last_clearance = max(0.0, clearance + self.rng.normal(0.0, 0.02 * noise_scale))
                 else:
-                    self.last_velocity[:] = 0.0
+                    # Drift under inertial dead reckoning until a bottom or surface fix returns.
+                    self.last_velocity = 0.96 * self.last_velocity + self.rng.normal(0.0, 0.025 * noise_scale, 3)
                     self.last_clearance = None
-                p_drop = np.clip(0.10 * noise_scale * (ranges / max_range) ** 2, 0.0, 0.8)
+                p_drop = np.clip((0.1 * noise_scale + 0.48 * reverberation) * (ranges / max_range) ** 2, 0.0, 0.9)
                 echo = (ranges < max_range) & (self.rng.random(ranges.size) >= p_drop)
-                noisy = np.clip(ranges + self.rng.normal(0.0, 0.035 * noise_scale, ranges.size), 0.05, max_range)
-                self.last_sonar = np.round(np.where(echo, noisy, max_range), 3).tolist()
+                noisy = np.clip(ranges + self.rng.normal(0.0, (0.035 + 0.16 * reverberation) * noise_scale, ranges.size), 0.05, max_range)
+                spurious = (~echo) & (self.rng.random(ranges.size) < 0.14 * reverberation)
+                ghosts = self.rng.uniform(0.15, 0.9, ranges.size) * max_range
+                self.last_sonar = np.round(np.where(echo, noisy, np.where(spurious, ghosts, max_range)), 3).tolist()
+                self.last_clutter_fraction = float(np.mean(spurious))
+                self.last_echo_fraction = float(np.mean(echo))
             self.position += (rotation @ self.last_velocity) * elapsed
             self.position[2] = water.level - self.last_depth
         pressure_kpa = 101.325 + water.density * gravity * self.last_depth / 1000.0
@@ -243,5 +271,9 @@ class MarineNavigationSensors:
             "dvl_bottom_lock": self.last_lock,
             "dvl_altitude_m": None if self.last_clearance is None else round(self.last_clearance, 3),
             "sonar_ranges_m": self.last_sonar,
+            "sonar_ping": ping,
+            "sonar_echo_fraction": round(self.last_echo_fraction, 3) if submerged else 0.0,
+            "sonar_clutter_fraction": round(self.last_clutter_fraction, 3) if submerged else 0.0,
+            "acoustic_self_noise": round(self_noise, 3) if submerged else 0.0,
             "nav_position_m": np.round(self.position, 4).tolist(),
         }

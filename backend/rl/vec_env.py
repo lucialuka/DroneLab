@@ -107,6 +107,29 @@ def _render_synthetic_camera(
     # Project LiDAR depth columns across camera horizontal FOV
     ranges = np.asarray(engine.lidar_ranges, dtype=np.float32)
     max_r = max(2.0, float(engine._lidar_max_range()))
+    marine = engine.robot.category == "auv_underwater" and engine.in_water
+    if marine:
+        optics = engine.get_sensor_dict()
+        visibility = float(optics.get("optical_visibility_m", 2.0))
+        daylight = float(optics.get("ambient_light_fraction", 0.0))
+        backscatter = float(optics.get("marine_snow", 0.0))
+        fog = np.array([5, 19, 28], dtype=np.float32)
+        img[:] = fog + np.array([6, 34, 49]) * daylight
+        if ranges.size:
+            hit_ranges = ranges[np.linspace(0, ranges.size - 1, width).astype(int)]
+            beam = np.maximum(0.14, 1 - 0.8 * np.abs(np.linspace(-1, 1, width)))
+            for col, distance in enumerate(hit_ranges):
+                if distance >= min(visibility, max_r):
+                    continue
+                transmission = math.exp(-2 * float(distance) / visibility) * beam[col]
+                band = max(1, int(height * 0.32 * (1 - distance / visibility)))
+                img[horizon_row-band:horizon_row+band, col] = fog + transmission * np.array([145, 146, 119])
+        rng = np.random.default_rng(round(engine.t / FIXED_CONTROL_DT))
+        count = int(width * height * backscatter * 0.045)
+        rows = rng.integers(0, height, count)
+        cols = rng.integers(0, width, count)
+        img[rows, cols] = np.clip(img[rows, cols].astype(float) + rng.uniform(14, 68, (count, 1)), 0, 255)
+        return img
     if ranges.size > 0:
         cols_idx = np.linspace(0, ranges.size - 1, width).astype(np.int64)
         col_ranges = np.clip(ranges[cols_idx], 0.1, max_r)
@@ -128,7 +151,7 @@ def _render_synthetic_camera(
     goal_ang = math.atan2(float(rel[1]), float(rel[0])) - yaw
     goal_ang = (goal_ang + math.pi) % (2.0 * math.pi) - math.pi
     fov_rad = math.radians(max(30.0, float(engine.robot.sensors.camera_fov_deg)))
-    if abs(goal_ang) <= 0.5 * fov_rad:
+    if np.linalg.norm(rel) > 1e-6 and abs(goal_ang) <= 0.5 * fov_rad:
         gx = int(np.clip((0.5 - goal_ang / fov_rad) * (width - 1), 1, width - 2))
         gy = int(np.clip(horizon_row - float(rel[2]) * 0.8, 1, height - 2))
         img[gy - 1 : gy + 2, gx - 1 : gx + 2] = np.array([30, 240, 90], dtype=np.uint8)

@@ -1,3 +1,5 @@
+import type { BuildingSpec } from './dronelab'
+
 export type RealWorldRenderMode = 'reconstructed' | 'photorealistic'
 export type RealWorldQuality = 'low' | 'medium' | 'high' | 'ultra'
 
@@ -287,6 +289,7 @@ export interface RealWorldScene {
   stats: RealWorldStats
   source_status?: Record<string, string>
   bathymetry?: RealWorldBathymetry | null
+  marine_obstacles?: BuildingSpec[]
   urban_profile?: RealWorldUrbanProfile | null
 }
 

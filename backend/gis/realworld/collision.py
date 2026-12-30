@@ -43,6 +43,13 @@ class WaterPoly:
     level_z: float
 
 
+@dataclass(frozen=True)
+class WaterLine:
+    start: Tuple[float, float, float]
+    end: Tuple[float, float, float]
+    half_width: float
+
+
 @dataclass
 class RoadSegment:
     x0: float
@@ -184,6 +191,8 @@ class RealWorldCollisionWorld:
 
         self.waters: List[WaterPoly] = []
         self._water_grid: Dict[Tuple[int, int], List[int]] = {}
+        self.water_lines: List[WaterLine] = []
+        self._water_line_grid: Dict[Tuple[int, int], List[int]] = {}
 
         self.road_segments: List[RoadSegment] = []
         self._road_grid: Dict[Tuple[int, int], List[int]] = {}
@@ -272,7 +281,24 @@ class RealWorldCollisionWorld:
     def _build_water(self, water_list: List[Dict[str, Any]]) -> None:
         for w in water_list:
             wid = str(w.get("id") or "w")
+            if wid == "global_ocean_surface":
+                continue  # The persisted rectangle is a render extent, not a wet mask.
+            is_sea = w.get("kind") == "sea"
+            if is_sea and self.bathymetry.get("has_marine"):
+                continue  # The bathymetric shoreline and sea datum define open water.
             lvl = float(w.get("level_z") or 0.0)
+            line = w.get("line") or []
+            width = max(0.1, float(w.get("width_m") or 2.0) * 0.5)
+            for a, b in zip(line, line[1:]):
+                idx = len(self.water_lines)
+                self.water_lines.append(WaterLine(tuple(a[:3]), tuple(b[:3]), width))
+                x0, y0, x1, y1 = self._cell_range(
+                    min(a[0], b[0]) - width, min(a[1], b[1]) - width,
+                    max(a[0], b[0]) + width, max(a[1], b[1]) + width,
+                )
+                for gx in range(x0, x1 + 1):
+                    for gy in range(y0, y1 + 1):
+                        self._water_line_grid.setdefault((gx, gy), []).append(idx)
             holes = [
                 np.asarray(h, dtype=np.float64)
                 for h in (w.get("holes") or [])
@@ -441,14 +467,19 @@ class RealWorldCollisionWorld:
         cand = self._query_grid(self._water_grid, x, y, x, y)
         for idx in cand:
             w = self.waters[idx]
-            if w.wid == "global_ocean_surface":
-                continue  # The persisted rectangle is a render extent, not a wet mask.
             if not (w.min_x <= x <= w.max_x and w.min_y <= y <= w.max_y):
                 continue
             if _point_in_ring_np_single(x, y, w.outer):
                 in_hole = any(_point_in_ring_np_single(x, y, h) for h in w.holes)
                 if not in_hole:
                     return True, w.level_z
+        for idx in self._query_grid(self._water_line_grid, x, y, x, y):
+            segment = self.water_lines[idx]
+            x0, y0, z0 = segment.start
+            x1, y1, z1 = segment.end
+            t, distance = _point_to_segment_2d(x, y, x0, y0, x1, y1)
+            if distance <= segment.half_width:
+                return True, z0 + t * (z1 - z0)
         if self.bathymetry.get("has_marine"):
             sea_lvl = float(self.bathymetry.get("sea_level_z", 0.0))
             if self.sampler.height_at(x, y) < sea_lvl - 0.05:
@@ -458,7 +489,11 @@ class RealWorldCollisionWorld:
     def surface_height_at(self, x: float, y: float, current_z: Optional[float] = None) -> float:
         """Return drivable/walkable surface height considering elevated bridge/overpass decks."""
         terrain_z = self.sampler.height_at(x, y)
-        best_z = terrain_z
+        deck = self.bridge_deck_at(x, y, current_z)
+        return max(terrain_z, deck) if deck is not None else terrain_z
+
+    def bridge_deck_at(self, x: float, y: float, current_z: Optional[float] = None) -> Optional[float]:
+        best_z = None
         cand = self._query_grid(self._bridge_grid, x, y, x, y)
         for idx in cand:
             seg = self.road_segments[idx]
@@ -466,9 +501,9 @@ class RealWorldCollisionWorld:
             if dist <= seg.half_width + 0.2:
                 deck_z = seg.z0 + t * (seg.z1 - seg.z0)
                 if current_z is None or current_z >= deck_z - 1.5:
-                    if deck_z > best_z:
+                    if best_z is None or deck_z > best_z:
                         best_z = deck_z
-        return float(best_z)
+        return best_z
 
     def road_context_at(self, x: float, y: float) -> Dict[str, Any]:
         """Return road, sidewalk, and bridge context at local ENU (x, y)."""

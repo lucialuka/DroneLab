@@ -19,7 +19,7 @@ on:
         required: false
         default: false
       release_tag:
-        description: "Existing desktop release tag to publish"
+        description: "Existing version tag to publish (vX.Y.Z or desktop-vX.Y.Z)"
         required: false
         default: ""
       prerelease:
@@ -83,8 +83,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           version=$(node -p "require('./package.json').version")
-          if [[ "$RELEASE_TAG" != "desktop-v$version" ]]; then
-            echo "::error::Release tag must match the desktop package version, desktop-v$version."
+          if [[ "$RELEASE_TAG" != "desktop-v$version" && "$RELEASE_TAG" != "v$version" ]]; then
+            echo "::error::Release tag must match the desktop package version (v$version or desktop-v$version)."
             exit 1
           fi
 

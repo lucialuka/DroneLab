@@ -416,10 +416,12 @@ def compute_reward_with_objectives(
     ev_list = events if events is not None else state_dict.get("events", [])
     goal_reached = any(e.get("kind") == "waypoint_reached" for e in ev_list if isinstance(e, dict))
     task_done = any(e.get("kind") == "task_completed" for e in ev_list if isinstance(e, dict))
-    if goal_reached and robot_category in ("auv_underwater", "usv_surface"):
-        reached = next(e for e in ev_list if isinstance(e, dict) and e.get("kind") == "waypoint_reached")
-        if "distance_to_reached_m" in reached:
-            progress = max(-3.0, min(3.0, prev_dist_goal - float(reached["distance_to_reached_m"])))
+    reached = next((e for e in ev_list if isinstance(e, dict) and e.get("kind") in
+                    ("waypoint_reached", "route_node_reached") and "distance_to_reached_m" in e), None)
+    if reached:
+        progress = max(-3.0, min(3.0, prev_dist_goal - float(reached["distance_to_reached_m"])))
+    elif state_dict.get("mission_has_goal") is False:
+        progress = 0.0
     survived_inc = any(e.get("kind") == "incident_cleared" for e in ev_list if isinstance(e, dict))
 
     # Strict crash penalty: always <= -35.0 across both legacy and tailored/multi-goal paths
@@ -427,6 +429,9 @@ def compute_reward_with_objectives(
     r_crash = effective_crash_penalty if crashed_flag else 0.0
     if in_water > 0.5 and robot_category not in ("auv_underwater", "usv_surface", "custom"):
         r_crash += 0.5 * reward_cfg.out_of_bounds_penalty
+    if robot_category == "auv_underwater":
+        rating_fraction = float((state_dict.get("domain_context") or {}).get("depth_rating_fraction") or 0.0)
+        r_crash -= 2.0 * min(1.0, max(0.0, (rating_fraction - 0.90) / 0.10)) ** 2
 
     r_oob = 0.0
     if bounds_m and len(bounds_m) >= 3:
@@ -452,6 +457,12 @@ def compute_reward_with_objectives(
 
     preset = str(getattr(reward_cfg, "preset_name", "balanced_flight") or "balanced_flight").lower().strip()
     active_cases = _resolve_active_cases(reward_cfg, preset)
+    domains = {
+        "marine_bathymetry_nav": {"auv_underwater", "usv_surface"},
+        "humanoid_urban_locomotion": {"humanoid", "quadruped"},
+        "av_urban_driving": {"ugv_rover"},
+    }
+    active_cases = [case for case in active_cases if case not in domains or robot_category in domains[case]]
     case_weights = getattr(reward_cfg, "case_weights", None) or {}
 
     if len(active_cases) == 1:

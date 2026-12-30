@@ -12,6 +12,7 @@ import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { OceanControls } from './MarineControls'
+import { MissionEditor } from './MissionEditor'
 import { EarthThermalSection } from './EarthThermalSection'
 import { ImportCadCard } from './ImportCadCard'
 import {
@@ -155,10 +156,6 @@ export function EnvironmentPanel() {
   const addObstacle = useDroneLabStore((s) => s.addObstacle)
   const updateObstacle = useDroneLabStore((s) => s.updateObstacle)
   const removeObstacle = useDroneLabStore((s) => s.removeObstacle)
-  const setSpawnPosition = useDroneLabStore((s) => s.setSpawnPosition)
-  const addWaypoint = useDroneLabStore((s) => s.addWaypoint)
-  const moveWaypoint = useDroneLabStore((s) => s.moveWaypoint)
-  const removeWaypoint = useDroneLabStore((s) => s.removeWaypoint)
 
   const realWorldScene = useDroneLabStore((s) => s.realWorldScene)
   const recentRealWorldScenes = useDroneLabStore((s) => s.recentRealWorldScenes)
@@ -182,7 +179,7 @@ export function EnvironmentPanel() {
     max_height_m: 24,
     seed: 42,
     include_trees: false,
-    add_waypoints: true,
+    add_waypoints: false,
   })
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
@@ -904,12 +901,6 @@ export function EnvironmentPanel() {
                 checked={courseReq.include_trees}
                 onChange={(include_trees) => setCourseReq({ ...courseReq, include_trees })}
               />
-              <Switch
-                size="sm"
-                label="Auto Waypoints"
-                checked={courseReq.add_waypoints}
-                onChange={(add_waypoints) => setCourseReq({ ...courseReq, add_waypoints })}
-              />
             </div>
 
             <GlassButton
@@ -923,80 +914,8 @@ export function EnvironmentPanel() {
             </GlassButton>
           </div>
 
-          <CollapsibleSection
-            title="Spawn & Waypoints"
-            subtitle={`${env.waypoints?.length ?? 0} waypoints · Spawn [${(env.spawn_position ?? [0, 0, 2.5]).map((n) => n.toFixed(0)).join(', ')}]`}
-          >
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['Spawn X', 'Spawn Y', 'Spawn Z'] as const).map((lbl, idx) => (
-                <label key={lbl} className="flex flex-col gap-0.5 text-[10px] text-muted">
-                  {lbl}
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={env.spawn_position?.[idx] ?? 0}
-                    onChange={(e) => {
-                      const next = [...(env.spawn_position ?? [0, 0, 2.5])] as [number, number, number]
-                      next[idx] = Number(e.target.value) || 0
-                      void setSpawnPosition(next, false)
-                    }}
-                    onBlur={() => void commitEnv(env, 'Spawn saved', true)}
-                    className="studio-input h-7 font-mono text-[11px]"
-                  />
-                </label>
-              ))}
-            </div>
-            <div className="flex justify-end">
-              <GlassButton
-                size="sm"
-                material="tinted"
-                onClick={() => {
-                  const last = env.waypoints?.[env.waypoints.length - 1] ?? env.spawn_position
-                  void addWaypoint([
-                    Number(((last?.[0] ?? 0) + 12).toFixed(1)),
-                    Number((last?.[1] ?? 0).toFixed(1)),
-                    Number(Math.max(3, last?.[2] ?? 6).toFixed(1)),
-                  ])
-                }}
-                className="h-7 bg-raised text-ink"
-                icon={<HugeiconsIcon icon={PlusSignIcon} />}
-                iconPosition="start"
-              >
-                Add Waypoint
-              </GlassButton>
-            </div>
-            <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
-              {(env.waypoints ?? []).map((wp, idx) => (
-                <div key={idx} className="flex items-center gap-1">
-                  <span className="w-6 shrink-0 font-mono text-[10px] font-semibold text-cyan-300">
-                    W{idx + 1}
-                  </span>
-                  {[0, 1, 2].map((ax) => (
-                    <input
-                      key={ax}
-                      type="number"
-                      step="0.5"
-                      aria-label={`Waypoint ${idx + 1} axis ${ax}`}
-                      value={wp[ax] ?? 0}
-                      onChange={(e) => {
-                        const next = [...wp] as [number, number, number]
-                        next[ax] = Number(e.target.value) || 0
-                        void moveWaypoint(idx, next)
-                      }}
-                      className="studio-input h-7 flex-1 px-1.5 font-mono text-[10px]"
-                    />
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => void removeWaypoint(idx)}
-                    aria-label={`Remove waypoint ${idx + 1}`}
-                    className="cursor-pointer rounded px-1.5 py-1 text-[10px] text-rose-300 hover:bg-rose-500/20"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
+          <CollapsibleSection title="Mission" subtitle={`${env.waypoints.length} waypoints`}>
+            <MissionEditor />
           </CollapsibleSection>
 
           <CollapsibleSection

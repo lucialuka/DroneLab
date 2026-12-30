@@ -158,6 +158,12 @@ def test_build_terrain_z10_bathy_and_graceful_failure(monkeypatch):
     z9_canyon = _encode_terrarium_png(np.full((256, 256), -2835.0, dtype=np.float64))
     seen_zooms: List[int] = []
 
+    async def no_regional_provider(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("backend.gis.realworld.terrain.fetch_etopo_grid", no_regional_provider)
+    monkeypatch.setattr("backend.gis.realworld.terrain.fetch_gmrt_grid", no_regional_provider)
+
     async def _mock_bathy_z9_fallback(layer, z, x, y, **kwargs):
         seen_zooms.append(z)
         if z == 10:
@@ -461,7 +467,7 @@ def test_open_ocean_build_succeeds_without_osm_and_wires_env_spec(tmp_path, monk
     monkeypatch.setattr(cfg, "TILES_CACHE_DIR", tmp_path / "tiles")
     monkeypatch.setattr(cfg, "OVERPASS_CACHE_DIR", tmp_path / "overpass")
 
-    south, west, north, east = 11.34, 142.19, 11.36, 142.21
+    south, west, north, east = 11.34, 143.19, 11.36, 143.21
     z15_zero = _encode_terrarium_png(np.zeros((256, 256), dtype=np.float64))
     z10_trench = _encode_terrarium_png(np.full((256, 256), -10891.0, dtype=np.float64))
     ocean_jpg = _make_jpeg_bytes((8, 42, 92))
@@ -477,7 +483,12 @@ def test_open_ocean_build_succeeds_without_osm_and_wires_env_spec(tmp_path, monk
     async def _fail_overpass(query, **kwargs):
         raise RuntimeError("All Overpass mirrors failed: ocean timeout")
 
+    async def unavailable_grid(*args, **kwargs):
+        return None
+
     monkeypatch.setattr("backend.gis.realworld.terrain.fetch_tile", _mock_terrain_tile)
+    monkeypatch.setattr("backend.gis.realworld.terrain.fetch_etopo_grid", unavailable_grid)
+    monkeypatch.setattr("backend.gis.realworld.terrain.fetch_gmrt_grid", unavailable_grid)
     monkeypatch.setattr("backend.gis.realworld.imagery.fetch_tile", _mock_imagery_tile)
     monkeypatch.setattr("backend.gis.realworld.builder.query_overpass", _fail_overpass)
 
@@ -566,12 +577,11 @@ def test_presets_preserve_existing_six_and_add_marine_and_metropolis():
     assert trench.source_metadata["bathymetry"]["has_marine"] is True
     assert trench.source_metadata["bathymetry"]["domain"] == "marine"
     assert trench.source_metadata["bathymetry"]["ocean_fraction"] == pytest.approx(1.0)
-    assert trench.source_metadata["bathymetry"]["min_depth_m"] == pytest.approx(6.0)
-    assert trench.source_metadata["bathymetry"]["max_depth_m"] == pytest.approx(48.0)
+    assert trench.source_metadata["bathymetry"]["min_depth_m"] == -trench.terrain.max_height_m
+    assert trench.source_metadata["bathymetry"]["max_depth_m"] == -trench.terrain.min_height_m
 
-    # All underwater waypoints sit below sea level
-    for wp in trench.waypoints:
-        assert wp[2] < 0.0
+    assert not trench.waypoints
+    assert trench.marine_obstacles
 
     # metropolis_av_district checks
     metro = get_preset_by_id("metropolis_av_district")
@@ -583,7 +593,7 @@ def test_presets_preserve_existing_six_and_add_marine_and_metropolis():
     assert any(b.kind == "pillar" for b in metro.buildings)
     assert len(metro.trees) >= 8
     assert metro.spawn_position[2] <= 2.0
-    assert all(wp[2] <= 2.0 for wp in metro.waypoints)
+    assert not metro.waypoints
     assert metro.source_metadata["urban_profile"]["complexity_tier"] == "dense_urban"
     assert metro.source_metadata["urban_profile"]["has_bridges"] is True
 

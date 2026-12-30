@@ -34,6 +34,9 @@ FLEET = {
         ("blueye_x3", "Blueye X3", "Blueye Robotics", 9, (.485, .257, .354), 300, 29, 212),
         ("fifish_v6", "FIFISH V6", "QYSEA", 3.9, (.383, .331, .143), 100, 13, 156),
     ]),
+    "hadal": ("Full-ocean-depth survey", [
+        ("dronelab_hadal_survey", "Hadal Survey ROV", "DroneLab", 520, (2.4, 1.45, 1.25), 11000, 420, 16500),
+    ]),
 }
 
 
@@ -95,9 +98,14 @@ def additional_vehicles(make_craft) -> list[RobotSpec]:
                 profile.update(metacentric_height_m=beam*.28, landing_gear="none")
             if kind == "glider":
                 profile.update(wing_span_m=1.2 if rid == "slocum_g3" else 1.0, ballast_range_l=.55)
+            if kind == "hadal":
+                # Trim for the modeled density at full ocean depth.
+                volume = mass / 1080.0
+                profile.update(hull_type="rov", camera_lights_m=14.0)
+            cells = 12 if kind == "hadal" else 6
             craft = make_craft(
                 rid, name, maker, f"{drive}. Editable simulation estimate.", None,
-                mass, 0, axes, volume, 6, round(wh*1000/22.2), motors, f"marine_{kind}",
+                mass, 0, axes, volume, cells, round(wh * 1000 / (3.7 * cells)), motors, f"marine_{kind}",
                 family_id=f"marine_{kind}", family_name=family, size_label=name, size_rank=rank,
                 inertia=inertia, depth_rating_m=depth, cb_offset_m=[0, 0, .015 if slender else height*.09],
                 structure_profile=profile, flight_stack="Marine autopilot",

@@ -1,5 +1,9 @@
 import * as THREE from 'three'
 
+export function surveySectionTop(seaLevel: number, bedTop: number, width: number, height: number): number {
+  return Math.min(seaLevel, bedTop + Math.min(width, height) * 0.12)
+}
+
 /** Close the survey block along the exact perimeter of the rendered elevation grid.
  * Only the sampled surface is a collision target. The base is a display datum. */
 export function sectionWalls(vertices: Float32Array, cols: number, rows: number,
@@ -7,6 +11,7 @@ export function sectionWalls(vertices: Float32Array, cols: number, rows: number,
   const group = new THREE.Group()
   group.name = 'BathymetrySection'
   const base = minZ - Math.max(2, Math.min(width, height) * .055)
+  const cut = surveySectionTop(seaLevel, maxZ, width, height)
   const rock: number[] = [], water: number[] = [], edge: number[] = []
   const perimeter: number[] = []
   for (let c=0; c<cols-1; c++) perimeter.push(c)
@@ -20,13 +25,13 @@ export function sectionWalls(vertices: Float32Array, cols: number, rows: number,
     const [x,y,z] = vertices.subarray(3*idx,3*idx+3)
     const [u,v,w] = vertices.subarray(3*next,3*next+3)
     quad(rock, [x,y,z], [u,v,w], [u,base,w], [x,base,z])
-    if (y >= seaLevel && v >= seaLevel) return
-    const t = y === v ? 0 : THREE.MathUtils.clamp((seaLevel-y)/(v-y),0,1)
+    if (y >= cut && v >= cut) return
+    const t = y === v ? 0 : THREE.MathUtils.clamp((cut-y)/(v-y),0,1)
     const crossX = x+(u-x)*t, crossZ = z+(w-z)*t
-    const x1 = y < seaLevel ? x : crossX, z1 = y < seaLevel ? z : crossZ
-    const x2 = v < seaLevel ? u : crossX, z2 = v < seaLevel ? w : crossZ
-    quad(water,[x1,Math.min(y,seaLevel),z1],[x2,Math.min(v,seaLevel),z2],[x2,seaLevel,z2],[x1,seaLevel,z1])
-    edge.push(x1,seaLevel,z1,x2,seaLevel,z2)
+    const x1 = y < cut ? x : crossX, z1 = y < cut ? z : crossZ
+    const x2 = v < cut ? u : crossX, z2 = v < cut ? w : crossZ
+    quad(water,[x1,Math.min(y,cut),z1],[x2,Math.min(v,cut),z2],[x2,cut,z2],[x1,cut,z1])
+    if (cut === seaLevel) edge.push(x1,seaLevel,z1,x2,seaLevel,z2)
   })
   const a=width/2, b=height/2
   quad(rock,[-a,base,b],[a,base,b],[a,base,-b],[-a,base,-b])

@@ -65,6 +65,7 @@ export function MarineControls({ robot, setRobot, density, saving, onApply }: {
           ? ['Metacentric ht (m)', Number(profile.metacentric_height_m), .01, 3, .01, v => update({ metacentric_height_m: v })]
           : ['Depth rating (m)', Number(profile.depth_rating_m ?? 100), 1, 11000, 1, v => update({ depth_rating_m: v })],
         ...(!surface ? [['Buoyancy Z (m)', Number(cb[2]), -.5, .5, .001, (v: number) => update({ cb_offset_m: [cb[0], cb[1], v] })] as Field] : []),
+        ...(!surface ? [['Light reach (m)', Number(profile.camera_lights_m ?? (robot.sensors.camera_enabled ? 8 : 0)), 0, 40, .5, (v: number) => update({ camera_lights_m: v })] as Field] : []),
         ...(glider ? [['Ballast stroke (L)', Number(profile.ballast_range_l), .01, 5, .01, (v: number) => update({ ballast_range_l: v })] as Field] : []),
       ]} />
       <div className="rounded-lg bg-cyan-500/10 p-2 font-mono text-[10.5px] text-cyan-200">
@@ -112,6 +113,7 @@ export function OceanControls({ env, onChange, onSeason, onApply }: {
 }) {
   const p = env.physics
   const meta = env.source_metadata?.bathymetry as Record<string, unknown> | undefined
+  const offshore = p.salinity_psu !== 0 && Number(meta?.mean_depth_m ?? 0) > 200
   const patch = (values: Partial<typeof p>) => onChange({
     ...env, physics: { ...p, ...values },
     water_zones: env.water_zones.map(z => z.kind === 'ocean' && values.water_current_mps ? { ...z, flow_mps: values.water_current_mps } : z),
@@ -138,7 +140,13 @@ export function OceanControls({ env, onChange, onSeason, onApply }: {
       ['Period (s)', p.wave_period_s ?? 6, 1, 30, .5, v => patch({wave_period_s:v})],
       ['Direction (° from E)', p.wave_heading_deg ?? 0, -180, 180, 5, v => patch({wave_heading_deg:v})],
       ['Upwelling (m/s)', current[2], -1, 1, .01, v => patch({water_current_mps:[current[0],current[1],v]})],
+      ['Water clarity (m)', p.water_visibility_m ?? (offshore ? 26 : 9), 0.2, 100, .5, v => patch({water_visibility_m:v})],
+      ['Acoustic clutter', p.acoustic_clutter ?? (offshore ? .17 : .36), 0, 1, .01, v => patch({acoustic_clutter:v})],
+      ['Marine snow', p.marine_snow ?? (offshore ? .18 : .40), 0, 1, .01, v => patch({marine_snow:v})],
     ]} />
+    <button type="button" className="text-left text-xs text-accent" onClick={() => patch({water_visibility_m:null, acoustic_clutter:null, marine_snow:null})}>
+      Restore local visibility and acoustics defaults
+    </button>
     <GlassButton size="sm" material="tinted" onClick={onApply} className="w-full">Apply sea state</GlassButton>
   </>
 }

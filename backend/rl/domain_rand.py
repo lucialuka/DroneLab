@@ -363,7 +363,7 @@ class DomainRandomizer:
             base_sp.append(2.5)
         jitter = max(0.0, float(active_cfg.spawn_jitter_m))
         chosen_sp = list(base_sp)
-        if jitter > 0.0:
+        if jitter > 0.0 and not env.spawn_user_defined:
             for _ in range(24):
                 dx = float(rng.uniform(-jitter, jitter))
                 dy = float(rng.uniform(-jitter, jitter))

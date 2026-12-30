@@ -14,7 +14,7 @@
 <p>
   <a href="https://dronelab-web.lucaf.me/"><img src="docs/assets/badges/studio-zh.svg" alt="在线工作室: dronelab-web.lucaf.me" /></a>
   <a href="https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-universal.dmg"><img src="docs/assets/badges/macos-zh.svg" alt="macOS 应用: Apple Silicon & Intel" /></a>
-  <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：104 款仿真机型" />
+  <img src="docs/assets/badges/robots-zh.svg" alt="内置机型：105 款仿真机型" />
   <img src="docs/assets/badges/earth-zh.svg" alt="真实世界: 3D 地球取景" />
   <img src="docs/assets/badges/lucia-zh.svg" alt="AI 副驾驶: Lucia" />
 </p>
@@ -40,11 +40,11 @@
 
 ## 🔥 为什么你会爱上 DroneLab
 
-- **104 款机器人与无人机** — 从默认的 **Holybro X500 V2** 开始，或在 **Device → Warehouse** 中按运行环境、机型和电机或推进器数量筛选 57 个系列。目录包含 36 个来自上游项目的 3D 网格模型。可在视口中调整部件，也可导入自己的设计。
+- **105 款机器人与无人机** — 从默认的 **Holybro X500 V2** 开始，或在 **Device → Warehouse** 中按运行环境、机型和电机或推进器数量筛选 58 个系列。目录包含 36 个来自上游项目的 3D 网格模型。可在视口中调整部件，也可导入自己的设计。
 
-- **真实地球 3D 飞行场** — 加载真实地形、当地大气条件及带屋顶和庭院的立体建筑。引擎在积分子步内计算电机响应，并沿机体移动路径检测与薄障碍物的接触。
+- **真实地球 3D 飞行场** — 加载真实地形、当地大气条件及带屋顶和庭院的立体建筑。渲染、碰撞与测距共用同一地形表面。陆地机器人会在岸边停下，并可通过地图中已标注的桥面。
 
-- **海洋勘测与训练** — 选择 6 款水面艇或 9 款潜航器之一。在地球仪上选择海域和季节，查看洋流和鱼群。在 **Seafloor** 中查看基于 USGS 测绘数据的蒙特雷峡谷源头，切回 **Orbit** 跟随航行器。[海洋仿真指南](docs/MARINE.md)
+- **海洋勘测与训练** — 选择 6 款水面艇或 10 款潜航器。在 **Seafloor** 视图中查看蒙特雷峡谷与挑战者深渊的实测海底地形。潜航训练模拟耐压极限、声纳杂波、低能见度和海洋雪。[海洋仿真指南](docs/MARINE.md)
 
 - **认识你的 AI 副驾驶 Lucia** — 告别繁琐菜单。用中文或英文直接告诉 Lucia 你的想法，她会在视口旁实时为你改装机型、调整天气风速、布置障碍赛道或优化训练目标。
 
@@ -64,7 +64,7 @@
       <img src="docs/assets/studio-device.png" alt="机型配置与 Lucia AI 面板" width="100%" />
       <br />
       <strong>自由定制你的机型</strong><br />
-      <sub>从 104 款机型中选择，在 3D 机型界面点击部件进行定制，或让 Lucia 修改机体。</sub>
+      <sub>从 105 款机型中选择，在 3D 机型界面点击部件进行定制，或让 Lucia 修改机体。</sub>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-globe.png" alt="3D 互动地球选点" width="100%" />
@@ -96,9 +96,13 @@
 
 直接[打开在线工作室](https://dronelab-web.lucaf.me/)，浏览[项目主页](https://dronelab.lucaf.me/)，或安装桌面应用使用本地仿真引擎。
 
+在 **World → Mission** 中，可在三维场景选点、输入本地坐标，或请 Lucia 设置起点和到达顺序。最后一个航点为终点。训练与数据采集共用经过可通行性检查的路线。
+
 ### 安装 Mac 版 DroneLab
 
-**v1.4.2 社区版** · 适用于 macOS 12 及以上版本 · [发布说明](docs/releases/v1.4.2.md)
+**v1.4.3 源码** · [发布说明](docs/releases/v1.4.3.md)
+
+**已发布的 v1.4.2 Mac 安装包** · 适用于 macOS 12 及以上版本 · [发布说明](docs/releases/v1.4.2.md)
 
 **直接下载** &nbsp; [自动下载最新版](https://dronelab.lucaf.me/download/) · [通用版 DMG](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-universal.dmg) · [Apple 芯片版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-arm64.dmg) · [Intel 版](https://github.com/lucialuka/DroneLab/releases/download/v1.4.2/DroneLab-macOS-x64.dmg)
 
